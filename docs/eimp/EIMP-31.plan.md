@@ -79,21 +79,40 @@ recorded baseline and evidence ledger make the affected claim testable.
 
 ### Phase 1B — Verify gate, reviewer, and suite-signature evidence (§S.3–S.4)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`, `verified_attestation_human_then_computer_fails`, `verified_attestation_computer_then_human_fails`, `comprehensive_multi_reviewer_end_to_end`.
-- [ ] Audit output, checked, and verified gate inputs, comparisons, success
+- [x] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`, `verified_level_does_not_report_output_checked_problems`, `execute_reports_non_human_for_a_computer_key_verified_promotion_but_not_a_real_one`, `comprehensive_multi_reviewer_end_to_end`, `sign_then_verify_round_trips`, `tampered_section_after_signing_fails_verify`, `update_corpus_signature_re_signs_when_stale`.
+      (2026-08-28 13:37)
+  The originally named human/computer ordering tests do not exist. Their exact
+  missing coverage is recorded as a discrepancy, not represented by the
+  replacement baseline. All seven existing focused tests passed.
+- [x] Audit output, checked, and verified gate inputs, comparisons, success
   meanings, and failure paths; prove that each gate owns only its adjacent link.
-- [ ] Audit reviewer-key and computer-key classification across all verified
+      (2026-08-28 13:37)
+- [x] Audit reviewer-key and computer-key classification across all verified
   stamps, then draft the exact supported “human attested” wording.
-- [ ] Audit CorpusSigner/final-suite signature construction, ordering, covered
+      (2026-08-28 13:37)
+  The implementation checks only the first verified-role stamp and does not
+  require one; the desired human-attested wording is therefore unsupported.
+- [x] Audit CorpusSigner/final-suite signature construction, ordering, covered
   cases/results/outcomes, signer rule, invalid/absent behavior, and report
   surface. Do not write a suite-level claim until that coverage is recorded.
-- [ ] Add or name test-first coverage for every newly documented suite-signature
+      (2026-08-28 13:37)
+- [x] Add or name test-first coverage for every newly documented suite-signature
   field, ordering rule, absent-signature outcome, and human-attestation policy.
-- [ ] Reconcile the stage, gate, and suite rows into one claim matrix; every row
+      (2026-08-28 13:37)
+  Existing digest, order, tamper, create/no-op/stale, and computer-report tests
+  are named in the ledger. Missing verified-stamp order permutations,
+  required-role enforcement, signer authorization, absent-signature gate
+  outcome, and outcome-bearing suite coverage require later test-first work.
+- [x] Reconcile the stage, gate, and suite rows into one claim matrix; every row
   names evidence, success meaning, and non-claim.
-- [ ] Run the focused subset frequently and the full `just` gate after the
+      (2026-08-28 13:37)
+- [x] Run the focused subset frequently and the full `just` gate after the
   sub-section completes once available.
-- [ ] Commit: `EIMP-31 Phase 1B: gates and suite evidence`.
+      (2026-08-28 13:45)
+  The focused subset passed 7/7. The full gate passed formatting, workspace
+  clippy with warnings denied, and all 424 nextest tests.
+- [x] Commit: `EIMP-31 Phase 1B: gates and suite evidence`.
+      (2026-08-28 13:45)
 
 ## Gate A — Accept the integrity and provenance statement
 
@@ -163,9 +182,10 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
 
 **Date**: 2026-08-28
 **Updated By**: OpenAI Codex (GPT-5)
-**Changes**: Completed Phase 1A's focused evidence subset, source audit, full
-gate, and commit; corrected its nonexistent reviewer test and linked the
-resulting narrowed stage claims and discrepancies to the evidence ledger.
+**Changes**: Completed and committed Phase 1B after its focused subset and full
+gate passed. Corrected two nonexistent attestation tests and recorded the
+unsupported all-stamp human claim and outcome-bearing final-suite claim. Phase
+1 is complete and execution stops at Gate A for maintainer review.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)
