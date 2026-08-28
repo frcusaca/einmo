@@ -64,7 +64,7 @@ contributor-workflow consequences, and ordered compatibility work.
   disposition of EIMP-B through EIMP-G and overlapping existing EIMPs before
   deeper work is split out. Current documentation adopts the accepted standard
   after that EIMP completes.
-      (2026-08-27 15:02)
+      (2026-08-27 15:39)
 - [x] **[HUMAN REVIEWS 4–5 — MERGED INTO EIMP-A] Durability and persistence:**
   The durability and persistence workfiles are inputs to EIMP-A's integrated
   claim/ownership analysis. They are not independent human gates. EIMP-A must
@@ -163,9 +163,13 @@ unambiguous.
 
 ### Extraction execution protocol (§S.20)
 
-- [ ] Create EIMP-A first, before Phase 2A implementation. Run
-  `eimp_check.py gen_next` at creation time and use `eimp-write-plan`; keep the
-  design-local alias beside its assigned real EIMP identifier.
+- [x] Create EIMP-A first, before Phase 2A implementation. Ran
+  `eimp_check.py gen_next` at creation time and used `eimp-write-plan`; kept
+  the design-local alias beside its assigned real EIMP identifier.
+      (2026-08-27 15:02)
+  Created as draft EIMP 31 in the `eimp-31-integrity` worktree on branch
+  `eimp-31-integrity`. Its implementation ownership remains conditional on
+  EIMP 31's accepted evidence ledger and ownership map.
 - [ ] EIMP-A starts with the plain-language stage/signature claim matrix and
   suite-wide signature statement, then proposes the disposition of EIMP-B
   through EIMP-G and all overlapping existing EIMPs. It explicitly includes or
@@ -587,6 +591,12 @@ unambiguous.
 - [ ] Commit: `EIMP-11 complete: transactional hardening and documentation reset`.
 
 ## Last Updated
+
+**Date**: 2026-08-27
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded creation of EIMP-A as draft EIMP 31 in its dedicated
+worktree; retained all implementation ownership in EIMP 11 pending EIMP 31's
+accepted evidence and ownership map.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)

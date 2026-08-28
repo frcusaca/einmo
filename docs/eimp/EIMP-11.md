@@ -702,16 +702,18 @@ EIMP 11 is presently an umbrella design. The following lettered names are
 **design-local aliases**, not assigned EIMP identifiers or filenames. If the
 maintainer approves an extraction, `eimp_check.py gen_next` assigns its real
 little-endian number when the specification is created. Chronological EIMP 12
-is already represented by filename `EIMP-21`; if no intervening EIMP is
-created, EIMP-A would therefore become chronological EIMP 13 with filename
-`EIMP-31`, not `EIMP-12` or a literal `EIMP-A.md`.
+is represented by filename `EIMP-21`. EIMP-A has now been created as
+chronological EIMP 13, filename [`EIMP-31`](EIMP-31.md), on the
+`eimp-31-integrity` worktree; it is not `EIMP-12` or a literal `EIMP-A.md`.
 
-Until a numbered specification and plan are created, every item below remains
-owned by EIMP 11. Extraction is permitted only where the work has its own
-normative decision, testable completion condition, and execution sequence. An
-extracted EIMP copies the complete accepted contract it owns, while EIMP 11
-retains a short dependency and acceptance summary. No finding may disappear
-between plans, and no two active plans may claim implementation ownership.
+EIMP-A's numbered specification and plan now exist, but EIMP 11 retains all
+implementation ownership until EIMP 31 completes its evidence ledger and the
+maintainer accepts its ownership map. Extraction is permitted only where the
+work has its own normative decision, testable completion condition, and
+execution sequence. An extracted EIMP copies the complete accepted contract it
+owns, while EIMP 11 retains a short dependency and acceptance summary. No
+finding may disappear between plans, and no two active plans may claim
+implementation ownership.
 
 #### EIMP-A — Integrity, provenance, and decomposition charter
 
@@ -974,6 +976,12 @@ amend its concrete first pass.
   snapshot isolation.
 
 ## Last Updated
+
+**Date**: 2026-08-27
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded EIMP-A's creation as draft EIMP 31 in the dedicated
+`eimp-31-integrity` worktree. EIMP 11 retains implementation ownership until
+EIMP 31's evidence-backed ownership map is accepted.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)
