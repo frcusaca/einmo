@@ -2,11 +2,11 @@
 eimp: D13
 title: Integrity and provenance claims, stage semantics, and program decomposition
 author: OpenAI Codex (GPT-5) <noreply@openai.com>
-status: Draft
+status: Final
 type: Standards
 created: 2026-08-27
 supersedes: []
-begun: [ ]
+begun: [x]
 ---
 
 # EIMP-31: Integrity and provenance claims, stage semantics, and program decomposition
@@ -50,6 +50,41 @@ operational reliability, envelope hardening, documentation, and optional
 repository-SHA provenance. They are related to integrity, but they are not the
 same claim. This EIMP establishes the vocabulary and ownership map that lets
 each later proposal be smaller and enforceable.
+
+## @human — review now
+
+This is the review packet for the first EIMP-31 decision. No Rust or fixture
+change is requested at this point. Please review these three proposed decisions
+in order:
+
+1. **Stage and suite claims:** in [§S.3](#s3--stage-and-gate-claim-matrix),
+   are the proposed meanings of `generated`, `output`, `checked`, `verified`,
+   and a final suite signature correct? In particular, confirm that `output`
+   is only a reasonable-baseline acceptance, `checked` is not automatically a
+   human claim, and `verified` is a human attestation only under the stated
+   reviewer/computer-key policy.
+2. **Provenance boundary:** in [§S.4](#s4--human-review-and-provenance-language),
+   confirm that immediate predecessor evidence, repository-SHA provenance,
+   durability/recovery, Git history, CI policy, releases, and status displays
+   remain separate claims with the stated boundaries.
+3. **Program split:** in [§S.5](#s5--eimp-ownership-and-decomposition-charter),
+   approve, amend, merge, defer, or reject the proposed EIMP-B through EIMP-G
+   ownership/order and the retained ownership of EIMPs 01, 1, 4, 8, 9, and 11.
+
+@human: Reply against those numbered items, in prose or with inline edits. An
+approval establishes the intended standard; it does not assert that every
+sentence has already been proved against the current implementation. The
+evidence audit in §S.2 must either substantiate, narrow, or hand off each
+accepted statement before it becomes current-state documentation.
+
+@agent: Treat the response as Gate A input. Record each accepted/amended claim
+in the evidence ledger, do not create EIMP-B through EIMP-G, and do not change
+authoritative user-facing claims until the audit makes the wording true.
+
+@agent: Maintainer review recorded 2026-08-28: §S.3 `lgtm`, §S.4 `ok`, and
+§S.5 `ok`. This accepts the intended standard and decomposition direction.
+Gate A remains open until §S.2's evidence ledger proves or narrows each claim
+against the current implementation.
 
 ## Impact Overview
 
@@ -165,8 +200,7 @@ disposition. A discrepancy is resolved by correcting code/tests, narrowing the
 wording, or assigning a later EIMP; it is never solved by documenting a desired
 future property as present behavior.
 
-### S.3 — Stage and gate claim matrix
-
+### S.3 — Stage and gate claim matrix (@agent, lgtm)
 The following is the required shape of the final matrix. Text in the “final
 wording” column is a proposal subject to §S.2, not a claim that bypasses the
 audit.
@@ -185,7 +219,7 @@ links, configured reviewer policy, and a valid suite signature when claiming
 suite-level coverage. `generated/` remains the gitignored work file; it is a
 safe inspection result, not a committed approval level.
 
-### S.4 — Human-review and provenance language
+### S.4 — Human-review and provenance language (@agent, ok)
 
 The standard uses “human reviewed” only when the verified-stage policy accepts
 a configured reviewer key and rejects known computer-key attestation. A checked
@@ -201,7 +235,7 @@ is deliberately separate: it requires a verifiable relation between the input,
 repository identity, exact commit, working-tree state, dependency resolution,
 and evaluator binary. EIMP 31 does not add that relation.
 
-### S.5 — EIMP ownership and decomposition charter
+### S.5 — EIMP ownership and decomposition charter (@agent, ok)
 
 The EIMP 31 ledger assigns each concern to exactly one outcome:
 
@@ -305,6 +339,17 @@ tests demonstrate it.
   implementation evidence to audit before final wording.
 
 ## Last Updated
+
+**Date**: 2026-08-28
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded the maintainer's approval of §§S.3–S.5, moved the EIMP to
+Final with execution begun, and kept evidence-backed Gate A acceptance open.
+
+**Date**: 2026-08-28
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Added the top-level `@human` review packet for Gate A: the exact
+stage/suite claim, provenance-boundary, and program-decomposition decisions,
+with an `@agent` response protocol.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)

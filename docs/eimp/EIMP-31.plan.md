@@ -1,31 +1,48 @@
 # EIMP-31.plan — Integrity, provenance, and decomposition charter
 
-Execute this plan sequentially in the `eimp-31-integrity` worktree. Read
+Execute this plan sequentially in the
+`/yolo/einmo_worktrees/EIMP-31-integrity-provenance` worktree on branch
+`eimp-31-integrity`. Read
 [`EIMP-31.md`](EIMP-31.md) and EIMP 11 §S.20 first. This EIMP is a standards
 and documentation proposal: it does not change Rust behavior, the envelope
 format, or stage signatures until its evidence and claim matrix are accepted.
 
-`just` is unavailable in the current environment, so the nextest baseline is
-an environment blocker recorded in Phase 0. Do not substitute `cargo test` for
-that contract; run the specified baseline after installing `just` before any
-future Rust or fixture change.
+The repository test tools were installed during Phase 0. Python 3.14's
+development library requires the `LIBRARY_PATH` recorded in the evidence
+ledger; use it for every Cargo/`just` invocation in this worktree.
 
 ## Phase 0 — Establish evidence and a clean proposal baseline
 
 @agent: Do not make a Rust, fixture, or authoritative-claim change until the
 recorded baseline and evidence ledger make the affected claim testable.
 
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `metadata_whitespace_tamper_detected`, `generated_promotes_only_into_output`, `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`, `verified_attestation_human_then_computer_fails`, `documentation_links_resolve`.
-- [ ] Record the unavailable `just`/nextest baseline and toolchain state; after
-  `just` is installed, run and record fmt, workspace clippy, workspace nextest,
-  and doctest results separately before a Rust/fixture change.
-- [ ] Read EIMP 01 §S.0, EIMP 11 §S.20, the EIMP 11 transition, transaction,
+- [x] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `metadata_whitespace_tamper_detected`, `generated_promotes_only_into_output`, `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`, `promote_flags_non_human_for_the_computer_key_on_verified`.
+      (2026-08-28 12:52)
+  The original draft named nonexistent tests
+  `verified_attestation_human_then_computer_fails` and
+  `documentation_links_resolve`; the former was replaced by the current
+  verified-stage policy test and the latter remains future documentation
+  coverage rather than a baseline test.
+- [x] Record the `just`/nextest baseline and toolchain state; run and record
+  fmt, workspace clippy, workspace nextest, and doctest results separately
+  before a Rust/fixture change.
+      (2026-08-28 13:11)
+  Installed `just 1.58.0` and `cargo-nextest 0.9.143`. The full `just` gate
+  passed after supplying Python 3.14's development-library directory through
+  `LIBRARY_PATH`; workspace doctests passed separately with zero doctests in
+  each of the three crates.
+- [x] Read EIMP 01 §S.0, EIMP 11 §S.20, the EIMP 11 transition, transaction,
   durability, persistence, attestation, and crate/document workfiles, and the
   current README integrity/gate material.
-- [ ] Create the EIMP 31 evidence ledger with columns: claim subject, source
+      (2026-08-28 13:11)
+- [x] Create the EIMP 31 evidence ledger with columns: claim subject, source
   location, fixture/test, exact observed behavior, proposed wording, non-claim,
   owner, discrepancy, and disposition.
-- [ ] Commit: `EIMP-31 Phase 0: integrity evidence baseline`.
+      (2026-08-28 13:11)
+  Created
+  [`EIMP-31.workfile.evidence-ledger.md`](EIMP-31.workfile.evidence-ledger.md).
+- [x] Commit: `EIMP-31 Phase 0: integrity evidence baseline`.
+      (2026-08-28 13:21)
 
 ## Phase 1 — Audit byte, stage, and suite evidence
 
@@ -68,6 +85,10 @@ recorded baseline and evidence ledger make the affected claim testable.
 
 ## Gate A — Accept the integrity and provenance statement
 
+- [x] **@human — INTENDED STANDARD ACCEPTED:** the maintainer marked §S.3
+  `lgtm` and §§S.4–S.5 `ok`. Treat those sections as the design target while
+  the audit determines which wording current evidence supports.
+      (2026-08-28 12:52)
 - [ ] **@human — DECISION REQUIRED:** present the evidence ledger and the concise
   stage/gate/suite claim matrix from EIMP 31 §§S.2–S.4. The request must state
   all Library User Experience, Integration, Development, and Migration effects,
@@ -127,6 +148,11 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
   provenance charter`.
 
 ## Last Updated
+
+**Date**: 2026-08-28
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed Phase 0, updated the plan to the mandated worktree and
+resolved toolchain state, and prepared its integrity-evidence baseline commit.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)
