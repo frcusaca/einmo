@@ -48,22 +48,34 @@ recorded baseline and evidence ledger make the affected claim testable.
 
 ### Phase 1A — Verify envelope and stage-promotion evidence (§S.2–S.4)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `metadata_whitespace_tamper_detected`, `promote_refuses_tampered_source`, `promote_cosigns_when_destination_content_matches`, `verified_attestation_expected_reviewer_among_cosigners_passes`.
-- [ ] Trace raw-byte verification, stamp-chain verification, and every
+- [x] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `metadata_whitespace_tamper_detected`, `promote_refuses_tampered_source`, `promote_cosigns_when_destination_content_matches`, `full_promotion_chain_verifies`, `output_level_accepts_a_baseline_with_no_generated_stamp`, `multi_stage_stamp_parse_preserves_order`, `empty_passphrase_verified_stamp_is_detectably_computer`.
+      (2026-08-28 13:27)
+  The original reviewer-among-cosigners test name does not exist; its missing
+  policy coverage is recorded for Phase 1B rather than inferred from another
+  test.
+- [x] Trace raw-byte verification, stamp-chain verification, and every
   `stage:<name>` creation path from parser to promotion; record exactly what is
   signed and no inferred property.
-- [ ] Audit generated, output, checked, and verified artifacts against signed
+      (2026-08-28 13:27)
+- [x] Audit generated, output, checked, and verified artifacts against signed
   fixtures, including invalid, missing, duplicate, human, and computer-key
   stamp cases.
-- [ ] Record the exact immediate-predecessor relation actually evidenced by a
+      (2026-08-28 13:27)
+- [x] Record the exact immediate-predecessor relation actually evidenced by a
   promotion; if source stage/hash/signer material is absent or ambiguous, mark
   it as a discrepancy rather than promised provenance.
-- [ ] Draft the stage rows of §S.3 using only the ledger evidence and list the
+      (2026-08-28 13:27)
+- [x] Draft the stage rows of §S.3 using only the ledger evidence and list the
   non-claims beside each row.
-- [ ] Run the focused subset whenever a new audit fixture/test is added; run the
+      (2026-08-28 13:27)
+- [x] Run the focused subset whenever a new audit fixture/test is added; run the
   full `just` gate when the sub-section completes once the environment blocker
   is removed.
-- [ ] Commit: `EIMP-31 Phase 1A: stage evidence and claim draft`.
+      (2026-08-28 13:34)
+  No fixtures or Rust tests changed. The full gate passed formatting, workspace
+  clippy with warnings denied, and all 424 nextest tests.
+- [x] Commit: `EIMP-31 Phase 1A: stage evidence and claim draft`.
+      (2026-08-28 13:34)
 
 ### Phase 1B — Verify gate, reviewer, and suite-signature evidence (§S.3–S.4)
 
@@ -151,8 +163,9 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
 
 **Date**: 2026-08-28
 **Updated By**: OpenAI Codex (GPT-5)
-**Changes**: Completed Phase 0, updated the plan to the mandated worktree and
-resolved toolchain state, and prepared its integrity-evidence baseline commit.
+**Changes**: Completed Phase 1A's focused evidence subset, source audit, full
+gate, and commit; corrected its nonexistent reviewer test and linked the
+resulting narrowed stage claims and discrepancies to the evidence ledger.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)
