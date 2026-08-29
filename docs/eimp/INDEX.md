@@ -28,7 +28,7 @@ ls docs/eimp | rev | sort -V | rev
 | [EIMP-01](EIMP-01.md) | A separate generation phase writing an uncommitted `generated/` stage, and validation levels that compare only against their predecessor | Implementing | 2026-08-11 | Claude Code (Opus 5) |
 | [EIMP-11](EIMP-11.md) | Reliability hardening, transactional persistence, and documentation reset | Draft | 2026-08-26 | OpenAI Codex (GPT-5) |
 | [EIMP-21](EIMP-21.md) | Paired Python and JavaScript Project Euler answer suites | Draft | 2026-08-27 | OpenAI Codex (GPT-5) |
-| [EIMP-31](EIMP-31.md) | Integrity and provenance claims, stage semantics, and program decomposition | Final | 2026-08-27 | OpenAI Codex (GPT-5) |
+| [EIMP-31](EIMP-31.md) | Integrity and provenance claims, stage semantics, and program decomposition | Implementing | 2026-08-27 | OpenAI Codex (GPT-5) |
 
 ---
 
@@ -146,6 +146,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-08-29
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Updated EIMP 31 from Final to Implementing after Gate A accepted
+its audited integrity matrix and Phase 2 produced the ownership charter.
 
 **Date**: 2026-08-28
 **Updated By**: OpenAI Codex (GPT-5)

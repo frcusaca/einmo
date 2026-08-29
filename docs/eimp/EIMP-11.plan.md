@@ -170,11 +170,16 @@ unambiguous.
   Created as draft EIMP 31 in the `eimp-31-integrity` worktree on branch
   `eimp-31-integrity`. Its implementation ownership remains conditional on
   EIMP 31's accepted evidence ledger and ownership map.
-- [ ] EIMP-A starts with the plain-language stage/signature claim matrix and
+- [x] EIMP-A starts with the plain-language stage/signature claim matrix and
   suite-wide signature statement, then proposes the disposition of EIMP-B
   through EIMP-G and all overlapping existing EIMPs. It explicitly includes or
   excludes every current EIMP 11 section, workfile, finding, test, and human
   question; Reviews 4 and 5 are contextual inputs, not separate gates.
+      (2026-08-29 09:57)
+  EIMP 31 Gate A accepted the audited narrowed matrix. Its Phase 2 ownership
+  proposal maps every EIMP 11 plan block, EIMP 8 P-item, existing-EIMP
+  overlap, discrepancy, and test family. Gate B remains open, so no candidate
+  implementation checkbox has transferred yet.
 - [ ] Do not create EIMP-B through EIMP-G until EIMP-A's integrity statement and
   ownership proposal are accepted. For each subsequently approved extraction,
   run `eimp_check.py gen_next`, create its specification and plan with
@@ -591,6 +596,12 @@ unambiguous.
 - [ ] Commit: `EIMP-11 complete: transactional hardening and documentation reset`.
 
 ## Last Updated
+
+**Date**: 2026-08-29
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed EIMP-A's claim-matrix and exhaustive ownership-proposal
+handoff to EIMP 31 with a timestamp. Gate B remains the explicit stop, and
+EIMP 11 retains candidate implementation tasks until numbered children exist.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)

@@ -706,14 +706,17 @@ is represented by filename `EIMP-21`. EIMP-A has now been created as
 chronological EIMP 13, filename [`EIMP-31`](EIMP-31.md), on the
 `eimp-31-integrity` worktree; it is not `EIMP-12` or a literal `EIMP-A.md`.
 
-EIMP-A's numbered specification and plan now exist, but EIMP 11 retains all
-implementation ownership until EIMP 31 completes its evidence ledger and the
-maintainer accepts its ownership map. Extraction is permitted only where the
-work has its own normative decision, testable completion condition, and
-execution sequence. An extracted EIMP copies the complete accepted contract it
-owns, while EIMP 11 retains a short dependency and acceptance summary. No
-finding may disappear between plans, and no two active plans may claim
-implementation ownership.
+EIMP-A's numbered specification and plan now exist. The maintainer accepted
+EIMP 31's audited integrity matrix at Gate A on 2026-08-28; its Phase 2
+ownership proposal is recorded in
+[`EIMP-31.workfile.ownership-ledger.md`](EIMP-31.workfile.ownership-ledger.md)
+and awaits Gate B. EIMP 11 retains all candidate implementation ownership
+until that gate accepts the map and a numbered child receives a timestamped
+handoff. Extraction is permitted only where the work has its own normative
+decision, testable completion condition, and execution sequence. An extracted
+EIMP copies the complete accepted contract it owns, while EIMP 11 retains a
+short dependency and acceptance summary. No finding may disappear between
+plans, and no two active plans may claim implementation ownership.
 
 #### EIMP-A — Integrity, provenance, and decomposition charter
 
@@ -790,12 +793,19 @@ storage capabilities rather than assume path mutation. Completion requires
 matching library, CLI, JSON, and server behavior with deterministic tests for
 every formerly swallowed or order-dependent failure.
 
-#### EIMP-E — Envelope and attestation hardening
+#### EIMP-E — Envelope, attestation, and suite-evidence hardening
 
 Extract §§S.13, S.15, and S.16 into one EIMP covering strict wire grammar,
 validated metadata, typed passphrase-quality results, and accurate attestation
 claims. EIMP 11 §S.2's urgent complete-stamp correction remains in EIMP 11 and
 becomes EIMP-E's prerequisite; extraction must not delay it.
+
+The Phase 2 audit proposes expanding this candidate to own the currently
+missing signed predecessor representation, reviewer authorization semantics,
+and outcome-bearing final-suite evidence with absent/invalid reporting. EIMP 1
+retains the current stage-section `CorpusSigner` implementation and EIMP 5
+retains Merkle/performance work; neither currently supplies those stronger
+semantics.
 
 The compression score is retained. It may be described only as its actual
 compression-based heuristic, never as entropy, identity, or proof of human
@@ -976,6 +986,15 @@ amend its concrete first pass.
   snapshot isolation.
 
 ## Last Updated
+
+**Date**: 2026-08-29
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded EIMP 31 Gate A acceptance and linked its exhaustive Phase
+2 ownership proposal while retaining candidate work in EIMP 11 until Gate B
+and numbered-child handoffs. Expanded the proposed EIMP-E boundary to include
+the audited missing predecessor, reviewer-authorization, and final-suite
+evidence semantics without taking EIMP 1/EIMP 5's current implementation or
+performance ownership.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)

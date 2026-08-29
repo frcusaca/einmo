@@ -2,7 +2,7 @@
 eimp: D13
 title: Integrity and provenance claims, stage semantics, and program decomposition
 author: OpenAI Codex (GPT-5) <noreply@openai.com>
-status: Final
+status: Implementing
 type: Standards
 created: 2026-08-27
 supersedes: []
@@ -83,8 +83,10 @@ authoritative user-facing claims until the audit makes the wording true.
 
 @agent: Maintainer review recorded 2026-08-28: §S.3 `lgtm`, §S.4 `ok`, and
 §S.5 `ok`. This accepts the intended standard and decomposition direction.
-Gate A remains open until §S.2's evidence ledger proves or narrows each claim
-against the current implementation.
+After the §S.2 audit narrowed the current claims and exposed the unsupported
+human-attestation and final-suite wording, the maintainer accepted the audited
+matrix at Gate A on 2026-08-28. The stronger desired claims remain future
+implementation work; they are not current behavior.
 
 ## Impact Overview
 
@@ -244,7 +246,7 @@ The EIMP 31 ledger assigns each concern to exactly one outcome:
 | EIMP-B — transaction semantics/API | Create after EIMP 31 acceptance | EIMP 11 §§S.4–S.7, operation boundaries, snapshots, conflicts, receipts, reference contract | no filesystem representation; must use this EIMP's non-claim vocabulary |
 | EIMP-C — filesystem persistence | Create after EIMP-B contract acceptance | EIMP 11 §S.8, selected crash floor, old-or-new recovery, locking, migration, fault evidence | no history browser, Git management, CI policy, or status publication |
 | EIMP-D — fail-closed operations | Propose after EIMP 11 critical fixes | EIMP 11 §§S.9–S.11 and S.14 | no persistence-architecture decision; use backend capabilities rather than path assumptions |
-| EIMP-E — envelope/attestation hardening | Propose after EIMP 11 §S.2 | EIMP 11 §§S.13, S.15, S.16 and score-interface follow-up | EIMP 11 retains urgent complete-stamp correction; compression score remains unless a later decision changes it |
+| EIMP-E — envelope/attestation and suite-evidence hardening | Create after EIMP 11 §S.2 | EIMP 11 §§S.13, S.15, S.16, score-interface follow-up, signed predecessor representation, reviewer authorization, and outcome-bearing final-suite evidence | EIMP 11 retains urgent complete-stamp correction; compression score remains; no transaction, durability, source-repository, or Merkle-performance ownership |
 | EIMP-F — documentation authority | Defer until current behavior stabilizes | EIMP 11 §S.19 documentation, consistency tests, ledger, dispositions | no implementation ownership merely because it documents a feature |
 | EIMP-G — repository-source provenance | Defer; create only with a threat model | checkout/clone-at-SHA workflow and signed source provenance | not required for current stage claims; no Git/CI/release ownership |
 | EIMP 01 | Retain | four stages, adjacent gates, generation behavior | EIMP-B/C may address atomic publication mechanics only |
@@ -257,6 +259,14 @@ The EIMP 31 ledger assigns each concern to exactly one outcome:
 EIMP 31 must validate this table against every unchecked EIMP 11 plan item,
 all EIMP 8 P-items, and EIMP 9/EIMP 01 overlaps. Any row found too broad,
 duplicated, or unsupported is amended before child EIMPs are created.
+
+The Phase 2 audit is recorded in
+[`EIMP-31.workfile.ownership-ledger.md`](EIMP-31.workfile.ownership-ledger.md).
+It maps every unchecked EIMP 11 plan block, EIMP 8 P0–P41, existing-EIMP
+overlap, evidence discrepancy, dependency, human choice, impact axis,
+migration boundary, and test family to one current owner and one proposed
+disposition. Gate B must accept or amend that ledger before a child receives a
+number or an EIMP 11 implementation checkbox is transferred.
 
 ### S.6 — Documentation and enforcement
 
@@ -312,18 +322,21 @@ Rejected. A desired repository-SHA provenance workflow or suite-signature
 coverage rule is not a present guarantee until code, fixtures, and verification
 tests demonstrate it.
 
-## Open Questions
+## Resolved Questions
 
-- What exact bytes, predecessor information, and signer material does each
-  current stage-promotion stamp cover after the §S.2 audit?
-- What exact ordered data does the current final suite signature cover, and how
-  is its signer authorized or its absence reported?
-- Which wording accurately distinguishes a checked reviewer from a human
-  verified reviewer under the present configuration model?
-- Should EIMP-G be created after the matrix identifies a concrete source-SHA
-  threat model, or remain a deferred optional workflow?
-- Does the ownership ledger support every proposed EIMP-B through EIMP-F, or
-  should any candidate merge into an existing EIMP or remain in EIMP 11?
+- Current stage stamps cover the raw initial envelope prefix and canonicalized
+  prior stamp records as detailed in the evidence ledger; they do not encode
+  an exact predecessor tuple or bind directory stage.
+- Current `.section.sig` covers one stage's ordered complete artifact bytes,
+  not affirmative outcomes; it has no expected-signer policy and is not a gate
+  or report input. The expanded EIMP-E candidate owns the stronger design.
+- Current verified policy checks only the first verified-role stamp, optionally
+  by prefix, and therefore cannot yet be called required human attestation.
+- EIMP-G remains deferred without a reserved number until a concrete
+  repository-source threat model exists.
+- The Phase 2 ledger recommends creating B–E, deferring F–G, and retaining the
+  exact existing-EIMP boundaries it records. Gate B is the remaining decision,
+  not an unresolved design ambiguity inside this EIMP.
 
 ## References
 
@@ -340,10 +353,19 @@ tests demonstrate it.
 
 ## Last Updated
 
+**Date**: 2026-08-29
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Added the exhaustive Phase 2 ownership-ledger authority, expanded
+EIMP-E to own the missing predecessor/reviewer/final-suite evidence semantics,
+and resolved every former Open Question into an audited answer or explicit
+Gate B disposition.
+
 **Date**: 2026-08-28
 **Updated By**: OpenAI Codex (GPT-5)
-**Changes**: Recorded the maintainer's approval of §§S.3–S.5, moved the EIMP to
-Final with execution begun, and kept evidence-backed Gate A acceptance open.
+**Changes**: Recorded Gate A acceptance of the audited, narrowed integrity
+matrix and moved EIMP 31 to Implementing. Unsupported all-stamp human
+attestation and outcome-bearing final-suite claims remain future work rather
+than current documentation claims.
 
 **Date**: 2026-08-28
 **Updated By**: OpenAI Codex (GPT-5)

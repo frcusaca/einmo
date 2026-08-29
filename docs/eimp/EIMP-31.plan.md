@@ -120,29 +120,62 @@ recorded baseline and evidence ledger make the affected claim testable.
   `lgtm` and §§S.4–S.5 `ok`. Treat those sections as the design target while
   the audit determines which wording current evidence supports.
       (2026-08-28 12:52)
-- [ ] **@human — DECISION REQUIRED:** present the evidence ledger and the concise
+- [x] **@human — DECISION REQUIRED:** present the evidence ledger and the concise
   stage/gate/suite claim matrix from EIMP 31 §§S.2–S.4. The request must state
   all Library User Experience, Integration, Development, and Migration effects,
   identify every discrepancy or unsupported desired claim, and ask whether this
   wording is the current einmo integrity/attestation standard.
-- [ ] Stop: do not change current authoritative documentation or create EIMP-B
+      (2026-08-28 14:16)
+  The maintainer answered `yes`, accepting the audited narrowed matrix and its
+  recorded unsupported stronger claims as future implementation work.
+- [x] Stop: do not change current authoritative documentation or create EIMP-B
   through EIMP-G until Gate A accepts or amends the statement.
+      (2026-08-28 14:16)
+  Gate A accepted the matrix; Phase 2 may assign ownership. No child EIMP has
+  been created.
 
 ## Phase 2 — Assign ownership and produce the program charter
 
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `documentation_links_resolve`, `eimp_index_matches_frontmatter`, `no_active_document_points_to_superseded_behavior`, `eimp01_generate_promote_comprehensive`.
-- [ ] Inventory every unchecked EIMP 11 plan item, EIMP 8 P-item, and overlapping
+- [x] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `eimp01_generate_promote_comprehensive`; run `eimp_check.py check` and the local Markdown-target check recorded in the ownership ledger.
+      (2026-08-29 09:57)
+  The proposed `documentation_links_resolve`,
+  `eimp_index_matches_frontmatter`, and
+  `no_active_document_points_to_superseded_behavior` Rust tests do not exist;
+  they remain explicit EIMP-F/Phase 3 test-first requirements rather than
+  silently passing names. The existing focused test passed before and after
+  the environment rollover.
+- [x] Inventory every unchecked EIMP 11 plan item, EIMP 8 P-item, and overlapping
   EIMP 1, EIMP 4, EIMP 9, and EIMP 01 requirement against the accepted matrix.
-- [ ] Complete §S.5's ledger for EIMP-B through EIMP-G: included work,
+      (2026-08-29 09:57)
+  The ledger also includes EIMP 5 because its Merkle/performance scope touches
+  but does not own final-suite semantics.
+- [x] Complete §S.5's ledger for EIMP-B through EIMP-G: included work,
   exclusions, dependencies, human decisions, proposed owner, and exact tests.
-- [ ] For every candidate, decide whether to create a numbered EIMP, merge it
+      (2026-08-29 09:57)
+  Created
+  [`EIMP-31.workfile.ownership-ledger.md`](EIMP-31.workfile.ownership-ledger.md).
+- [x] For every candidate, decide whether to create a numbered EIMP, merge it
   into an existing EIMP, defer it with a triggering condition, or reject it;
   explain the consequence for API, integration, development, and migration.
-- [ ] Update EIMP 11 with timestamped ownership handoffs only after the ledger
+      (2026-08-29 09:57)
+  Recommend creating B–E in dependency order and deferring F–G without
+  reserving identifiers. Existing EIMPs retain the audited boundaries.
+- [x] Update EIMP 11 with timestamped ownership handoffs only after the ledger
   gives each moved task and test one active owner.
-- [ ] Re-run `eimp_check.py check`, link checks, and the focused subset; run
+      (2026-08-29 09:57)
+  Recorded completion of EIMP-A's matrix/map deliverable in EIMP 11 and linked
+  the ledger. Gate B remains open, so candidate implementation tasks correctly
+  remain with EIMP 11 until accepted numbered children receive handoffs.
+- [x] Re-run `eimp_check.py check`, link checks, and the focused subset; run
   full `just` when available.
-- [ ] Commit: `EIMP-31 Phase 2: ownership and decomposition charter`.
+      (2026-08-29 10:07)
+  Numbering and all local Markdown link targets passed. The focused test
+  passed. The first sandboxed full run exposed five socket-bind restrictions;
+  all five passed outside the socket sandbox, followed by a clean unrestricted
+  full gate: formatting, workspace clippy with warnings denied, and 424/424
+  nextest tests.
+- [x] Commit: `EIMP-31 Phase 2: ownership and decomposition charter`.
+      (2026-08-29 10:07)
 
 ## Gate B — Accept the ownership map
 
@@ -180,12 +213,18 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
 
 ## Last Updated
 
+**Date**: 2026-08-29
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed and committed Phase 2: Gate A record, exhaustive
+ownership proposal, EIMP 11 handoff record, corrected nonexistent test names,
+numbering/link/focused checks, and the clean 424-test full gate. Execution now
+stops at Gate B.
+
 **Date**: 2026-08-28
 **Updated By**: OpenAI Codex (GPT-5)
-**Changes**: Completed and committed Phase 1B after its focused subset and full
-gate passed. Corrected two nonexistent attestation tests and recorded the
-unsupported all-stamp human claim and outcome-bearing final-suite claim. Phase
-1 is complete and execution stops at Gate A for maintainer review.
+**Changes**: Recorded the maintainer's Gate A acceptance of the audited,
+narrowed integrity matrix and opened Phase 2 ownership/decomposition work. No
+child EIMP was created.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)
