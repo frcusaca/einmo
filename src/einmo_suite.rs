@@ -1,6 +1,6 @@
 //! The test runner: [`EinmoTestRunner`] drives an [`Evaluator`] over the
 //! `input/` tree, assembles signed `.einmo` envelopes, and writes them to
-//! `output/`.
+//! `generated/`.
 //!
 //! The trait is einmo's own — `Vec<String>`, no dependency on any Foolish
 //! crate. Adapters (in zweimomo) format their interpreter's values to strings
@@ -68,22 +68,19 @@ pub struct TestResults {
     pub integrity: SuiteIntegrity,
 }
 
-/// The escalating validation levels (FOOP-64 §"The escalating validation
-/// levels").
+/// The three independent validation gates (EIMP 01 §S.4).
 ///
 /// A **level** is not a **stage** (`crate::stage::Stage`), even though the
 /// two share variant names — `EIMP-7` §S.9 pins the distinction: a stage is
-/// a *place* an artifact lives (the output stage, the checked stage, the
-/// verified stage — three directories, no ordering implied on their own); a
-/// level is `einmo test`'s *policy* for how strict its gate is (three
-/// ordered thresholds: `Output` < `Checked` < `Verified`). `verified/` the
+/// a *place* an artifact lives (generated, output, checked, or verified); a
+/// level selects one of the three links through `Output`, `Checked`, or
+/// `Verified`. `verified/` the
 /// directory exists whether or not anyone demands `ValidationLevel::Verified`
 /// of the suite, and a suite validated at level `Checked` still has a
 /// `verified/` stage directory it simply does not judge. [`Self::stage`]
 /// is the one place that bridges the two, explicitly.
 ///
-/// The levels **escalate — they do not replace**: each performs everything the
-/// level below it requires, plus its own. `Verified ⊃ Checked ⊃ Output`.
+/// The levels do **not** escalate: each checks exactly one link.
 ///
 /// There is **no default**: a suite states which level it produces and
 /// validates, because only the suite's author knows whether an unpopulated
@@ -92,16 +89,16 @@ pub struct TestResults {
 /// this API, may default — the library may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ValidationLevel {
-    /// The suite is well-formed and evaluates: no extraneous files, non-empty,
-    /// every input evaluates to a self-verifying `output/` artifact, no
-    /// orphans there.
+    /// The suite is well-formed and evaluates into `generated/`, then
+    /// `generated` ↔ `output` match in compared content and signatures verify.
     Output,
-    /// …plus a reviewed baseline: `output` ↔ `checked` match up exactly, their
-    /// content is identical, and `checked/`'s signatures verify.
+    /// The configured review link: `output` ↔ `checked` match in compared
+    /// content and both artifacts' signatures verify.
     Checked,
-    /// …plus human attestation: `checked` ↔ `verified` match up exactly, their
-    /// content is identical, `verified/`'s signatures verify under the
-    /// reviewer's key, and no stamp carries the computer key.
+    /// The attestation link: `checked` ↔ `verified` match, signatures verify,
+    /// and the current first-verified-stamp reviewer checks report no problem.
+    /// EIMP 31 records that a stamp is not currently required and later
+    /// co-signatures are not evaluated.
     Verified,
 }
 
@@ -2678,6 +2675,98 @@ mod tests {
             .is_err(),
             "generated/ must refuse retraction"
         );
+    }
+
+    /// EIMP 31's evidence contract: distinguish stage-link agreement,
+    /// reviewer-policy signals, and optional stage-section evidence without
+    /// turning any of them into a Git, CI, source, or durability claim.
+    #[test]
+    fn eimp31_integrity_claims_comprehensive() {
+        let (_tmp, runner) = suite();
+        let config = runner.config().clone();
+        std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        promote(&config, Stage::Output, Stage::Checked);
+        promote(&config, Stage::Checked, Stage::Verified);
+
+        let (_, reviewer_key) = crate::signature::derive_keypair("a-human-reviewer-passphrase");
+        let reviewer_config = config
+            .clone()
+            .with_validation_level(ValidationLevel::Verified)
+            .with_reviewer_key_prefix(hex::encode(reviewer_key.to_bytes()));
+        let valid_reviewer =
+            check_suite_integrity(&reviewer_config, FailurePolicy::FailAtEnd).unwrap();
+        assert!(
+            valid_reviewer.is_clean(),
+            "the configured reviewer evidence must satisfy the current gate: {:?}",
+            valid_reviewer.problems
+        );
+
+        let corpus_signer =
+            crate::corpus_signer::CorpusSigner::new(config.work_dir(), crate::Collation::DEFAULT);
+        assert!(
+            corpus_signer.verify(Stage::Verified).is_err(),
+            "absent .section.sig must be represented as absent evidence"
+        );
+        assert!(
+            check_suite_integrity(&reviewer_config, FailurePolicy::FailAtEnd)
+                .unwrap()
+                .is_clean(),
+            "absence of optional section evidence is not a stage-gate failure"
+        );
+        corpus_signer
+            .sign(
+                Stage::Verified,
+                &crate::config::KeySource::from_passphrase("suite-evidence-key"),
+            )
+            .unwrap();
+        corpus_signer.verify(Stage::Verified).unwrap();
+
+        let (_invalid_tmp, invalid_runner) = suite();
+        let invalid_config = invalid_runner.config().clone();
+        std::fs::write(invalid_config.input_path().join("b.foo"), "{6;}").unwrap();
+        invalid_runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&invalid_config);
+        promote(&invalid_config, Stage::Output, Stage::Checked);
+        let report = crate::suite::EinmoSuite::scan(
+            crate::storage::EinmoDirectory::new(invalid_config.clone()),
+            None,
+        )
+        .unwrap()
+        .promote(
+            Stage::Checked,
+            Stage::Verified,
+            &crate::config::KeySource::from_passphrase(""),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(report.promoted[0].non_human);
+        let invalid_reviewer = check_suite_integrity(
+            &invalid_config.with_validation_level(ValidationLevel::Verified),
+            FailurePolicy::FailAtEnd,
+        )
+        .unwrap();
+        assert!(
+            invalid_reviewer
+                .problems
+                .iter()
+                .any(|problem| matches!(problem, Problem::KeyDerivedFromEmptyPassphrase { .. })),
+            "the known computer key must remain explicit invalid reviewer evidence"
+        );
+
+        let readme = include_str!("../README.md");
+        for boundary in [
+            "does **not yet** support a",
+            "contains no affirmative gate outcomes",
+            "do not by themselves establish Git",
+        ] {
+            assert!(
+                readme.contains(boundary),
+                "README must preserve EIMP 31 boundary {boundary:?}"
+            );
+        }
     }
 
     /// The levels no longer escalate (EIMP-01 §S.4): each names exactly one

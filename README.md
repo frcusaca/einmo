@@ -8,18 +8,18 @@ Einmo is a standalone Rust crate for snapshot-style testing where every
 generated output is a **signed artifact** and promotion between review stages
 is a **deliberate, attributable act** -- never an automated accept.
 
-The genre goes by several names (see below). Whatever you call it, the
-universal lifecycle is the same: a machine generates output, a human reviews
-the diff, and the reviewed output becomes the baseline that future runs are
-checked against. Einmo's contribution is to make each step of that lifecycle
-**cryptographically attested** and **separately inspectable**, so that an
-auditor can tell who produced a baseline, who reviewed it, and whether the
-reviewer was a human or a machine.
+The genre goes by several names (see below). Whatever you call it, the common
+lifecycle is the same: a machine generates output, someone reviews the diff,
+and accepted output becomes the baseline that future runs are checked against.
+Einmo makes each step **cryptographically signed** and **separately
+inspectable**. A valid signature identifies the signing public key and covered
+bytes; identity, human authorization, source provenance, and operational
+durability require additional policy and evidence described below.
 
 ### What einmo adds
 
-- **Three-stage promotion pipeline**: the output stage, the checked stage,
-  and the verified stage. Each stage is a directory; each promotion appends
+- **Four-stage promotion pipeline**: generated, output, checked, and verified.
+  Each stage is a directory; each promotion appends
   a signed stamp. Each stage also carries its own nested `flagged/` sink for
   artifacts set aside pending reviewer action.
 - **Ed25519 + Argon2id signing**: every `.einmo` file carries a tamper-evident
@@ -88,12 +88,14 @@ matters.
 
 ## The Four Stages
 
+<!-- eimp31:stage-order generated,output,checked,verified -->
+
 | Stage | Directory | Committed | What it holds | Who writes it |
 |---|---|---|---|---|
 | **The generation stage** | `generated/` | **no** — gitignored | Fresh results, signed by the runner. The work file. | `einmo generate` |
 | **The output stage** | `output/` | yes | The accepted baseline: it ran, and the output looks reasonable | `einmo promote generated to output` |
 | **The checked stage** | `checked/` | yes | Reviewed outputs (AI or human promoted) | `einmo promote output to checked` |
-| **The verified stage** | `verified/` | yes | Human-signed (passphrase required) | `einmo promote checked to verified` |
+| **The verified stage** | `verified/` | yes | The configured attestation target; see the current reviewer-policy limitation below | `einmo promote checked to verified` |
 
 `generated/` is a stage in every respect the others are — signed artifacts,
 verify-on-inspect, its own nested `flagged/` sink, promotion into the next
@@ -119,15 +121,17 @@ commit `output/`.
 
 ## What Passing Means
 
-**Your suite passes when all three gates pass.** That's the whole claim, and
-it is worth understanding what it is built out of, because a red gate tells
-you not just *that* something is wrong but *where*.
+**The full stage chain agrees when all three gates pass.** Each gate checks one
+link only, so a red gate tells you not just *that* something is wrong but
+*where*. A green gate establishes only the evidence in the table and current
+implementation notes below; it does not by itself establish signer identity,
+Git history, source provenance, CI/release approval, or filesystem durability.
 
 Results move through four stages, one step at a time:
 
 ```
 generated  ──▶  output  ──▶  checked  ──▶  verified
-  it ran       reasonable      reviewed      attested
+ work result     baseline      review claim   attestation target
 ```
 
 Each arrow is a promotion, and each promotion adds a signature. Each gate
@@ -137,7 +141,39 @@ checks exactly one arrow:
 |---|---|---|
 | `--level output` | `generated` ↔ `output` | the code still produces the baseline you committed |
 | `--level checked` | `output` ↔ `checked` | that baseline is what somebody reviewed |
-| `--level verified` | `checked` ↔ `verified` | what they reviewed is what a human signed |
+| `--level verified` | `checked` ↔ `verified` | the compared body sections agree and the current reviewer-key checks report no problem |
+
+### Current integrity claims and boundaries
+
+This is the authoritative current-state summary established by EIMP 31:
+
+- A valid `.einmo` envelope proves that the recorded public keys signed the
+  byte ranges defined by the format. Ordinary `einmo generate` execution runs
+  the configured evaluator, but a standalone generated artifact does not prove
+  who ran it or bind it to a repository commit.
+- The output gate regenerates, verifies both sides, and compares
+  `generated` ↔ `output`. Promoting accepts a reasonable baseline; it is not a
+  semantic or stylistic review. Legacy output artifacts without a
+  `stage:generated` stamp are accepted, so the green gate—not that stamp—is the
+  current freshness evidence.
+- The checked gate verifies and compares `output` ↔ `checked`. Its promotion
+  records the configured review claim, but a checked stamp does not by itself
+  identify a human.
+- The verified gate verifies and compares `checked` ↔ `verified`, then applies
+  the configured reviewer-prefix and known-computer-key checks. **Current
+  limitation:** it examines only the first `stage:verified` stamp and does not
+  require such a stamp to exist. Until EIMP 11 and its envelope/attestation
+  successor repair complete-set enforcement, a green verified gate must not be
+  described as proof of required human attestation.
+- A stage's optional `.section.sig` signs that stage's ordered case identifiers
+  and complete artifact bytes. It contains no affirmative gate outcomes, has no
+  expected-signer policy, and is not consumed by `einmo verify` or reports.
+  Its absence therefore means “no section signature,” not a failed gate. It is
+  not yet the outcome-bearing final-suite evidence planned by EIMP 31.
+- Stage signatures and section signatures do not by themselves establish Git
+  retention, a source repository or commit, clean working-tree state,
+  dependency/evaluator identity, CI or release approval, status/badge truth, or
+  crash durability.
 
 Three gates instead of one, for two reasons. A red gate **names the link that
 broke** — "the code changed" and "the review is stale" are different problems
@@ -250,7 +286,7 @@ It also **does not re-check** the generated↔output link. That is the output
 gate's job, and duplicating it here would only tell you twice about the same
 failure.
 
-### Verified passes when a human signed it
+### What the verified gate currently checks
 
 ```bash
 einmo verify my_suite --level verified
@@ -259,17 +295,21 @@ einmo verify my_suite --level verified
 Again the same conjunction, for `checked/` ↔ `verified/`, with signatures now
 including `stage:verified`. It runs nothing and writes nothing.
 
-It adds two checks about **who** signed, not just whether the signature is
-valid:
+After comparing `checked/` ↔ `verified/`, it applies two configured checks to
+the **first** `stage:verified` stamp it finds:
 
-- The `stage:verified` signature must carry your **configured reviewer's key**.
-  A perfectly valid signature from the wrong person fails.
+- If a reviewer prefix is configured, that stamp's public key must match it.
 - It must **not** carry the well-known empty-passphrase key.
 
 That second check exists because an automated agent that pipes an empty
 passphrase produces a predictable, well-known key. Einmo derives that key
-itself and looks for it, so an agent cannot quietly stand in for the human
-whose attestation the verified stage exists to record.
+itself and reports it.
+
+The current implementation does not require a verified-role stamp and does not
+evaluate later co-signatures. Consequently this gate does **not yet** support a
+general “a human signed it” claim. Use `confirm-signatures --require-all` or a
+purpose-built release policy when you need a stricter current check, and do not
+confuse that external policy with the built-in gate.
 
 ### When a gate goes red
 
@@ -580,13 +620,16 @@ Content integrity comes solely from the stage-key stamps, which cover every
 prior byte. A promotion appends exactly one destination-stage stamp and never
 touches existing stamps.
 
-**Emergent human-attestation**: the `verified` stage is deliberately
+**Reviewer-signing intent and current signal**: the `verified` stage is deliberately
 unconfigured by default (its passphrase is `None`), so the cascade falls
 through to an interactive prompt. An AI that pipes `--passphrase ""` instead
 gets the well-known computer key. Einmo detects this post-hoc: the promotion
 report flags `non_human: true` whenever a `stage:verified` stamp is produced
 by the empty-passphrase key, and the CLI prints a warning.
-Additionally, when a human attests to a promotion to `verified`, a passphrase quality check is performed. The effectiveness of the passphrase is scored relative to the existing verified corpus, ensuring a minimum level of uniqueness.
+This is a useful signal, not proof that every other key belongs to a human.
+When a non-empty passphrase signs a promotion to `verified`, einmo also reports
+a corpus-relative compression score. The score is not an entropy estimate,
+identity proof, or human-authority test.
 
 Keys are derived deterministically from a passphrase via Argon2id. The
 Argon2id parameters are pinned constants (m=19456 KiB, t=2, p=1, matching the
@@ -748,6 +791,13 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo confirm-signatures <path> <prefix>` | Report which files carry a stamp whose pubkey starts with the prefix. |
 | `einmo show <file>` | Print an envelope's metadata and stamp chain summary. |
 | `einmo self-check` | Compute the SHA-256 of the running binary (self-attestation). |
+
+<!-- eimp31:legal-transitions generated>output,output>checked,output>verified,checked>verified,verified>checked -->
+
+The legal transition marker above follows the current executable graph,
+including the two non-adjacent/reverse review paths. EIMP 01 specifies an
+adjacent forward lifecycle; EIMP 11 owns removing the current
+`output → verified` and `verified → checked` discrepancies.
 
 Every subcommand accepts `--json` for machine-readable output. `promote` and
 `flag` accept `--filter <glob>` to restrict the operation to matching input
@@ -1285,7 +1335,7 @@ mod approval_tests {
 | **Signing** | None | Ed25519 append chain (compiled + configured + stage stamps) |
 | **Review** | `cargo insta review` (TUI, review == promotion) | `einmo promote output to checked` (CLI, review and promotion are separate acts) |
 | **CI gate** | `INSTA_UPDATE=no` (env var, easy to miss) | `einmo compare output checked --require-match` (explicit, signed) |
-| **Human attestation** | None | `einmo promote checked to verified --interactive` (passphrase, detects computer key) |
+| **Reviewer attestation target** | None | `einmo promote checked to verified --interactive` (records a signing key and detects the computer key; see current gate limitations) |
 | **Crash safety** | None (crash leaves no trace) | Catastrophe crumb (signed "TEST IN PROGRESS" file survives) |
 | **Error capture** | `eprintln!` (swallowed) | `status: input-error` / `status: output-error` in the signed `.einmo` |
 
@@ -1303,7 +1353,7 @@ snapshot_tests/
 ├── generated/      # einmo generates here (new); GITIGNORED -- never commit it
 ├── output/         # the accepted baseline (new); output/flagged/ holds set-aside files
 ├── checked/        # promoted baselines (new, replaces approved/); checked/flagged/ holds set-aside files
-└── verified/       # human-signed (new); verified/flagged/ holds set-aside files
+└── verified/       # attestation target (new); verified/flagged/ holds set-aside files
 ```
 
 Add `generated/` to your `.gitignore`. It is the work file: einmo rewrites it
@@ -1775,6 +1825,15 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Published EIMP 31's audited current integrity vocabulary. Added
+machine-checked stage/transition contracts; narrowed generated, checked, and
+verified claims to observed behavior; documented the first-stamp/optional-stamp
+reviewer-policy limitation; distinguished stage `.section.sig` coverage from
+future outcome-bearing suite evidence; and stated the Git, CI, source,
+identity, and durability non-claims.
 
 **Date**: 2026-08-13 (3)
 **Updated By**: Claude Code (Opus 5)

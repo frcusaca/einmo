@@ -144,14 +144,24 @@ printed to stderr on every command.
 ### Multi-reviewer accumulation
 
 Two reviewers can work the same suite concurrently with different session
-ids. Each reviewer's promotions are independently signed — multiple
-`stage:verified` stamps on the same file are accumulated attestation, not
-a conflict. See `EIMP-1.md` §S.4a for the content-then-key decision
-table.
+ids. Each promotion is independently signed, and multiple
+`stage:verified` stamps can accumulate without a content conflict. The current
+built-in verified gate inspects only the first verified-role stamp and does not
+require one, so accumulated signatures are evidence for an explicit reviewer
+policy—not automatic proof that every signer was human. See `EIMP-1.md` §S.4a
+for the content-then-key decision table and EIMP 31 for the current claim
+boundary.
 
 ---
 
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Aligned multi-reviewer wording with EIMP 31: co-signatures
+accumulate signed evidence, while human authorization requires an explicit
+policy and the current built-in gate has a first-stamp/optional-stamp
+limitation.
 
 **Date**: 2026-08-09
 **Updated By**: Sisyphus (mimo-v2.5-pro)

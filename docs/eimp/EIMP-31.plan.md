@@ -201,19 +201,32 @@ recorded baseline and evidence ledger make the affected claim testable.
 @agent: Preserve historical rationale. Change a current-state claim only after
 the accepted matrix gives it evidence, an owner, and a stated non-claim.
 
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `documentation_stage_list_matches_stage_all`, `documentation_transition_list_matches_authoritative_graph`, `documentation_links_resolve`, `readme_cli_examples_parse`.
-- [ ] Update the current README, developer/architecture documentation, CLI help,
+- [x] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `documentation_stage_list_matches_stage_all`, `documentation_transition_list_matches_authoritative_graph`, `documentation_links_resolve`, `readme_cli_examples_parse`, `eimp31_integrity_claims_comprehensive`.
+      (2026-08-30 15:31)
+  Tests were written before publication. The initial focused run passed link
+  and CLI parsing and failed the stage/transition checks only because the new
+  README authority markers were absent; all five pass after publication.
+- [x] Update the current README, developer/architecture documentation, CLI help,
   review/TUI/server wording, and JSON/report documentation to the accepted
   matrix; preserve historical documents as historical rather than silently
   rewriting their rationale.
-- [ ] Add consistency tests linking stage names, adjacent transitions,
+      (2026-08-30 15:31)
+  README and Rust-facing docs now state current evidence and non-claims.
+  Zweimomo's review documentation distinguishes accumulated signatures from
+  human authorization. The current executable graph's two EIMP 01
+  discrepancies are published rather than represented as already fixed.
+- [x] Add consistency tests linking stage names, adjacent transitions,
   reviewer-policy wording, and suite-signature coverage to their authorities.
+      (2026-08-30 15:31)
 - [ ] Mark or create each approved child EIMP using `eimp_check.py gen_next` in
   its own worktree; do not reserve numbers for deferred candidates.
-- [ ] Write and verify `eimp31_integrity_claims_comprehensive`, which exercises
+- [x] Write and verify `eimp31_integrity_claims_comprehensive`, which exercises
   a generated-to-verified chain, valid and invalid reviewer evidence, valid and
   absent suite-signature evidence, and documentation/report wording without
   asserting unsupported Git/CI/durability claims.
+      (2026-08-30 15:31)
+  The test passes and treats current `.section.sig` as optional stage-section
+  evidence, not outcome-bearing final-suite evidence.
 - [ ] Run formatting, workspace clippy with warnings denied, workspace nextest,
   doctests, documentation/link checks, and scoped mutation coverage after
   relevant Rust tests exist; record machine-readable results.
@@ -222,6 +235,13 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
   provenance charter`.
 
 ## Last Updated
+
+**Date**: 2026-08-30 (2)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed the Phase 3 test-first documentation publication and
+comprehensive integrity-claims test. Added current-behavior caveats for
+reviewer policy, section signatures, and the executable transition graph.
+Child creation and final gates remain.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)

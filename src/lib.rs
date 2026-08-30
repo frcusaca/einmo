@@ -1,5 +1,6 @@
 //! Einmo — directory-based, cryptographically signed snapshot testing with a
-//! staged promotion pipeline (`output` → `checked` → `flagged` / `verified`).
+//! four-stage promotion pipeline (`generated` → `output` → `checked` →
+//! `verified`), with a nested `flagged/` sink at every stage.
 //!
 //! Einmo is **standalone**: it depends on no other workspace crate and
 //! reimplements its signing/format machinery from scratch, so it can be
@@ -8,10 +9,14 @@
 //! # The four stages
 //!
 //! Each test suite has a work directory with an `input/` tree and four stage
-//! directories (`output/`, `checked/`, `flagged/`, `verified/`) that mirror
+//! directories (`generated/`, `output/`, `checked/`, `verified/`) that mirror
 //! the `input/` tree at any depth. Every generated output is timestamped and
 //! signed; promotion between stages appends a stamp and is a deliberate act,
 //! never an automated `accept`.
+//!
+//! A valid stamp proves that its public key signed the format-defined bytes.
+//! It does not by itself prove human identity, repository provenance, CI or
+//! release approval, or filesystem durability (EIMP 31).
 //!
 //! # Verify-on-inspect
 //!
@@ -78,3 +83,50 @@ pub use transitions::{
 pub use verify::{
     FileVerification, StampVerification, VerificationReport, verify, verify_all, verify_bytes,
 };
+
+#[cfg(test)]
+mod documentation_tests {
+    use std::path::{Path, PathBuf};
+
+    fn local_markdown_destinations(markdown: &str) -> impl Iterator<Item = &str> {
+        markdown.split("](").skip(1).filter_map(|tail| {
+            let destination = tail.split_once(')')?.0;
+            (!destination.starts_with("http://")
+                && !destination.starts_with("https://")
+                && !destination.starts_with('#')
+                && !destination.starts_with("mailto:"))
+            .then_some(destination)
+        })
+    }
+
+    #[test]
+    fn documentation_links_resolve() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let documents = [
+            (root.join("README.md"), include_str!("../README.md")),
+            (
+                root.join("docs/eimp/EIMP-31.md"),
+                include_str!("../docs/eimp/EIMP-31.md"),
+            ),
+            (
+                root.join("docs/eimp/EIMP-31.plan.md"),
+                include_str!("../docs/eimp/EIMP-31.plan.md"),
+            ),
+        ];
+
+        for (document, markdown) in documents {
+            let parent = document.parent().expect("document path has a parent");
+            for destination in local_markdown_destinations(markdown) {
+                let path_only = destination
+                    .split_once('#')
+                    .map_or(destination, |(path, _)| path);
+                let resolved = parent.join(Path::new(path_only));
+                assert!(
+                    resolved.exists(),
+                    "{} links to missing local target {destination:?}",
+                    document.display()
+                );
+            }
+        }
+    }
+}

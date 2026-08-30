@@ -1,7 +1,6 @@
-//! The three-stage lifecycle and stage-directory operations (FOOP-92 §3;
-//! `EIMP-7` §S.2a narrowed this from four stages to three — `flagged/` is
-//! no longer a stage of its own, but a sink nested inside each of these
-//! three, addressed via `storage::ArtifactLocation::Flagged(Stage)`).
+//! The four-stage lifecycle and stage-directory operations (EIMP 01 §S.1).
+//! `flagged/` is not a stage of its own, but a sink nested inside each stage,
+//! addressed via `storage::ArtifactLocation::Flagged(Stage)` (EIMP 7 §S.2a).
 
 use std::path::{Path, PathBuf};
 
@@ -39,8 +38,9 @@ pub enum Stage {
     /// Reviewed — promoted from `output` by an AI agent or human. Adds a
     /// `stage:checked` stamp.
     Checked,
-    /// Promoted from `checked` (or `output`) by a human with a passphrase.
-    /// Adds a `stage:verified` stamp.
+    /// The configured attestation target. Current code can promote from
+    /// `checked` or `output` and appends a `stage:verified` stamp. A non-empty
+    /// passphrase is not by itself proof of human identity (EIMP 31).
     Verified,
 }
 
@@ -447,6 +447,26 @@ pub fn ensure_parent_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documentation_stage_list_matches_stage_all() {
+        let readme = include_str!("../README.md");
+        let documented = readme
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("<!-- eimp31:stage-order ")
+                    .and_then(|value| value.strip_suffix(" -->"))
+            })
+            .expect("README must declare the EIMP-31 stage-order contract");
+        let authoritative = Stage::ALL
+            .iter()
+            .map(|stage| stage.dir_name())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        assert_eq!(documented, authoritative);
+    }
     use std::fs;
 
     #[test]

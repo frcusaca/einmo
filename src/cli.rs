@@ -45,11 +45,15 @@ enum Command {
     ///   output to checked     the results are CORRECT against the
     ///                         specification, justified statement by
     ///                         statement. The real review.
-    ///   checked to verified   a human attests to them under their own key.
+    ///   checked to verified   append the configured attestation stamp.
     ///
     /// `generated to output` is the weakest of the three by design: it is the
     /// moment a behavior change is consciously accepted as the new baseline,
     /// and nothing more.
+    ///
+    /// A verified stamp records a signing key, not human identity by itself.
+    /// The current verified gate has the complete-set limitation documented in
+    /// README §"Current integrity claims and boundaries" (EIMP 31).
     Promote(PromoteArgs),
     /// Move files from a stage into flagged/ (advisory line, no stamp).
     Flag(FlagArgs),
@@ -1325,6 +1329,28 @@ mod tests {
         assert!(
             Cli::try_parse_from(["einmo", "verify", "/tmp/s", "--flag-is-not-failure"]).is_ok()
         );
+    }
+
+    #[test]
+    fn readme_cli_examples_parse() {
+        const EXAMPLES: [&str; 4] = [
+            "einmo generate my_suite --command ./my-evaluator",
+            "einmo verify my_suite --level output --command ./my-evaluator",
+            "einmo promote generated to output my_suite",
+            "einmo promote checked to verified my_suite --interactive",
+        ];
+        let readme = include_str!("../README.md");
+
+        for example in EXAMPLES {
+            assert!(
+                readme.contains(example),
+                "README must contain canonical CLI example {example:?}"
+            );
+            assert!(
+                Cli::try_parse_from(example.split_ascii_whitespace()).is_ok(),
+                "README CLI example must parse: {example}"
+            );
+        }
     }
 
     // EIMP-1 S.3: flags break the goal-state gate by default.

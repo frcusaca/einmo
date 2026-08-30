@@ -142,7 +142,7 @@ pub struct TestConfig {
     /// [`TestConfig::collation`] accessor, matching every other unset-signing
     /// field's precedence pattern.
     collation: Option<String>,
-    /// The escalating level this suite produces and validates (FOOP-64).
+    /// The one-link validation gate this suite runs (EIMP 01 §S.4).
     /// Required at construction: the library has no default level.
     validation_level: crate::einmo_suite::ValidationLevel,
     /// Hex prefix of the human reviewer's key, for the Verified level (V6).
@@ -361,7 +361,7 @@ impl TestConfig {
         &self.input_dir
     }
 
-    /// The escalating level this suite validates at.
+    /// The one-link validation gate this suite runs.
     #[must_use]
     pub fn validation_level(&self) -> crate::einmo_suite::ValidationLevel {
         self.validation_level
@@ -375,7 +375,7 @@ impl TestConfig {
         self.reviewer_key_prefix.as_deref()
     }
 
-    /// Escalate (or lower) the level this suite validates at.
+    /// Select the level/link this suite validates.
     ///
     /// The *initial* level is required at construction — this only refines an
     /// already-stated choice, e.g. a merge gate escalating a suite config to
