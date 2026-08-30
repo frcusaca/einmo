@@ -123,7 +123,26 @@ stability trigger and EIMP-G until a source-provenance threat model exists.
 Do not reserve identifiers for either deferred candidate. Keep EIMPs 01, 1,
 4, 5, 8, 9, and 11 active with the exact boundaries above.
 
+## Gate B decision
+
+@human: On 2026-08-30 the maintainer replied `approve, continue please`,
+accepting creation of EIMP-B, EIMP-C, EIMP-D, and the expanded EIMP-E with the
+scopes, exclusions, dependencies, impacts, migration boundaries, and retained
+existing-EIMP ownership recorded above. EIMP-F and EIMP-G remain deferred and
+receive no identifiers.
+
+@agent: The approval did not choose the optional seven-day bounded
+incomplete-generation retention rule. Carry that unresolved policy into
+EIMP-B as an explicit human gate. Do not infer retention semantics from the
+general ownership approval.
+
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded Gate B approval of the B–E ownership map, deferral of
+F–G without reserved numbers, and retention of the incomplete-generation
+retention choice as an EIMP-B human gate.
 
 **Date**: 2026-08-29
 **Updated By**: OpenAI Codex (GPT-5)

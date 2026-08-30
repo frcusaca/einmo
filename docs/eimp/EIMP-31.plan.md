@@ -179,12 +179,22 @@ recorded baseline and evidence ledger make the affected claim testable.
 
 ## Gate B — Accept the ownership map
 
-- [ ] **@human — DECISION REQUIRED:** present the complete EIMP-B through EIMP-G
+- [x] **@human — DECISION REQUIRED:** present the complete EIMP-B through EIMP-G
   disposition and existing-EIMP overlap ledger. For each proposed child, show
   its exact claim, exclusions, dependencies, compatibility/migration effects,
   and why it deserves a separate EIMP. Ask for approval of the map, not an
   abstract endorsement of future work.
-- [ ] Stop: do not create any later child EIMP until Gate B is recorded.
+      (2026-08-30 15:08)
+  @human: The maintainer replied `approve, continue please`, accepting creation
+  of EIMP-B through EIMP-E with the ledger's scopes and deferring EIMP-F and
+  EIMP-G without reserved identifiers.
+
+  @agent: The reply did not select the optional seven-day bounded
+  incomplete-generation retention rule. Keep that policy as an explicit human
+  decision in EIMP-B rather than treating it as accepted.
+- [x] Stop: do not create any later child EIMP until Gate B is recorded.
+      (2026-08-30 15:08)
+  Gate B is recorded above; Phase 3 may create the approved children.
 
 ## Phase 3 — Publish the accepted standard and close the charter
 
@@ -212,6 +222,12 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
   provenance charter`.
 
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded Gate B approval: create EIMP-B through EIMP-E, defer
+EIMP-F and EIMP-G without identifiers, and leave incomplete-generation
+retention as an explicit EIMP-B human decision. Opened Phase 3.
 
 **Date**: 2026-08-29
 **Updated By**: OpenAI Codex (GPT-5)

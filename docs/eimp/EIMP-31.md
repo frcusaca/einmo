@@ -334,9 +334,10 @@ tests demonstrate it.
   by prefix, and therefore cannot yet be called required human attestation.
 - EIMP-G remains deferred without a reserved number until a concrete
   repository-source threat model exists.
-- The Phase 2 ledger recommends creating B–E, deferring F–G, and retaining the
-  exact existing-EIMP boundaries it records. Gate B is the remaining decision,
-  not an unresolved design ambiguity inside this EIMP.
+- Gate B approved creating B–E, deferring F–G without reserved identifiers,
+  and retaining the exact existing-EIMP boundaries in the Phase 2 ledger.
+  Incomplete-generation retention remains an explicit EIMP-B human decision
+  because the approval did not select a duration.
 
 ## References
 
@@ -352,6 +353,12 @@ tests demonstrate it.
   implementation evidence to audit before final wording.
 
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded Gate B approval of the B–E child program, F–G deferral,
+and the unresolved incomplete-generation retention policy that must remain a
+human decision in EIMP-B.
 
 **Date**: 2026-08-29
 **Updated By**: OpenAI Codex (GPT-5)
