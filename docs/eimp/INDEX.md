@@ -30,6 +30,7 @@ ls docs/eimp | rev | sort -V | rev
 | [EIMP-21](EIMP-21.md) | Paired Python and JavaScript Project Euler answer suites | Draft | 2026-08-27 | OpenAI Codex (GPT-5) |
 | [EIMP-31](EIMP-31.md) | Integrity and provenance claims, stage semantics, and program decomposition | Implementing | 2026-08-27 | OpenAI Codex (GPT-5) |
 | [EIMP-41](EIMP-41.md) | Transaction semantics and storage API | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
+| [EIMP-51](EIMP-51.md) | Recoverable filesystem persistence | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
 
 ---
 
@@ -147,6 +148,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-08-30 (2)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Added draft EIMP 51, the Gate-B-approved recoverable filesystem
+persistence child of EIMP 31, dependent on EIMP 41's Final contract.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)
