@@ -1,0 +1,80 @@
+# EIMP-41.plan — Transaction semantics and storage API
+
+Execute in dependency order after EIMP 11's urgent Phase 1 corrections. This
+plan defines and implements logical transaction semantics only; do not select a
+filesystem representation or claim crash durability here.
+
+## Phase 0 — Baseline and operation inventory
+
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`.
+- [ ] Begin work: set EIMP 41 `begun: [x]` and `status: Implementing` after Gate A accepts the design.
+- [ ] Re-run the clean formatting, clippy, nextest, and doctest baseline before Rust changes.
+- [ ] Inventory every mutation path in `src/case.rs`, `src/suite.rs`, `src/review.rs`, `src/einmo_suite.rs`, `src/corpus_signer.rs`, CLI, and server execution.
+- [ ] Record each path's reads, membership dependency, writes/removes, present partial-failure behavior, operation boundary, capability, and retry identity.
+- [ ] Cross-check the inventory against EIMP 41 §S.5; resolve omissions in the specification before implementation.
+- [ ] Run the full `just` gate; commit: `EIMP-41 Phase 0: transaction operation baseline`.
+
+## Gate A — Freeze policy and public contract
+
+- [ ] **@human — DECISION REQUIRED:** review EIMP 41 §§S.1–S.7, all Library User Experience, Integration, Development, and Migration consequences, and choose incomplete-generation retention option 1, 2, or 3.
+- [ ] @agent: Record amendments and remove every resolved Open Question. Do not begin Rust while the API, all-or-nothing review boundary, capability meanings, or retention policy is unresolved.
+- [ ] Stop until the maintainer accepts the specification as `Final`.
+
+## Phase 1 — Reference state machine and typed outcomes
+
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `transaction_disjoint_changes_merge`, `transaction_same_destination_diverges`, `transaction_delete_modify_conflicts`, `transaction_membership_drift_conflicts`, `transaction_invalid_artifact_is_not_absence`, `transaction_already_applied_is_idempotent`.
+- [ ] Write the deterministic base/current/proposed table tests first for every EIMP 41 §S.4 rule.
+- [ ] Introduce private-field `SuiteRevision`, versions, observations, `TransactionId`, `ChangeSet`, capabilities, receipts, commit outcomes, and central typed errors.
+- [ ] Implement the reference state machine independently of filesystem paths.
+- [ ] Implement semantic co-sign merge against the current verified body/chain; never merge envelope text or rebuild from stale planned bytes.
+- [ ] Implement the accepted incomplete-generation state transition without persistence layout.
+- [ ] Run the focused subset after each outcome and the full `just` gate at phase completion.
+- [ ] Commit: `EIMP-41 Phase 1: executable transaction semantics`.
+
+## Phase 2 — Transactional storage contract
+
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `einmo_directory_and_in_memory_storage_agree_on_the_contract`, `snapshot_reads_one_revision`, `commit_validates_all_dependencies_before_write`, `unsupported_atomicity_fails_before_mutation`, `transaction_already_applied_is_idempotent`.
+- [ ] Write the cross-backend contract suite first against the in-memory reference.
+- [ ] Add immutable snapshot and single-commit behavior to `EinmoStorage` without exposing backend representation.
+- [ ] Make invalid artifact observations distinct from absence at every API boundary.
+- [ ] Implement capability checks that reject before the first mutation.
+- [ ] Preserve legacy methods only as a migration bridge with explicit deprecation and no new callers.
+- [ ] Run the focused subset frequently and full `just` at phase completion.
+- [ ] Commit: `EIMP-41 Phase 2: transactional storage contract`.
+
+## Phase 3 — Migrate domain operations
+
+### Phase 3A — One-case mutations
+
+- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `transactional_promote_is_all_or_nothing`, `transactional_cosign_rebases_on_current_chain`, `transactional_flag_never_duplicates_or_loses_artifact`, `transactional_retract_is_all_or_nothing`.
+- [ ] Write failure-at-each-step and concurrent-writer tests first.
+- [ ] Refactor `EinmoCase` promotion/co-sign, flag, and retract to plan from one snapshot and commit once.
+- [ ] Return typed conflict/idempotence outcomes through library, CLI, review, and JSON surfaces.
+- [ ] Run the focused subset frequently and full `just` at sub-section completion.
+
+### Phase 3B — Suite and review boundaries
+
+- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `transactional_review_plan_is_all_or_nothing`, `transactional_batch_promotion_includes_section_signature`, `transactional_generation_publishes_complete_revision`, `read_only_suite_snapshot_reports_revision_change`.
+- [ ] Write suite-wide all-or-nothing tests first, including one late invalid action that leaves every earlier action untouched.
+- [ ] Refactor confirmed review, batch promotion/corpus signature, generation publication, compare, integrity, worklist, and manifest construction to one snapshot/change set.
+- [ ] Implement accepted incomplete-run inspect/prune behavior at the domain API boundary; persistence mechanics remain for the filesystem successor.
+- [ ] Run the focused subset frequently and full `just` at sub-section completion.
+- [ ] Commit: `EIMP-41 Phase 3: migrate transaction boundaries`.
+
+## Phase 4 — Close migration and prove the contract
+
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `eimp41_transaction_contract_comprehensive`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`, `eimp31_integrity_claims_comprehensive`.
+- [ ] Write and pass `eimp41_transaction_contract_comprehensive` across disjoint commits, conflicting review intent, safe retry, invalid evidence, capability refusal, and complete generation publication.
+- [ ] Structurally search for legacy direct mutation callers; remove the bridge only when none remain.
+- [ ] Update README/API/CLI/JSON documentation and migration/rollback instructions; update every modified Markdown Last Updated section.
+- [ ] Run formatting, workspace clippy with warnings denied, workspace nextest, doctests, documentation/link checks, and scoped mutation coverage of conflict/idempotence logic.
+- [ ] Update EIMP 41 to `status: complete` and update `docs/eimp/INDEX.md`.
+- [ ] Commit: `EIMP-41 complete: transactional storage contract`.
+
+## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Created the executable, test-first plan for reference semantics,
+transactional storage, domain migration, the retention human gate, migration,
+comprehensive tests, and final verification.
