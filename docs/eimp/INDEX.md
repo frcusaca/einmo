@@ -32,6 +32,7 @@ ls docs/eimp | rev | sort -V | rev
 | [EIMP-41](EIMP-41.md) | Transaction semantics and storage API | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
 | [EIMP-51](EIMP-51.md) | Recoverable filesystem persistence | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
 | [EIMP-61](EIMP-61.md) | Fail-closed operational reliability | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
+| [EIMP-71](EIMP-71.md) | Envelope, attestation, and suite-evidence hardening | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
 
 ---
 
@@ -149,6 +150,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-08-30 (4)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Added draft EIMP 71, the expanded Gate-B-approved envelope,
+reviewer-authorization, and outcome-bearing suite-evidence child of EIMP 31.
 
 **Date**: 2026-08-30 (3)
 **Updated By**: OpenAI Codex (GPT-5)
