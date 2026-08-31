@@ -31,6 +31,7 @@ ls docs/eimp | rev | sort -V | rev
 | [EIMP-31](EIMP-31.md) | Integrity and provenance claims, stage semantics, and program decomposition | Implementing | 2026-08-27 | OpenAI Codex (GPT-5) |
 | [EIMP-41](EIMP-41.md) | Transaction semantics and storage API | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
 | [EIMP-51](EIMP-51.md) | Recoverable filesystem persistence | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
+| [EIMP-61](EIMP-61.md) | Fail-closed operational reliability | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
 
 ---
 
@@ -148,6 +149,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-08-30 (3)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Added draft EIMP 61, the Gate-B-approved fail-closed operational
+reliability child of EIMP 31.
 
 **Date**: 2026-08-30 (2)
 **Updated By**: OpenAI Codex (GPT-5)
