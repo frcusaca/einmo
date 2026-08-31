@@ -218,8 +218,13 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
 - [x] Add consistency tests linking stage names, adjacent transitions,
   reviewer-policy wording, and suite-signature coverage to their authorities.
       (2026-08-30 15:31)
-- [ ] Mark or create each approved child EIMP using `eimp_check.py gen_next` in
+- [x] Mark or create each approved child EIMP using `eimp_check.py gen_next` in
   its own worktree; do not reserve numbers for deferred candidates.
+      (2026-08-30 17:26)
+  Created EIMPs 41, 51, 61, and 71 in sibling worktrees using sequential
+  `gen_next` results; each has a specification, executable plan, index entry,
+  dependency gates, impacts, migration, tests, and completion conditions.
+  F–G remain unnumbered.
 - [x] Write and verify `eimp31_integrity_claims_comprehensive`, which exercises
   a generated-to-verified chain, valid and invalid reviewer evidence, valid and
   absent suite-signature evidence, and documentation/report wording without
@@ -227,14 +232,36 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
       (2026-08-30 15:31)
   The test passes and treats current `.section.sig` as optional stage-section
   evidence, not outcome-bearing final-suite evidence.
-- [ ] Run formatting, workspace clippy with warnings denied, workspace nextest,
+- [x] Run formatting, workspace clippy with warnings denied, workspace nextest,
   doctests, documentation/link checks, and scoped mutation coverage after
   relevant Rust tests exist; record machine-readable results.
-- [ ] Update EIMP 31 frontmatter to `status: complete`, update the index and all
+      (2026-08-30 18:06)
+  `just` passed formatting, workspace clippy with warnings denied, and all 429
+  nextest tests (run `b21f69e3-5495-4765-9f39-95d698063967`). The CI profile
+  passed all 415 applicable tests (run
+  `ea458c20-047b-43cf-8289-eff29bd5955a`) and wrote
+  `target/nextest/ci/junit.xml`. Workspace doctests passed for all three
+  crates; `eimp_check.py check` reported 17 consecutive numbered EIMPs;
+  documentation-link and focused consistency tests passed; and
+  `git diff --check` was clean. Scoped mutation execution is not applicable:
+  this standards EIMP changed documentation, Rust documentation, and test
+  code, with no production expression in its diff for cargo-mutants to alter.
+- [x] Update EIMP 31 frontmatter to `status: complete`, update the index and all
   Markdown Last Updated sections, then commit: `EIMP-31 complete: integrity and
   provenance charter`.
+      (2026-08-30 18:06)
 
 ## Last Updated
+
+**Date**: 2026-08-30 (4)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded clean default and CI/JUnit test gates, doctests, EIMP and
+diff checks, the no-production-mutants disposition, and completion of EIMP 31.
+
+**Date**: 2026-08-30 (3)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed numbered child creation and EIMP 11 handoff: EIMPs 41,
+51, 61, and 71 now own B–E; deferred F–G remain unnumbered.
 
 **Date**: 2026-08-30 (2)
 **Updated By**: OpenAI Codex (GPT-5)

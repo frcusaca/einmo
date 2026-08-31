@@ -180,20 +180,40 @@ unambiguous.
   proposal maps every EIMP 11 plan block, EIMP 8 P-item, existing-EIMP
   overlap, discrepancy, and test family. Gate B remains open, so no candidate
   implementation checkbox has transferred yet.
-- [ ] Do not create EIMP-B through EIMP-G until EIMP-A's integrity statement and
+- [x] Do not create EIMP-B through EIMP-G until EIMP-A's integrity statement and
   ownership proposal are accepted. For each subsequently approved extraction,
   run `eimp_check.py gen_next`, create its specification and plan with
   `eimp-write-plan`, and copy the complete accepted contract, impacts,
   migration, tests, dependencies, and completion conditions assigned by EIMP-A.
-- [ ] In the same documentation change, replace moved EIMP 11 implementation
+      (2026-08-30 17:26)
+  Gate B accepted B–E. Sequential generation created EIMP 41, EIMP 51,
+  EIMP 61, and EIMP 71 in their required sibling worktrees. F–G remain
+  deferred without identifiers.
+- [x] In the same documentation change, replace moved EIMP 11 implementation
   tasks with timestamped handoff checkboxes naming the new EIMP and exact moved
   sections/test responsibilities; never leave duplicate active ownership.
-- [ ] Re-run `eimp_check.py check`, update `docs/eimp/INDEX.md`, and verify every
+      (2026-08-30 17:26)
+  @human: Gate B approved the exact ownership ledger.
+
+  @agent: EIMP 41 solely owns §§S.4–S.7 and Phases 2A–2B; EIMP 51 solely owns
+  §S.8, Phases 2C–2E, and Gate C; EIMP 61 solely owns §§S.9–S.11/S.14,
+  Phases 3A–3C/4B; EIMP 71 solely owns §§S.13/S.15/S.16 and Phases
+  4A/4C/4D plus EIMP 31's predecessor/reviewer/final-suite discrepancies.
+  The corresponding unchecked blocks below are retained as historical
+  extraction source and are not executable EIMP 11 ownership; execute the
+  numbered child plans instead.
+- [x] Re-run `eimp_check.py check`, update `docs/eimp/INDEX.md`, and verify every
   EIMP 8/EIMP 9/EIMP 01/EIMP 4 overlap has exactly one active implementation
   owner.
-- [ ] If EIMP-A merges, defers, or rejects a later lettered candidate, record
+      (2026-08-30 17:26)
+  The index contains all 17 consecutive numbered EIMPs. EIMPs 01, 1, 4, 5,
+  8, and 9 retain the boundaries in the accepted ledger.
+- [x] If EIMP-A merges, defers, or rejects a later lettered candidate, record
   that disposition and leave or reassign its EIMP 11 tasks exactly as stated;
   unused aliases create no files, statuses, or reserved numbers.
+      (2026-08-30 17:26)
+  EIMP-F remains deferred until its stability trigger; EIMP-G remains deferred
+  pending a source-provenance threat model. Neither has a reserved identifier.
 
 ## Tranche A — Critical fixes (executable immediately)
 
@@ -315,8 +335,11 @@ unambiguous.
   stage/signature claims, operational non-goals, and proposed EIMP-B/EIMP-C
   ownership. No direct isolated question is asked from these workfiles.
       (2026-08-27 15:02)
-- [ ] Stop: do not enter Tranche C until EIMP-A records accepted dispositions
+- [x] Stop: do not enter Tranche C until EIMP-A records accepted dispositions
   for B.2–B.3 and assigns every Phase 2 task to EIMP 11 or one numbered child.
+      (2026-08-30 17:26)
+  EIMP 31 recorded Gate B. Transaction and persistence implementation now
+  proceeds only through EIMP 41 and EIMP 51 in their dependency order.
 
 ## Tranche C — Persistence API and prototypes (after Gate B)
 
@@ -596,6 +619,13 @@ unambiguous.
 - [ ] Commit: `EIMP-11 complete: transactional hardening and documentation reset`.
 
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded Gate B's numbered handoffs: EIMP 41 owns transactions,
+EIMP 51 filesystem persistence, EIMP 61 fail-closed operations, and EIMP 71
+evidence hardening. Deferred F–G remain unnumbered; retained source checklists
+are explicitly non-executable under EIMP 11.
 
 **Date**: 2026-08-29
 **Updated By**: OpenAI Codex (GPT-5)

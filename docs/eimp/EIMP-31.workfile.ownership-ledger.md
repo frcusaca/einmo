@@ -136,7 +136,26 @@ incomplete-generation retention rule. Carry that unresolved policy into
 EIMP-B as an explicit human gate. Do not infer retention semantics from the
 general ownership approval.
 
+## Number assignment and active handoff
+
+| Gate B alias | Numbered EIMP | Active scope |
+|---|---|---|
+| EIMP-B | [EIMP 41](EIMP-41.md) | transaction semantics and backend-independent storage API |
+| EIMP-C | [EIMP 51](EIMP-51.md) | recoverable filesystem representation, migration, and fault evidence |
+| EIMP-D | [EIMP 61](EIMP-61.md) | strict config/CLI/deadlines and typed poison/service behavior |
+| EIMP-E | [EIMP 71](EIMP-71.md) | versioned envelope, predecessor, reviewer authorization, and final-suite evidence |
+
+EIMP-F and EIMP-G remain aliases for deferred triggers only and have no
+reserved identifiers. The incomplete-generation retention choice is recorded
+as EIMP 41 §S.7's human gate.
+
 ## Last Updated
+
+**Date**: 2026-08-30 (2)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Assigned accepted aliases B–E to EIMPs 41, 51, 61, and 71 and
+recorded their active scope links. Confirmed F–G remain unnumbered and the
+retention choice moved to EIMP 41's human gate.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)

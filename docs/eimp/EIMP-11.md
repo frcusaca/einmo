@@ -814,6 +814,18 @@ is not urgent EIMP 11 work. EIMP-E owns any later interface improvement, wire
 compatibility inventory, DTO-to-validated-domain conversion, and fuzz/property
 tests.
 
+#### Numbered handoff after EIMP 31 Gate B
+
+@human: On 2026-08-30 the maintainer approved creation of EIMP-B through
+EIMP-E and deferral of EIMP-F/EIMP-G without reserved identifiers.
+
+@agent: The sequential numbered results are EIMP 41 (transaction semantics and
+storage API), EIMP 51 (recoverable filesystem persistence), EIMP 61
+(fail-closed operational reliability), and EIMP 71 (envelope, attestation, and
+suite-evidence hardening). Their specifications and plans are the sole active
+implementation owners for the transferred scopes. EIMP 11 retains urgent
+Phase 1 fixes, integration/closure, and all explicitly retained boundaries.
+
 #### EIMP-F — Current-state documentation authority
 
 Extract the documentation portion of §S.19 after EIMP-A through EIMP-E and the
@@ -986,6 +998,12 @@ amend its concrete first pass.
   snapshot isolation.
 
 ## Last Updated
+
+**Date**: 2026-08-30
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded the Gate-B-approved numbered handoff from lettered
+candidates B–E to EIMPs 41, 51, 61, and 71. F–G remain deferred without
+identifiers; EIMP 11 retains urgent Phase 1 and umbrella closure ownership.
 
 **Date**: 2026-08-29
 **Updated By**: OpenAI Codex (GPT-5)

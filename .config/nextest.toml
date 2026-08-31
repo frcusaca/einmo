@@ -2,6 +2,13 @@
 fail-fast = true
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# This end-to-end contract performs several deliberately expensive key
+# derivations plus an SLH-DSA signature. Give it the whole test-thread budget
+# so concurrent cryptographic tests cannot turn CPU contention into a timeout.
+[[profile.default.overrides]]
+filter = 'test(eimp31_integrity_claims_comprehensive)'
+threads-required = "num-test-threads"
+
 [profile.mutants]
 fail-fast = true
 failure-output = "never"

@@ -2,7 +2,7 @@
 eimp: D13
 title: Integrity and provenance claims, stage semantics, and program decomposition
 author: OpenAI Codex (GPT-5) <noreply@openai.com>
-status: Implementing
+status: complete
 type: Standards
 created: 2026-08-27
 supersedes: []
@@ -338,6 +338,10 @@ tests demonstrate it.
   and retaining the exact existing-EIMP boundaries in the Phase 2 ledger.
   Incomplete-generation retention remains an explicit EIMP-B human decision
   because the approval did not select a duration.
+- Sequential `gen_next` assignments created EIMP 41 for B, EIMP 51 for C,
+  EIMP 61 for D, and EIMP 71 for E. EIMP 41 §S.7 carries the unresolved
+  retention decision. The numbered child specs/plans now own implementation;
+  F–G remain deferred aliases only.
 
 ## References
 
@@ -353,6 +357,18 @@ tests demonstrate it.
   implementation evidence to audit before final wording.
 
 ## Last Updated
+
+**Date**: 2026-08-30 (3)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed EIMP 31 after publishing the accepted integrity
+standard, handing B–E to EIMPs 41/51/61/71, and passing the full source,
+documentation, process, and machine-readable verification gates.
+
+**Date**: 2026-08-30 (2)
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded sequential child assignment and active handoff to EIMPs
+41, 51, 61, and 71; retained F–G without identifiers and routed the retention
+decision to EIMP 41 §S.7.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)
