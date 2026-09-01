@@ -2,7 +2,7 @@
 eimp: D14
 title: Transaction semantics and storage API
 author: OpenAI Codex (GPT-5) <noreply@openai.com>
-status: Draft
+status: Final
 type: Standards
 created: 2026-08-30
 supersedes: []
@@ -214,18 +214,32 @@ only through its architecture and fault evidence.
 
 ### S.7 — Incomplete-generation policy (@human)
 
-@human: Choose the bounded diagnostic policy before generation publication is
-frozen:
+@human: The maintainer approved option 3 on 2026-08-31, with the proposed
+count, age, privacy, exclusion, inspection, and pruning bounds.
+
+@agent: Incomplete generations are deleted by default during recovery. A
+caller may explicitly request diagnostic retention for a generation attempt;
+that request may retain at most one incomplete generation per suite for no
+more than seven days. A newer explicitly retained failure replaces the older
+one.
+
+@human: The alternatives considered at Gate A were:
 
 1. retain the newest incomplete generation for seven days by default, bounded
    by count and age and excluded from normal snapshots;
 2. delete incomplete runs immediately after recovery; or
 3. retain one only when explicitly requested.
 
-@agent: Do not infer this choice from Gate B's approval of EIMP 41's ownership.
-Whichever option is selected must specify privacy/permissions, inspection,
-pruning, startup recovery, disk bounds, and migration from current catastrophe
-crumbs. An incomplete run never advances the generated-current revision.
+@agent: Retained diagnostics use private owner-only access wherever the backend
+can represent permissions, are read-only through the diagnostic inspection
+surface, and are excluded from ordinary snapshots, gates, comparisons,
+promotion, and suite listings. Startup recovery prunes expired diagnostics and
+all unrequested incomplete runs. Retention is bounded to one attempted
+generated view per suite as well as seven days; it never advances the
+generated-current revision. A backend unable to enforce the declared privacy,
+count, age, or exclusion rules must refuse diagnostic retention before the
+generation attempt. EIMP 51 owns the filesystem representation, recovery
+mechanics, and migration from current catastrophe crumbs.
 
 ## Test Plan
 
@@ -261,8 +275,7 @@ that changed even when one destination happens to be equal.
 
 ## Open Questions
 
-- Which incomplete-generation retention option in §S.7 should become
-  normative?
+None. Gate A selected §S.7 option 3 with the recorded bounds.
 
 ## References
 
@@ -273,6 +286,13 @@ that changed even when one destination happens to be equal.
   `src/einmo_suite.rs`.
 
 ## Last Updated
+
+**Date**: 2026-09-01
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Recorded Gate A approval and made option 3 normative: incomplete
+generations are deleted by default, while an explicit request may retain one
+private, read-only diagnostic per suite for at most seven days. Marked the
+specification Final and removed its resolved Open Question.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)

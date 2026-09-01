@@ -4,6 +4,22 @@ Execute in dependency order after EIMP 11's urgent Phase 1 corrections. This
 plan defines and implements logical transaction semantics only; do not select a
 filesystem representation or claim crash durability here.
 
+## Gate A — Freeze policy and public contract
+
+- [x] **@human — DECISION REQUIRED:** review EIMP 41 §§S.1–S.7, all Library User Experience, Integration, Development, and Migration consequences, and choose incomplete-generation retention option 1, 2, or 3.
+      (2026-08-31 14:08)
+  @human: Approved Gate A with option 3 and the proposed bounds.
+- [x] @agent: Record amendments and remove every resolved Open Question. Do not begin Rust while the API, all-or-nothing review boundary, capability meanings, or retention policy is unresolved.
+      (2026-08-31 14:08)
+  @agent: Recorded default deletion, explicit retention of at most one private
+  read-only diagnostic per suite for seven days, snapshot/gate exclusion,
+  startup pruning, backend refusal, and EIMP 51 filesystem ownership. No Open
+  Question remains.
+- [x] Stop until the maintainer accepts the specification as `Final`.
+      (2026-08-31 14:08)
+  Gate A is accepted and EIMP 41 is Final. Phase 0 remains dependency-blocked
+  on EIMP 11's urgent Phase 1 corrections.
+
 ## Phase 0 — Baseline and operation inventory
 
 - [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`.
@@ -13,12 +29,6 @@ filesystem representation or claim crash durability here.
 - [ ] Record each path's reads, membership dependency, writes/removes, present partial-failure behavior, operation boundary, capability, and retry identity.
 - [ ] Cross-check the inventory against EIMP 41 §S.5; resolve omissions in the specification before implementation.
 - [ ] Run the full `just` gate; commit: `EIMP-41 Phase 0: transaction operation baseline`.
-
-## Gate A — Freeze policy and public contract
-
-- [ ] **@human — DECISION REQUIRED:** review EIMP 41 §§S.1–S.7, all Library User Experience, Integration, Development, and Migration consequences, and choose incomplete-generation retention option 1, 2, or 3.
-- [ ] @agent: Record amendments and remove every resolved Open Question. Do not begin Rust while the API, all-or-nothing review boundary, capability meanings, or retention policy is unresolved.
-- [ ] Stop until the maintainer accepts the specification as `Final`.
 
 ## Phase 1 — Reference state machine and typed outcomes
 
@@ -72,6 +82,13 @@ filesystem representation or claim crash durability here.
 - [ ] Commit: `EIMP-41 complete: transactional storage contract`.
 
 ## Last Updated
+
+**Date**: 2026-09-01
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Completed Gate A with the maintainer's option 3 decision and
+recorded that implementation remains ordered after EIMP 11's urgent Phase 1
+corrections. Moved Gate A before its dependent Phase 0 to restore sequential
+execution order.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)

@@ -29,7 +29,7 @@ ls docs/eimp | rev | sort -V | rev
 | [EIMP-11](EIMP-11.md) | Reliability hardening, transactional persistence, and documentation reset | Draft | 2026-08-26 | OpenAI Codex (GPT-5) |
 | [EIMP-21](EIMP-21.md) | Paired Python and JavaScript Project Euler answer suites | Draft | 2026-08-27 | OpenAI Codex (GPT-5) |
 | [EIMP-31](EIMP-31.md) | Integrity and provenance claims, stage semantics, and program decomposition | Implementing | 2026-08-27 | OpenAI Codex (GPT-5) |
-| [EIMP-41](EIMP-41.md) | Transaction semantics and storage API | Draft | 2026-08-30 | OpenAI Codex (GPT-5) |
+| [EIMP-41](EIMP-41.md) | Transaction semantics and storage API | Final | 2026-08-30 | OpenAI Codex (GPT-5) |
 
 ---
 
@@ -147,6 +147,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-09-01
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Marked EIMP 41 Final after Gate A approved option 3's bounded,
+explicit incomplete-generation diagnostic retention policy.
 
 **Date**: 2026-08-30
 **Updated By**: OpenAI Codex (GPT-5)
