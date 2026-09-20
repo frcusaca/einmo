@@ -50,6 +50,47 @@ operation spanning several accesses is not atomic. The reference transaction
 model must therefore strengthen both backends' contracts, not only the disk
 implementation.
 
+## Commit outcomes and conflict table
+
+This table translates the accepted operation boundaries into testable commit
+rules. It describes required behavior, not capabilities of today's storage.
+An absent artifact is an observation whose version must also be validated.
+Invalid signed artifacts cause an error before mutation. A changed suite
+revision alone does not conflict when the operation's actual dependencies
+remain unchanged.
+
+| Operation | One visibility event | Successful retry/no-op | Conflict or refusal |
+|---|---|---|---|
+| Promotion/co-sign | Publish the destination after validating source and destination observations | Receipt for the same intent returns the original result; an existing same-body signer is an artifact no-op after validating other dependencies | Source drift; divergent destination body; invalid destination; changed policy dependencies. Only valid same-body co-sign accumulation may rebase onto the current chain |
+| Flag | Publish flagged destination and remove origin together | Retry through the same receipt; never append the advisory twice | Origin change, flagged destination change, invalid source/destination, or unsupported atomicity |
+| Retract | Remove the complete selected case cascade together | Same-intent receipt; an initially absent member stays an observed absence | A member changes or appears after observation; delete/modify conflict; unsupported cascade atomicity |
+| Confirmed review | Publish every action in the confirmed plan together | Receipt survives a lost response; decision cleanup and journal reconciliation follow that receipt | Any action failure, changed decision identity/basis, missing key, artifact conflict, or required membership drift aborts the whole plan |
+| Batch promotion | Publish all selected destinations and any promised section signature together | Same-intent receipt, without re-running prior mutations | Selection membership drift; any constituent conflict; signature-manifest dependency change; unsupported multi-case atomicity |
+| Generation publication | Replace the complete successful generated view, including stale-member removals | Receipt identifies publication; retry must not rerun evaluation as part of commit | Input membership/bytes or other declared dependencies changed; incomplete evaluation is not a successful view |
+| Read-only suite operation | Return results from one snapshot | Re-reading the same snapshot is stable; no commit receipt is needed | Report `SnapshotChanged` rather than return a mixture when coherence cannot be maintained |
+
+Transaction identity must bind intent: reuse of an ID for different changes
+is rejected. Identical destination bytes alone do not justify ignoring stale
+source, review-decision, or membership dependencies. This follows the accepted
+transaction child contract at `f74feb6`, rather than treating byte equality as
+a universal retry rule.
+
+### Integration issues exposed by the inventory
+
+1. Notes and `.section.sig` are written outside the case-addressed storage
+   API. The new contract must address them explicitly or refuse operations
+   promising atomic publication of them; a transaction around case files
+   alone is insufficient.
+2. `execute` checks the live decision book and later clears executed/skipped
+   entries. A receipt must connect storage success with subsequent decision
+   cleanup and journaling, including a crash between those steps.
+3. Generation currently uses its visible working files for catastrophe crumbs.
+   Isolating unsuccessful runs must preserve diagnostic/acknowledgement
+   behavior while keeping incomplete results outside the successful view.
+4. Multi-case flag/retract and note batches need explicit selection scope in
+   their operation descriptors. The accepted single-case boundaries do not
+   automatically establish an all-or-nothing whole-command guarantee.
+
 ## Resumption baseline — 2026-09-15
 
 The tree remains at `8008457`; the earlier baseline process is no longer
@@ -73,7 +114,9 @@ socket-binding tests failed under sandbox restrictions. The unrelated
 decision-replacement fixture regression was repaired and passes. See the
 [Phase 1C verification record](EIMP-11.workfile.phase1c-transition-graph.md#regression-repair-verification--2026-09-16)
 for the run ID and failures. Workspace doctest checks also succeeded; the
-unrestricted full baseline remains pending.
+unrestricted full baseline was subsequently supplied by the maintainer on
+2026-09-20: 445 passed, zero skipped, 25 slow, 384.776 seconds. The run ID was
+not supplied. Phase 2A can proceed from that baseline.
 
 - Confirm the complete mutation call graph, including storage implementations
   and every generation entry point, against this inventory.
@@ -82,10 +125,16 @@ unrestricted full baseline remains pending.
 - Reconcile the accepted charter and child plans with the current numbering.
 - Populate platform/crash-floor evidence and validate retention cleanup,
   privacy, and disk-growth requirements; filesystem architecture remains open.
-- Record a completed baseline and focused test results before marking any
-  Phase 2A implementation or handoff checkbox complete.
+- Keep implementation and handoff completion separate from this evidence
+  inventory; neither is completed merely by establishing the baseline.
 
 ## Last Updated
+
+**Date**: 2026-09-20
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Recorded the unrestricted baseline, expanded the operation table
+with retry/conflict and visibility rules, and identified metadata addressing,
+review receipt cleanup, generation diagnostics, and batch-scope requirements.
 
 **Date**: 2026-09-18
 **Updated By**: OpenAI Codex (GPT-6)

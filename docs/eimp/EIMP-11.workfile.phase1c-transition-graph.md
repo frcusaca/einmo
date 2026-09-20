@@ -62,6 +62,13 @@ defined). EIMP numbering validation and `git diff --check` also passed.
 
 ## Last Updated
 
+**Date**: 2026-09-20
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Recorded the maintainer's unrestricted result: 445 tests passed,
+zero skipped, 25 slow, 384.776 seconds. No run ID was provided. This closes
+the pending full-suite verification for Phase 1C and its fixture repair;
+the earlier restricted failures remain documented as historical evidence.
+
 **Date**: 2026-09-16
 **Updated By**: OpenAI Codex (GPT-6)
 **Changes**: Corrected the fixture-audit record: the server decision-replacement

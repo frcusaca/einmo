@@ -373,7 +373,8 @@ unambiguous.
   No signed fixture or EIMP 01 test used either removed edge. The one affected in-memory unit setup was migrated during the forward correction; no artifact was regenerated.
 - [x] **[JOIN 1C.5]** Run the exhaustive matrix at every surface and confirm no independent legal-pair list remains.
       (2026-09-05 10:35)
-- [ ] **[SEQ 1C.6]** Run full `just`; commit: `EIMP-11 Phase 1C: make the stage graph authoritative`.
+- [x] **[SEQ 1C.6]** Run full `just`; commit: `EIMP-11 Phase 1C: make the stage graph authoritative`.
+      (2026-09-20 10:10)
   Reopened 2026-09-16: commit `b89f0a3` exists, but its claimed full-gate
   result was premature. Maintainer run `5ce9f573-1c0d-43ba-8c8f-1b9ff4ef1936`
   failed `put_decision_replaces_not_stacks` (302 passed, 142 not run).
@@ -381,8 +382,11 @@ unambiguous.
   After the fixture correction, run `cf60c2de-a828-4c66-95f7-af6ee88f490a`
   completed all 445 tests with fail-fast disabled: 438 passed and seven
   socket-binding tests failed in the restricted execution environment.
-  Formatting and strict workspace clippy passed. An unrestricted rerun is
-  still required; this is not recorded as a fully green gate.
+  Formatting and strict workspace clippy passed. On 2026-09-20 the maintainer
+  supplied the unrestricted rerun summary: 445 tests passed, zero skipped,
+  25 slow, 384.776 seconds. Together with the recorded workspace doctest
+  check, this closes verification of `b89f0a3` and fixture repair `6c6d2ec`.
+  The unrestricted result is maintainer-supplied; its run ID was not supplied.
 
 ## Phase 2 — Specify and prototype atomic persistence
 
@@ -391,11 +395,14 @@ unambiguous.
 @agent: The in-progress [operation inventory](EIMP-11.workfile.phase2a-operation-inventory.md)
 records current mutation boundaries and the accepted retention policy. The
 2026-09-15 dependency-cache blocker was cleared by the maintainer's external
-build. The 2026-09-16 offline run completed with 438 passing tests and seven
-socket-binding failures in the sandbox. Confirm the unrestricted baseline
-before implementing transaction changes; the checkboxes below remain open.
+build. The maintainer's 2026-09-20 unrestricted run passed all 445 tests;
+the baseline is established. Transaction implementation still follows the
+accepted child ownership and remaining evidence tasks below.
 
-- [ ] Establish relevant tests for the pre-decision evidence sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_generate_promote_comprehensive`, `comprehensive_multi_reviewer_end_to_end`.
+- [x] Establish relevant tests for the pre-decision evidence sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`.
+      (2026-09-20 10:10)
+  These existing tests passed in the full baseline; corrected the obsolete
+  planned comprehensive-test name to the actual test name.
 - [ ] **[SEQ 2A.1]** Inventory every call path that mutates artifacts; assign each to exactly one §S.5 transaction boundary and record current partial-failure behavior.
   - [ ] Promotion and co-sign: library, CLI, review execution, HTTP execution.
   - [ ] Flag and note promotion: origin removal, destination creation, advisory accumulation.
@@ -710,6 +717,11 @@ before implementing transaction changes; the checkboxes below remain open.
 - [ ] Commit: `EIMP-11 complete: transactional hardening and documentation reset`.
 
 ## Last Updated
+
+**Date**: 2026-09-20
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Closed Phase 1C verification using the maintainer's unrestricted
+445-test pass and established the Phase 2A test subset with actual test names.
 
 **Date**: 2026-09-18
 **Updated By**: OpenAI Codex (GPT-6)
