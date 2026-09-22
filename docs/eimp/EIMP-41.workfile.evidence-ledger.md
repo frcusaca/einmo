@@ -1,0 +1,120 @@
+# EIMP-41 Evidence Ledger
+
+## Historical audit — reconciliation notice
+
+@agent: Imported from `eimp-31-integrity` at `4c62c09`. The audit below
+records that branch in August 2026, not the current jia implementation.
+EIMP 11 Phase 1 has since corrected D7's graph and D11's missing/all-stamp
+checks. EIMP 51 Gate A also resolved retention as explicit opt-in, one private
+read-only diagnostic per suite for seven days. Earlier pending-decision and
+first-stamp statements below are historical, not reopened decisions or current
+bugs. [EIMP 41's integration checklist](EIMP-41.plan.md#jia-integration--remaining-work)
+owns refreshing the claim evidence before publication. Current implementation
+ownership is recorded in [EIMP 11's handoff](EIMP-11.plan.md#current-ownership--2026-09-21);
+old line numbers identify the old audit only.
+
+
+This workfile records the evidence required by EIMP 41 §S.2. Proposed wording
+is not a current implementation claim until its row has source, fixture/test,
+exact observed behavior, and a resolved disposition.
+
+## Execution baseline
+
+| Item | Observation | Disposition |
+|---|---|---|
+| Worktree | `/yolo/einmo_worktrees/EIMP-31-integrity-provenance`, branch `eimp-31-integrity` | conforms to the maintainer-directed worktree convention |
+| Required task runner | `just 1.58.0` installed with `cargo install just` | available at `/home/agent/.cargo/bin/just` |
+| Required test runner | `cargo-nextest 0.9.143` installed with `cargo install cargo-nextest --locked` | available as the Cargo `nextest` subcommand |
+| Python linker | Python 3.14.4 is installed; `libpython3.14.so` is under `/usr/lib/python3.14/config-3.14-x86_64-linux-gnu`, outside the default linker search path | run build/test commands with `LIBRARY_PATH=/usr/lib/python3.14/config-3.14-x86_64-linux-gnu`, or fix the pod's Python development-library packaging/path |
+| Phase 0 focused subset | `metadata_whitespace_tamper_detected`, `generated_promotes_only_into_output`, `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`, and `promote_flags_non_human_for_the_computer_key_on_verified` exited 0 under nextest on 2026-08-28 | baseline accepted for the named subset |
+| Full Phase 0 gate | `cargo fmt --all`, workspace clippy with `-D warnings`, and workspace nextest all exited 0 through `just` on 2026-08-28 | clean baseline; no Rust or fixture changes made |
+| Workspace doctests | `cargo test --workspace --doc` exited 0; `einmo`, `einmo-tools`, and `zweimomo` each contained zero doctests | clean, with absence of doctest coverage recorded rather than inferred as behavioral evidence |
+| Phase 1A full gate | formatting, workspace clippy with `-D warnings`, and all 424 nextest tests passed on 2026-08-28 | stage-evidence audit completed without Rust or fixture changes |
+| Phase 1B focused subset | seven gate, reviewer/report, multi-reviewer, section-signature, tamper, and stale-update tests passed on 2026-08-28 | accepted as evidence only for their exact assertions; missing stamp-order tests remain discrepancies |
+| Phase 1B full gate | formatting, workspace clippy with `-D warnings`, and all 424 nextest tests passed on 2026-08-28 | gate/reviewer/section-signature audit completed without Rust or fixture changes |
+
+## Human decision record
+
+@human: On 2026-08-28 the maintainer marked EIMP 41 §S.3 `lgtm`, §S.4 `ok`,
+and §S.5 `ok`.
+
+@agent: Treat those responses as acceptance of the intended claim vocabulary,
+provenance boundary, and decomposition direction. They do not replace the
+implementation audit. Gate A remains open until every claim row below has a
+supported or narrowed disposition.
+
+## Claim evidence
+
+| Claim subject | Source location | Fixture/test | Exact observed behavior | Proposed wording | Non-claim | Owner | Discrepancy | Disposition |
+|---|---|---|---|---|---|---|---|---|
+| generated artifact | `src/einmo_suite.rs` `write_generated`; `src/verify.rs` `verify_bytes`; `src/signature.rs` `generate_for_stage` | `metadata_whitespace_tamper_detected`; `full_promotion_chain_verifies` | the generation operation builds metadata/body, creates compiled/configured/`stage:generated` stamps, writes, and re-verifies the artifact; raw metadata/body whitespace tampering fails | the generation operation ran an evaluator and wrote a chain-valid generated result | an artifact alone does not prove that operation ran; no baseline acceptance, review, human identity, independently verified source identity, or durability | EIMP 01 semantics; EIMP 41 wording | public deterministic compiled and empty-passphrase computer keys permit offline construction; producer fields are signed observations, not independently verified provenance | supported only as an operation result; narrow artifact-only wording |
+| output artifact and gate | `src/case.rs` `promote`; `src/signature.rs` `append_stage`; `src/einmo_suite.rs` `check_integrity`/`stage_pair_problems` | promotion tests; `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`; `output_level_accepts_a_baseline_with_no_generated_stamp` | fresh promotion verifies and carries the source chain and appends `stage:output`; the output gate runs generation, verifies both artifacts, and compares configured body sections only | output promotion records acceptance of destination bytes; a successful output gate means generated and output have corresponding cases and equal configured body sections | no metadata/stamp equality, semantic/style correctness, human review, or necessary `stage:generated` predecessor in every accepted legacy baseline | EIMP 01 semantics; EIMP 41 wording | transition grammar and directory/stamp agreement are unenforced | supported with narrowed comparison and legacy wording |
+| checked artifact and gate | `src/case.rs` `promote`; `src/signature.rs` `append_stage`; `src/einmo_suite.rs` `check_integrity`/`stage_pair_problems` | `full_promotion_chain_verifies`; `levels_compare_against_their_immediate_predecessor_only`; checked-level tests | fresh promotion appends `stage:checked`; the checked gate does not evaluate or inspect generated/verified, verifies both selected artifacts, and compares output/checked configured body sections only | checked promotion records a checked-stage signature over its carried chain; a successful checked gate means output and checked have corresponding cases and equal configured body sections | no metadata/stamp equality, automatic semantic correctness, human identity, or enforced immediate-predecessor relation from the envelope alone | EIMP 01/EIMP 1 semantics; EIMP 41 wording | arbitrary/duplicate/missing stamp roles and non-adjacent transitions remain accepted | supported with narrowed comparison and approval wording |
+| verified artifact and gate | `src/case.rs` `promote`; `src/signature.rs` `append_stage`; `src/einmo_suite.rs` `check_integrity`/`attestation_problems` | verified one-link test; promotion/report computer-key tests; `comprehensive_multi_reviewer_end_to_end` | verified compares checked/verified configured body sections and then inspects only the first verified-role stamp; it rejects that stamp if it is the computer key or misses an optional reviewer-prefix, but absence of a verified-role stamp is not itself rejected | verified promotion records a verified-stage signature when the normal path is used; a green verified gate proves checked/verified body equality plus only the currently implemented first-stamp policy | no general human attestation, all-cosigner policy, required verified-role stamp, Git/CI/release/source identity, semantic correctness, or durability | EIMP 1/EIMP 11 policy; EIMP 41 wording | desired all-stamp human policy is not implemented; missing named tests exposed the gap | current human-attestation proposal unsupported; assign implementation before publishing it |
+| stage section signature (proposed final suite signature) | `src/corpus_signer.rs`; `src/suite.rs` `update_corpus_signature` | corpus digest/order/sign/verify/tamper tests; update create/no-op/stale tests | `.section.sig` signs an SLH-DSA signature over SHA-256 of a stage/parameter/collation/ordered-id header plus every selected artifact's complete on-disk bytes; empty sections can be signed; validation gates and reports do not consume it | a valid section signature proves that the public key in the record signed exactly that stage's ordered artifact-byte set under the recorded collation | no affirmative gate outcomes, human/authorized signer, final-suite status, other stages, repository identity, CI/release policy, or durability | EIMP 1/EIMP 5; EIMP 41 wording | supplied update key is not checked when an existing signature is valid; invalid/absent evidence is outside gate/report surfaces | rename and narrow current claim; assign final suite/outcome integration to later work |
+
+## Phase 1A byte and stamp audit
+
+| Evidence surface | Source | Exact observation | Claim boundary |
+|---|---|---|---|
+| Raw envelope prefix | `src/verify.rs` `verify_bytes` and `raw_signed_prefix` | verification passes the original bytes through the separator introducing `STAMPS` to the first stamp check; metadata and body byte changes therefore invalidate the initial stage signature | bytes after the stamp section, including advisory text, are not covered |
+| Certification stamps | `src/signature.rs` `StampRole::Certifies` and `verify_certification` | a certification signature covers the certified role's public-key bytes; lookup uses the first matching role | a certification does not prove a real-world identity, and duplicate matching roles are ambiguous |
+| Stage stamps | `src/signature.rs` `generate_for_stage`, `append_stage`, and `verify_chain` | the initial stage stamp covers the raw envelope prefix; appended stamps cover the body prefix plus prior stamps serialized as canonical JSON lines | verification does not preserve raw prior-stamp line whitespace or key order |
+| Stamp grammar | `src/signature.rs` `Stamps::parse` and `verify_chain` | parsing accepts zero or more syntactically valid stamp records without enforcing required roles, uniqueness, certification adjacency, or lifecycle order; zero checks make chain verification succeed vacuously | chain-valid does not mean structurally complete or stage-valid |
+| Generation | `src/einmo_suite.rs` `write_generated` | the normal generation path runs upstream evaluator handling, constructs metadata/body, creates compiled/configured/`stage:generated`, writes, and verifies the result; unchanged content signed by the same keys is a byte-identical no-op | a received artifact cannot prove the normal path ran |
+| Source observation | `src/einmo_suite.rs` generation metadata; `src/transitions.rs` `git_diff_sha` | signed metadata records short `git rev-parse HEAD` output and a SHA-256 of `git diff`, when available | these are self-reported generator observations, not independently verifiable checkout, evaluator-binary, CI, or release provenance |
+| Fresh promotion | `src/case.rs` `EinmoCase::promote` | the source chain is verified, carried forward, and a destination stage stamp is appended | no explicit source-stage/hash/signer tuple is encoded, and source directory is not checked against the highest stage stamp |
+| Co-sign promotion | `src/case.rs` `EinmoCase::promote` | content sections are compared while metadata is ignored; on a match the new stamp is appended to the existing destination artifact | the co-signer signs existing destination bytes, not the current source chain; this does not evidence current-source provenance |
+| Transition policy | `src/transitions.rs` transition table | adjacent transitions coexist with `output → verified` and `verified → checked` | the implementation does not currently enforce EIMP 01's no-skip lifecycle wording |
+| Stage/location binding | `src/case.rs` `read` and `promote` | reading verifies cryptographic checks but does not require the highest stage stamp to equal the containing directory; promotion trusts the caller-selected directory as `from` | directory location is not cryptographically bound to stage role |
+
+## Phase 1B gate, reviewer, and section-signature audit
+
+| Evidence surface | Source | Exact observation | Claim boundary |
+|---|---|---|---|
+| Gate selection | `src/einmo_suite.rs` `ValidationLevel`, `check_integrity` | output selects generated↔output and runs generation; checked selects output↔checked; verified selects checked↔verified; each gate checks shape, right-stage orphans, its one pair, and verified alone adds attestation | source documentation still contains stale “levels escalate” wording even though implementation/tests say they are independent |
+| Pair comparison | `src/einmo_suite.rs` `stage_pair_problems`; `src/compare.rs` | both artifacts are verify-on-inspect checked, then configured body sections are compared; metadata and `STAMPS` are deliberately excluded | green means corresponding artifacts plus selected-section equality, not byte-for-byte artifact or chain equality |
+| Reviewer selection | `src/einmo_suite.rs` `attestation_problems` | the first stamp whose key is `stage:verified` is inspected; empty-passphrase computer key is rejected; an optional configured public-key prefix is matched | later verified co-signers are ignored; a prefix is not an authorization set or full-key equality |
+| Missing reviewer evidence | `src/einmo_suite.rs` `attestation_problems` | a parseable verified artifact with no `stage:verified` stamp produces no attestation problem; with no configured reviewer prefix, any first non-computer verified key passes | a green verified gate does not currently establish the proposed required human attestation |
+| Multi-reviewer test | `src/review.rs` `comprehensive_multi_reviewer_end_to_end` | separate sessions use the same passphrase on different cases and assert that each file contains some verified stamp | the test does not exercise multiple co-signers on one artifact, expected-reviewer-among-cosigners, or computer-then-human ordering |
+| Section manifest/digest | `src/corpus_signer.rs` `SectionManifest`, `digest_for`, `digest_for_via_storage` | the signed digest commits to stage, parameter set, collation, ordered identifiers, and full artifact bytes in that order; `.section.sig` is excluded from its own manifest | no gate result, affirmative outcome, reviewer policy result, or other stage is encoded |
+| Section signer | `src/corpus_signer.rs` `sign_digest`, `check_signature` | any supplied passphrase deterministically selects the public key; the public key is stored in the record and validity is checked against it | there is no expected-signer/human authorization policy |
+| Section update | `src/suite.rs` `update_corpus_signature` | missing creates; stale or malformed re-signs and reports updated; any currently valid signature returns `AlreadyCurrent` without checking it uses the newly supplied key | update outcome is maintenance state, not signer authorization or a gate verdict |
+| Consumption/reporting | call-site inventory for `CorpusSigner` and `update_corpus_signature` | live validation does not call section verification; only the library update API and tests call the storage-backed integration | absence or invalidity cannot make a current output/checked/verified gate red and is not surfaced as a suite claim |
+
+## Discrepancies
+
+| ID | Finding | Consequence | Disposition |
+|---|---|---|---|
+| D1 | The draft Phase 0 subset named nonexistent tests `verified_attestation_human_then_computer_fails` and `documentation_links_resolve`. | The original command could exit successfully without proving those named behaviors. | Replace the first with the existing `promote_flags_non_human_for_the_computer_key_on_verified`; retain documentation-link coverage as a future test requirement. |
+| D2 | `zweimomo` links `python3.14`, but the unversioned development library is not on the pod's default linker search path. | Workspace test builds fail before tests run unless the library directory is supplied. | For this audit, set `LIBRARY_PATH=/usr/lib/python3.14/config-3.14-x86_64-linux-gnu`; fix the pod script through the Python development package or equivalent linker configuration. |
+| D3 | Later stamps verify canonical reserialization of earlier stamps rather than their raw on-disk lines. | Whitespace or JSON key-order changes in an earlier stamp line are not necessarily detected by a later stamp, although each parsed signature value is still checked. | Assign raw complete-stamp integrity to EIMP 11's envelope/stamp hardening; narrow EIMP 41's byte claim. |
+| D4 | Empty, missing, duplicate, and arbitrarily ordered stamp roles are not rejected as a chain grammar. | A parseable envelope with no stamps is vacuously chain-valid, and duplicate-role lookup can be ambiguous. | Treat “chain-valid” separately from “complete/lifecycle-valid”; assign structural enforcement to EIMP 11. |
+| D5 | Read/promotion does not bind directory stage to the highest stamp, and no explicit predecessor stage/hash/signer tuple exists. | Current evidence cannot establish the proposed exact immediate-predecessor relation. | Do not promise that relation; assign explicit adjacent provenance and stage binding to the appropriate EIMP 11 follow-up. |
+| D6 | Co-sign promotion compares body sections while ignoring metadata, then appends to the existing destination chain. | A co-signature proves assent to the destination bytes, not provenance from the current source artifact. | Document co-signing as destination assent and keep source-provenance claims out. |
+| D7 | The transition table permits `output → verified` and `verified → checked`. | The executable lifecycle contradicts the proposed and EIMP 01 adjacent-only wording. | Keep the discrepancy visible and leave transition removal/ordering with EIMP 11. |
+| D8 | The compiled key and empty-passphrase computer key are deterministic/public. | A valid signature establishes integrity under the named public key, not that the normal operation ran or that a person signed. | Require workflow evidence and reviewer classification for stronger wording; never infer identity from signature validity alone. |
+| D9 | `producer` and `producer-diff` are signed generation metadata but are observations reported by the generator. | They partially cover source state without independently proving checkout, evaluator, CI, or release identity. | Later source-provenance work must strengthen and verify these existing fields rather than claim to introduce source metadata from nothing. |
+| D10 | Phase 1A originally named nonexistent test `verified_attestation_expected_reviewer_among_cosigners_passes`. | The planned subset did not exercise that named policy. | Use existing chain and computer-classification coverage now; inventory or add exact reviewer-among-cosigners coverage in Phase 1B. |
+| D11 | Verified attestation inspects only the first verified-role stamp and silently accepts an artifact with none. | A green verified gate cannot establish the proposed all-cosigner policy or even require a verified-stage signer. | EIMP 11 must implement required-role and all-stamp policy before EIMP 41 publishes “human-attested”; add order-permutation and missing-stamp tests first. |
+| D12 | Reviewer configuration is an optional public-key prefix; absent configuration accepts any first non-computer verified key. | “Configured reviewer policy found the required human” overstates both authorization and humanity. | Specify exact authorization semantics in follow-up work; current wording may state only the prefix/computer checks actually performed. |
+| D13 | `ValidationLevel` documentation says levels escalate while code and tests enforce independent one-link gates. | Library documentation internally contradicts the implemented and EIMP 01 model. | Correct the current-state documentation during EIMP 41 publication after Gate A accepts the matrix. |
+| D14 | `CorpusSigner` covers one stage's ordered raw artifacts, not affirmative outcomes, and validation/reporting does not consume it. | The proposed “final suite signature” claim does not exist today. | Call the present record a stage section signature; assign outcome-bearing final-suite construction and gate/report integration to later EIMP ownership. |
+| D15 | A valid existing `.section.sig` is `AlreadyCurrent` regardless of the key supplied to `update_corpus_signature`; empty sections are signable. | Update does not enforce signer authorization or non-empty meaningful coverage. | Add explicit signer/coverage policy before treating update success as a suite attestation. |
+| D16 | Phase 1B originally named nonexistent human-then-computer and computer-then-human attestation tests. | The most important stamp-order policy was untested and the planned command could not prove it. | Replace the baseline with existing one-link/report/multi-session tests and record exact missing tests as required implementation coverage. |
+
+## Last Updated
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Reconciled accepted worktree proposals with current jia numbering;
+preserved approvals and distinguished historical evidence from pending integration.
+
+**Date**: 2026-08-28
+**Updated By**: OpenAI Codex (GPT-5)
+**Changes**: Added the Phase 1B one-link gate, reviewer-policy, and CorpusSigner
+audit and recorded its focused and full clean test results. Reconciled the
+stage/gate/section-signature claim rows, narrowed green gate semantics to
+configured-section equality, and recorded that all-cosigner human attestation
+and an outcome-bearing final suite signature are not current implementation
+claims.

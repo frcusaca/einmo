@@ -15,7 +15,9 @@ explicit retention permits at most one private, read-only diagnostic per suite
 for seven days, excluded from snapshots and gates, with startup pruning and
 backend refusal when unsupported. The old branch numbers are historical
 identifiers here: `jia` now assigns EIMP 31 to extra-repository assurance.
-The charter and child handoffs must be reconciled before importing their files.
+The charter and children are now reconciled on jia as EIMPs 41/51/61/71/81.
+[EIMP 51 Phase 0](EIMP-51.plan.md#phase-0--baseline-and-operation-inventory)
+owns completing this inventory and resolving the integration issues below.
 No repeated human approval of retention or ownership is needed.
 
 ## Mutation boundaries
@@ -129,6 +131,11 @@ not supplied. Phase 2A can proceed from that baseline.
   inventory; neither is completed merely by establishing the baseline.
 
 ## Last Updated
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Linked the reconciled EIMP 51 owner; preserved the existing
+operation evidence and unresolved integration issues as its Phase 0 input.
 
 **Date**: 2026-09-20
 **Updated By**: OpenAI Codex (GPT-6)

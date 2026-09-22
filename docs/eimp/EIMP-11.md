@@ -698,20 +698,27 @@ exact Gate F question are in the crate/document boundary workfile.
 
 ### S.20 — Suggested extraction EIMPs
 
-EIMP 11 is presently an umbrella design. The following lettered names are
-**design-local aliases**, not assigned EIMP identifiers or filenames. If the
-maintainer approves an extraction, `eimp_check.py gen_next` assigns its real
-little-endian number when the specification is created. Chronological EIMP 12
-and 13 are already used; if no intervening EIMP is created, EIMP-A would
-therefore become chronological EIMP 13 with filename
-`EIMP-41`, not `IMP-12` or a literal `EIMP-A.md`.
+EIMP 11 is the integration umbrella. The accepted charter and children have
+been reconciled onto jia without changing existing EIMPs 21 or 31:
 
-Until a numbered specification and plan are created, every item below remains
-owned by EIMP 11. Extraction is permitted only where the work has its own
-normative decision, testable completion condition, and execution sequence. An
-extracted EIMP copies the complete accepted contract it owns, while EIMP 11
-retains a short dependency and acceptance summary. No finding may disappear
-between plans, and no two active plans may claim implementation ownership.
+| Design alias | Current identifier | Responsibility |
+|---|---|---|
+| EIMP-A | [EIMP 41](EIMP-41.md) | Integrity/provenance charter and ownership |
+| EIMP-B | [EIMP 51](EIMP-51.md) | Transaction semantics and storage API |
+| EIMP-C | [EIMP 61](EIMP-61.md) | Recoverable filesystem persistence |
+| EIMP-D | [EIMP 71](EIMP-71.md) | Fail-closed operational reliability |
+| EIMP-E | [EIMP 81](EIMP-81.md) | Envelope, attestation, and suite evidence |
+
+@agent: These are little-endian identifiers (sort keys 14–18), assigned in
+sequence by the helper. The old worktrees used 31/41/51/61/71 for this program;
+those are historical branch identifiers only. Charter Gates A/B and transaction
+Gate A remain accepted. EIMP 51 §S.7 records retention option 3 and its bounds.
+EIMP 41 is not complete on jia: branch-only publication and consistency tests
+still require integration. F/G remain unnumbered and deferred.
+
+The sketches below preserve original design rationale. The numbered specs and
+[EIMP 11 handoffs](EIMP-11.plan.md#current-ownership--2026-09-21) now own the
+exact contracts and tests; do not execute duplicate feature work here.
 
 #### EIMP-A — Integrity, provenance, and decomposition charter
 
@@ -974,6 +981,11 @@ amend its concrete first pass.
   snapshot isolation.
 
 ## Last Updated
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Reconciled accepted worktree proposals with current jia numbering;
+preserved approvals and distinguished historical evidence from pending integration.
 
 **Date**: 2026-09-01
 **Updated By**: OpenAI Codex (GPT-5)

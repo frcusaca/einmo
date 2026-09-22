@@ -18,6 +18,29 @@ does not implement the affected semantic/design choice until the maintainer
 answers. The request must follow `eimp.md`'s human-communication protocol and
 state that it comes from EIMP 11 and that work is on `jia`.
 
+## Current ownership — 2026-09-21
+
+@agent: This section and the timestamped handoffs supersede the historical
+review queue and tranche schedule below. Phase 1 is complete; the maintainer's
+unrestricted run passed all 445 tests. Old approvals are preserved, not reopened.
+
+| Alias | Active owner | State and next work |
+|---|---|---|
+| A | [EIMP 41](EIMP-41.plan.md) | Charter accepted; branch-only publication/tests still need audited integration |
+| B | [EIMP 51](EIMP-51.plan.md) | Final; Gate A option 3 accepted; finish Phase 0 using the existing [inventory](EIMP-11.workfile.phase2a-operation-inventory.md) |
+| C | [EIMP 61](EIMP-61.plan.md) | Draft; transaction contract tests first, then prototypes and architecture Gate A |
+| D | [EIMP 71](EIMP-71.plan.md) | Draft; fail-closed configuration/CLI/deadlines/poisoning |
+| E | [EIMP 81](EIMP-81.plan.md) | Draft; protocol evidence and Gate A before wire changes |
+| F/G | No identifiers | Deferred; EIMP 11 retains full documentation reset; source provenance waits for a threat model |
+
+EIMP 9 owns Phase 3D tooling implementation; its old block below is an umbrella
+acceptance checklist, not authority to implement another tooling contract.
+EIMP 4 owns the crate split; Phase 4E retains measurement/policy integration
+only. EIMPs 01, 1, 5, and 8 retain their original semantics/product/performance/
+finding ownership. EIMP 11 Phases 5–6 retain refactoring, documentation reset,
+disposition decisions, and cross-child verification. Do not mark the umbrella
+complete merely because child handoffs are checked.
+
 ## Human review queue
 
 Review these items in order. Checking an item records approval of the linked
@@ -163,28 +186,20 @@ unambiguous.
 
 ### Extraction execution protocol (§S.20)
 
-- [ ] Create EIMP-A first, before Phase 2A implementation. Run
-  `eimp_check.py gen_next` at creation time and use `eimp-write-plan`; keep the
-  design-local alias beside its assigned real EIMP identifier.
-- [ ] EIMP-A starts with the plain-language stage/signature claim matrix and
-  suite-wide signature statement, then proposes the disposition of EIMP-B
-  through EIMP-G and all overlapping existing EIMPs. It explicitly includes or
-  excludes every current EIMP 11 section, workfile, finding, test, and human
-  question; Reviews 4 and 5 are contextual inputs, not separate gates.
-- [ ] Do not create EIMP-B through EIMP-G until EIMP-A's integrity statement and
-  ownership proposal are accepted. For each subsequently approved extraction,
-  run `eimp_check.py gen_next`, create its specification and plan with
-  `eimp-write-plan`, and copy the complete accepted contract, impacts,
-  migration, tests, dependencies, and completion conditions assigned by EIMP-A.
-- [ ] In the same documentation change, replace moved EIMP 11 implementation
-  tasks with timestamped handoff checkboxes naming the new EIMP and exact moved
-  sections/test responsibilities; never leave duplicate active ownership.
-- [ ] Re-run `eimp_check.py check`, update `docs/eimp/INDEX.md`, and verify every
-  EIMP 8/EIMP 9/EIMP 01/EIMP 4 overlap has exactly one active implementation
-  owner.
-- [ ] If EIMP-A merges, defers, or rejects a later lettered candidate, record
-  that disposition and leave or reassign its EIMP 11 tasks exactly as stated;
-  unused aliases create no files, statuses, or reserved numbers.
+- [x] Reconcile accepted EIMP-A charter as EIMP 41 with both historical ledgers and an explicit unfinished jia-publication checklist.
+      (2026-09-21 17:45)
+- [x] Preserve charter Gates A/B and transaction Gate A; create approved B–E as EIMPs 51/61/71/81 using consecutive helper assignments.
+      (2026-09-21 17:45)
+- [x] Replace transferred implementation blocks with exact timestamped handoffs and preserve the existing operation inventory as EIMP 51 Phase 0 input.
+      (2026-09-21 17:45)
+- [x] Retain EIMPs 01/1/4/5/8/9 ownership, leave EIMPs 21/31 untouched, and defer F/G without identifiers. EIMP 11 retains integration and closure; handoff is not feature completion.
+      (2026-09-21 17:45)
+- [x] Verify numbering, index, local links, and each handoff before committing the reconciliation.
+      (2026-09-21 17:50)
+  Numbering is consecutive through EIMP 81; all 130 local link targets in
+  the 16 changed Markdown files resolve. Diff whitespace checks pass.
+  Documentation only: no new Rust-test result is claimed; the prior
+  maintainer-supplied unrestricted baseline remains 445/445 passing.
 
 ## Tranche A — Critical fixes (executable immediately)
 
@@ -392,38 +407,10 @@ unambiguous.
 
 ### Phase 2A — Freeze operation boundaries and conflicts (§S.4–S.6)
 
-@agent: The in-progress [operation inventory](EIMP-11.workfile.phase2a-operation-inventory.md)
-records current mutation boundaries and the accepted retention policy. The
-2026-09-15 dependency-cache blocker was cleared by the maintainer's external
-build. The maintainer's 2026-09-20 unrestricted run passed all 445 tests;
-the baseline is established. Transaction implementation still follows the
-accepted child ownership and remaining evidence tasks below.
-
-- [x] Establish relevant tests for the pre-decision evidence sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`.
-      (2026-09-20 10:10)
-  These existing tests passed in the full baseline; corrected the obsolete
-  planned comprehensive-test name to the actual test name.
-- [ ] **[SEQ 2A.1]** Inventory every call path that mutates artifacts; assign each to exactly one §S.5 transaction boundary and record current partial-failure behavior.
-  - [ ] Promotion and co-sign: library, CLI, review execution, HTTP execution.
-  - [ ] Flag and note promotion: origin removal, destination creation, advisory accumulation.
-  - [ ] Retract: output/checked/verified cascades and absent members.
-  - [ ] Batch promotion: filters/file lists, per-case failure, corpus signature update.
-  - [ ] Generation: prune, crash crumbs, per-case writes, successful-view publication.
-- [ ] **[PAR operation-table]** Convert §S.5 into a table of read dependencies, writes/removes, visibility boundary, idempotent result, and conflict classes for each operation.
-- [ ] **[PAR review-brief]** Validate and extend the first-pass all-or-nothing
-  packet in the transitions/review workfile with newly discovered API, UX,
-  retry, audit-journal, or recovery evidence; do not restart from an empty
-  comparison.
-- [ ] **[PAR durability-brief]** Populate
-  [`EIMP-11.workfile.durability.md`](EIMP-11.workfile.durability.md) with the
-  platform matrix and exact return/sync boundary needed to validate its
-  narrowed process-crash-versus-OS-crash choice; omit power-loss scope unless a
-  named first deployment requires it.
-- [ ] **[PAR generation-brief]** Validate the transaction-semantics workfile's
-  seven-day bounded incomplete-run proposal against catastrophe crumbs, disk
-  growth, privacy, cleanup, and diagnostic requirements.
-- [ ] **[JOIN 2A.2]** Cross-check the four artifacts for contradictions; ensure every proposed human choice has a concrete default, rejected alternatives, and consequences for the persistence API.
-- [ ] **[SEQ 2A.3]** Commit the inventory, operation table, and three decision briefs without implementing undecided semantics.
+- [x] **Handed off, not implemented:** [EIMP 51 plan](EIMP-51.plan.md), Phase 0 and Phase 1.
+      (2026-09-21 17:45)
+  §§S.4–S.6: mutation-path inventory, operation/dependency/conflict tables, confirmed-review and generation policy, deterministic reference model; all named conflict/idempotence and existing promotion/review tests transfer. Filesystem floor/prototype evidence transfers to EIMP 61 Phase 1.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ## Gate B — Transaction policy routing through EIMP-A
 
@@ -436,161 +423,118 @@ accepted child ownership and remaining evidence tasks below.
   stage/signature claims, operational non-goals, and proposed EIMP-B/EIMP-C
   ownership. No direct isolated question is asked from these workfiles.
       (2026-08-27 15:02)
-- [ ] Stop: do not enter Tranche C until EIMP-A records accepted dispositions
-  for B.2–B.3 and assigns every Phase 2 task to EIMP 11 or one numbered child.
+- [x] **Routing completed:** EIMP 41 preserves the accepted charter; EIMP 51
+  Gate A records option 3 and all bounds. EIMP 61 Gate A owns the still-open
+  filesystem architecture/crash-floor decision. Phase 2 tasks are handed off below.
+      (2026-09-21 17:45)
 
 ## Tranche C — Persistence API and prototypes (after Gate B)
 
 ### Phase 2A completion — Encode transaction-policy decisions
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `transaction_disjoint_changes_merge`, `transaction_same_destination_diverges`, `transaction_delete_modify_conflicts`, `transaction_membership_drift_conflicts`, `promote_cosigns_when_destination_content_matches`.
-- [ ] **[SEQ 2A.4]** Write the backend-independent deterministic reference-state-machine tests first for every base/current/proposed row in §S.6.
-- [ ] **[PAR conflict-model]** Define typed conflicts for same-location divergence, delete/modify, dependency drift, membership drift, invalid current artifacts, and unsupported atomicity.
-- [ ] **[PAR cosign-model]** Specify semantic co-sign merging: verify current body/chain, prove identical attested body, append only the new signer to current state, and conflict if either body or dependency moved.
-- [ ] **[PAR generation-model]** Specify generation publication and incomplete-run retention according to B.3; distinguish last successful revision from an incomplete diagnostic run.
-- [ ] **[PAR review-model]** Encode B.1's review-plan boundary and retry/reporting semantics into the model.
-- [ ] **[PAR durability-model]** Encode B.2's success boundary and required recovery outcome without choosing the filesystem representation yet.
-- [ ] **[JOIN 2A.5]** Run the reference model against all conflict/idempotence tests; make the operation table, types, and model terminology identical.
-- [ ] **[SEQ 2A.6]** Run the full `just` gate and commit: `EIMP-11 Phase 2A: freeze transaction and conflict semantics`.
+- [x] **Handed off, not implemented:** [EIMP 51 plan](EIMP-51.plan.md), Phase 1.
+      (2026-09-21 17:45)
+  §§S.4–S.6: typed conflicts, co-sign merge, generation/retention and review state models, capability meaning, reference-model and retry tests. Durability mechanics and measured success/sync boundaries belong to EIMP 61.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 2B — Replace the persistence API (§S.7)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `einmo_directory_and_in_memory_storage_agree_on_the_contract`, `snapshot_reads_one_revision`, `commit_validates_all_dependencies_before_write`, `unsupported_atomicity_fails_before_mutation`, `transaction_already_applied_is_idempotent`.
-- [ ] Write the new transactional storage contract suite first against a reference in-memory implementation.
-- [ ] Introduce opaque `SuiteRevision`, artifact versions/observations, immutable snapshot access, explicit change sets, typed conflict reports, commit outcomes, recovery reports, and storage capabilities.
-- [ ] Make invalid artifact observations distinct from absence throughout the API.
-- [ ] Refactor `EinmoCase` to plan changes from a snapshot instead of directly mutating storage.
-- [ ] Refactor `EinmoSuite` batch operations to construct one change set instead of committing inside a per-case loop.
-- [ ] Refactor compare, integrity, review worklist, and corpus-manifest construction to consume one snapshot and report revision change instead of mixing reads.
-- [ ] Preserve the in-memory backend as the executable reference semantics; test every contract case against it.
-- [ ] Run the full `just` gate when Phase 2B completes.
-- [ ] Commit: `EIMP-11 Phase 2B: transactional persistence API`.
+- [x] **Handed off, not implemented:** [EIMP 51 plan](EIMP-51.plan.md), Phases 2–4.
+      (2026-09-21 17:45)
+  §S.7: storage API, in-memory reference, snapshots, domain migration, legacy bridge removal, and shared backend/capability/snapshot contract tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 2C — Document the current filesystem limitation (§S.8)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `filesystem_capabilities_report_current_guarantees`, `unsupported_atomicity_fails_before_mutation`, `einmo_directory_write_creates_missing_parent_directories`.
-- [ ] Before strengthening it, make `EinmoDirectory::capabilities` accurately report every guarantee the existing backend lacks.
-- [ ] Add prominent API documentation to `EinmoDirectory`, transaction entry points, and temporary `DEVELOPING.md` persistence notes stating that direct path storage does not provide coherent multi-file transactions.
-- [ ] Make review-plan, batch, cascade, flag-move, and generation-publication entry points refuse before mutation when the backend cannot provide their required boundary.
-- [ ] Ensure single-file replacement uses same-directory temporary write, verification, flush policy, and rename, while explicitly documenting that this alone is not suite atomicity.
-- [ ] Run the full `just` gate when Phase 2C completes.
-- [ ] Commit: `EIMP-11 Phase 2C: make filesystem guarantees honest`.
+- [x] **Handed off, not implemented:** [EIMP 61 plan](EIMP-61.plan.md), Phase 0.
+      (2026-09-21 17:45)
+  §S.8: honest filesystem capabilities, pre-mutation refusal, safe single-file limitations, API/developer notices, and capability/refusal tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 2D — Prototype the filesystem transaction protocol (§S.8)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `filesystem_transaction_old_or_new_never_mixed`, `filesystem_recovery_rolls_forward_prepared_commit`, `filesystem_recovery_discards_unprepared_commit`, `two_writers_from_one_revision_conflict`, `reader_never_observes_partial_retract`.
-- [ ] Build the smallest throwaway prototypes needed to compare old-or-new
-  commit and recovery while preserving ordinary stage paths as an explicit
-  measured constraint. Include revision-directory/`CURRENT`, WAL/materialized
-  paths, or an embedded database only when each remains a plausible minimal
-  representation against the uniform evidence template in
-  [`EIMP-11.workfile.persistence-prototypes.md`](EIMP-11.workfile.persistence-prototypes.md);
-  do not wire a prototype into production before the comparison is recorded.
-- [ ] Measure normal operation, 1/100/1000-case commits, disk amplification, recovery time, and platform constraints.
-- [ ] Add deterministic fault injection after each prepare/publish/finalize step; assert recovery exposes exactly old or new state.
+- [x] **Handed off, not implemented:** [EIMP 61 plan](EIMP-61.plan.md), Phase 1.
+      (2026-09-21 17:45)
+  §S.8: uniform filesystem prototypes, platform/crash-floor evidence, latency/space/recovery measurements, and deterministic old-or-new/concurrency tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ## Gate C — Filesystem transaction architecture
 
-- [ ] **HUMAN DECISION REQUIRED:** present the completed persistence-prototypes
-  workfile. Present only representations that satisfy the narrowed old-or-new
-  contract and chosen crash floor. Ask which smallest representation to adopt
-  and whether ordinary stage paths remain authoritative; do not privilege the
-  withdrawn `CURRENT`/checkout first pass or add history/Git/CI/status scope.
-- [ ] Stop: do not enter Tranche D until Gate C is answered.
+- [x] **Handed off, not implemented:** [EIMP 61 plan](EIMP-61.plan.md), Gate A.
+      (2026-09-21 17:45)
+  architecture selection, stage-path authority, exact on-disk grammar, platform/crash floor, rejected alternatives, and no production protocol before approval.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ## Tranche D — Backend and general hardening (after Gate C)
 
-- [ ] Record the selected design and rejected prototypes against correctness, auditability, portability, and performance in that order; resolve the persistence-design Open Question.
-- [ ] Update §S.8 from target shape to the chosen exact on-disk/recovery protocol before production implementation.
-- [ ] Run the full `just` gate when Phase 2D completes.
-- [ ] Commit: `EIMP-11 Phase 2D: select the filesystem transaction protocol`.
+- [x] **Handed off, not implemented:** [EIMP 61 plan](EIMP-61.plan.md), Gate A and Phase 1.
+      (2026-09-21 17:45)
+  post-prototype decision recording, specification freeze, full verification, and evidence commit. Other child plans follow their own dependencies, not this former umbrella tranche.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 2E — Implement filesystem transactions (§S.8)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `filesystem_transaction_old_or_new_never_mixed`, `filesystem_recovery_rolls_forward_prepared_commit`, `filesystem_recovery_discards_unprepared_commit`, `transactional_flag_never_duplicates_or_loses_artifact`, `transactional_retract_is_all_or_nothing`, `transactional_review_plan_is_all_or_nothing`, `transactional_generation_publishes_complete_revision`.
-- [ ] Implement suite writer locking without check-then-write races; verify ownership/type/mode before reclaiming stale state.
-- [ ] Implement staging, dependency validation, prepared record, atomic publication, durability operations, recovery, and safe garbage collection exactly as selected in Phase 2D.
-- [ ] Run recovery before serving a snapshot; never expose prepared-but-unpublished or mixed materialized state.
-- [ ] Upgrade filesystem capabilities only after every contract and fault-injection test passes.
-- [ ] Migrate promote/co-sign, flag, retract, review execution, batch/corpus-signature update, and generation publication to atomic commits.
-- [ ] Add multi-process integration tests, not only threads, for writer conflicts and reader visibility.
-- [ ] Run scoped mutation tests on conflict checks and commit-state transitions.
-- [ ] Run the full `just` gate when Phase 2E completes.
-- [ ] Commit: `EIMP-11 Phase 2E: transactional filesystem backend`.
+- [x] **Handed off, not implemented:** [EIMP 61 plan](EIMP-61.plan.md), Phases 2–4.
+      (2026-09-21 17:45)
+  §S.8: locking, staging/publication/recovery/GC, capability upgrades, operation migration, multi-process/fault/mutation tests, and migration/rollback.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ## Phase 3 — Fail-closed inputs and reliable gates
 
 ### Phase 3A — Strict configuration (§S.9)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `config_precedence`, `malformed_existing_config_is_error`, `unknown_config_field_is_error`, `wrong_typed_signing_key_is_error`, `negative_limits_are_rejected`, `missing_config_uses_defaults`.
-- [ ] Write table-driven failure tests first for unreadable, malformed, unknown, duplicate, wrong-typed, negative, and overflowing values with exact path/field diagnostics.
-- [ ] Replace `parse_einmo_toml`'s default-on-error behavior with typed serde parsing, unknown-field denial, validation, and `Result` propagation.
-- [ ] Audit every `TestConfig::new`/config load entry point so no CLI, library, server, signing, or verification path bypasses the fallible load.
-- [ ] Add a migration diagnostic for any previously accepted but invalid repository config; do not silently reinterpret it.
-- [ ] Run the full `just` gate when Phase 3A completes.
-- [ ] Commit: `EIMP-11 Phase 3A: fail closed on invalid configuration`.
+- [x] **Handed off, not implemented:** [EIMP 71 plan](EIMP-71.plan.md), Phase 1.
+      (2026-09-21 17:45)
+  §S.9: strict fallible configuration, every loader, migration diagnostics, exact invalid/absent/precedence tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 3B — CLI argument and exit-code integrity (§S.10)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `compare_require_match_exits_failure_before_positionals`, `compare_require_match_exits_failure_after_positionals`, `option_like_filename_requires_double_dash`, `promote_options_parse_before_and_after_files`, `verify_options_parse_before_and_after_files`.
-- [ ] Write process-level clap/exit-code tests first for every subcommand with `[FILES]...`.
-- [ ] Remove or narrow `trailing_var_arg`; preserve literal leading-dash filenames through explicit `--`.
-- [ ] Verify JSON and prose modes return identical success/failure status for the same semantic result.
-- [ ] Audit README examples for option placement and add a regression test derived from the exact previously failing command.
-- [ ] Run the full `just` gate when Phase 3B completes.
-- [ ] Commit: `EIMP-11 Phase 3B: make CLI gates impossible to neutralize by ordering`.
+- [x] **Handed off, not implemented:** [EIMP 71 plan](EIMP-71.plan.md), Phase 2.
+      (2026-09-21 17:45)
+  §S.10: positional-option grammar, JSON/prose exit parity, README examples, process-level parser/exit regressions.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 3C — Parallel duration semantics (§S.11)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `suite_duration_limit_stops_serial_scheduling`, `suite_duration_limit_stops_parallel_scheduling`, `parallel_and_serial_agree`, `already_running_evaluations_finish_after_suite_deadline`.
-- [ ] Write deterministic tests first with an injected clock and evaluator barriers; do not use wall-clock sleeps as the assertion mechanism.
-- [ ] Implement a shared deadline checked before each parallel work claim, or reject the configuration combination if the current evaluator abstraction cannot meet §S.11.
-- [ ] Make skipped/not-started cases explicit in `TestResults` and machine output.
-- [ ] Remove the `KNOWN GAP` comment only after the behavior and limitation docs match tests.
-- [ ] Run the full `just` gate when Phase 3C completes.
-- [ ] Commit: `EIMP-11 Phase 3C: enforce suite deadlines in parallel mode`.
+- [x] **Handed off, not implemented:** [EIMP 71 plan](EIMP-71.plan.md), Phase 3.
+      (2026-09-21 17:45)
+  §S.11: injected deadlines/barriers, serial/parallel scheduling, explicit not-started results, and deadline/result parity tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 3D — Automated repository gates (§S.12)
 
 - [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `javascript_tiers_generate_and_verify`, `python_suite_generates_and_verifies`, `eimp01_generate_promote_comprehensive`, `eimp01_output_gate_goes_red_on_divergence_and_green_after_promotion`.
 - [ ] Reconcile with EIMP 9 task by task; migrate or complete its live requirements and record ownership in both plans before marking anything superseded.
-- [ ] Fix workspace JUnit coverage/completeness, fail-fast reporting, `jia` mutation scoping, doctest execution, and required developer-tool installation/version checks.
-- [ ] Add checked-in CI for fmt, workspace clippy, workspace nextest, doctests, MSRV/platform matrix, and dependency policy.
-- [ ] Add scoped mutation jobs for `case`, `signature`/attestation, transaction conflict logic, parser, config, and CLI gate predicates.
-- [ ] Make CI fail if the expected workspace test count/suites are absent; do not use a truncated JUnit file as green evidence.
+- [ ] Verify EIMP 9 supplies workspace JUnit completeness, fail-fast reporting, `jia` mutation scoping, doctests, and required developer-tool checks; route gaps to its plan.
+- [ ] Verify EIMP 9's CI covers fmt, workspace clippy/nextest, doctests, MSRV/platform and dependency policy; do not implement a competing workflow here.
+- [ ] Supply child behavior-test targets to EIMP 9's scoped mutation jobs for case, attestation, transactions, parser, config, and CLI predicates.
+- [ ] Verify EIMP 9's CI rejects missing expected workspace tests/suites; never accept truncated JUnit as green evidence.
 - [ ] Run the full local equivalent of CI and archive machine-readable results.
-- [ ] Commit: `EIMP-11 Phase 3D: enforce the engineering gates`.
+- [ ] Commit: `EIMP-11 Phase 3D: verify EIMP-9 engineering-gate integration`.
 
 ## Phase 4 — Security and type hardening
 
 ### Phase 4A — Strict envelope/stamp grammar (§S.13)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `roundtrip_byte_exact_default_separator`, `metadata_whitespace_tamper_detected`, `parser_rejects_unknown_and_duplicate_fields`, `parser_rejects_empty_separator`, `parser_rejects_invalid_section_declaration`, `parser_rejects_structurally_invalid_stamp_chain`.
-- [ ] Inventory every committed `.einmo` wire form before tightening; identify any required versioned compatibility rule.
-- [ ] Write a table-driven invalid corpus first for every §S.13 rejection.
-- [ ] Introduce wire DTO→validated-domain conversion; reject ambiguity before verification.
-- [ ] Add property tests for serialize/parse/verify round trips and a fuzz target for arbitrary bytes, separators, metadata, section lists, and stamp JSON.
-- [ ] Confirm raw-byte signature verification remains authoritative and no parse/serialize normalization is used as the signed message.
-- [ ] Run scoped mutation tests on field/section/stamp-chain validation.
-- [ ] Run the full `just` gate when Phase 4A completes.
-- [ ] Commit: `EIMP-11 Phase 4A: strict envelope grammar`.
+- [x] **Handed off, not implemented:** [EIMP 81 plan](EIMP-81.plan.md), Phases 0–2.
+      (2026-09-21 17:45)
+  §S.13: legacy corpus, strict versioned grammar, raw/canonical signed-byte decision, invalid/property/fuzz/mutation tests; protocol Gate A precedes production changes.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 4B — Lock poison and service behavior (§S.14)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `poisoned_verified_cache_rebuilds`, `poisoned_decision_book_returns_service_error`, `poisoned_exec_lock_fails_session_without_panicking`, `drop_never_panics_after_poison`.
-- [ ] Classify each production mutex/rwlock by recover/rebuild/fail-session/shutdown behavior and write poison tests first.
-- [ ] Replace production `.expect("... lock poisoned")` paths with the typed policy; handlers return `ApiError` and destructors remain infallible.
-- [ ] Ensure journal poison cannot silently stop all later audit events; recover safely or emit one durable/session-visible failure.
-- [ ] Run the full `just` gate when Phase 4B completes.
-- [ ] Commit: `EIMP-11 Phase 4B: typed lock-poison behavior`.
+- [x] **Handed off, not implemented:** [EIMP 71 plan](EIMP-71.plan.md), Phase 4.
+      (2026-09-21 17:45)
+  §S.14: lock inventory, poison/rebuild/fail-session policies, typed HTTP/CLI errors, journal visibility, infallible destructors, and poison tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 4C — Attestation messaging and typed passphrase errors (§S.15)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `test_calculate_passphrase_score`, `weak_nonempty_passphrase_is_not_reported_as_identity_proof`, `expected_reviewer_key_controls_verified_identity`, `computer_key_is_always_non_human`.
-- [ ] Write messaging/API tests first that forbid claims of entropy, identity, or human presence from compression score alone.
-- [ ] Inventory every score/error/report consumer and correct names or prose
-  that imply entropy, identity, uniqueness, or human presence; retain the
-  current API, calculation, blocking behavior, and dependencies in EIMP 11.
+- [x] **Handed off, not implemented:** [EIMP 81 plan](EIMP-81.plan.md), Phase 3.
+      (2026-09-21 17:45)
+  §S.15: score/error/report consumer inventory, honest messaging/types and authorization tests; preserve resolved Gate D and current compression behavior until explicitly changed.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ## Resolved Gate D — Compression-score UX
 
@@ -603,22 +547,17 @@ accepted child ownership and remaining evidence tasks below.
 
 ## Tranche E — Type hardening and dependency evidence (Gate D resolved)
 
-- [ ] Implement resolved Gate D only by correcting unsupported score claims;
-  leave score calculation, blocking paths, report fields, `einmo-tools`, and
-  `zstd` intact unless a later EIMP-E explicitly changes them.
-- [ ] Update CLI/README/security docs to distinguish public stock keys, computer labels, expected reviewer keys, and passphrase quality.
-- [ ] Run the full `just` gate when Phase 4C completes.
-- [ ] Commit: `EIMP-11 Phase 4C: make attestation claims honest`.
+- [x] **Handed off, not implemented:** [EIMP 81 plan](EIMP-81.plan.md), Phase 3.
+      (2026-09-21 17:45)
+  remaining Phase 4C publication, key/score distinctions, tests and verification; Gate D remains accepted below/above, not a new decision.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 4D — Validated metadata (§S.16)
 
-- [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `metadata_roundtrip`, `metadata_constructor_rejects_invalid_timestamp`, `einmo_file_derives_section_declaration`, `metadata_cannot_declare_missing_or_duplicate_sections`.
-- [ ] Write invalid-construction tests first, then make `Metadata` fields private and add checked constructors/accessors.
-- [ ] Derive the serialized section declaration from actual ordered sections and make contradictory in-memory state unrepresentable.
-- [ ] Add newtypes/validated types for timestamps, provenance, and references where they carry decisions.
-- [ ] Migrate public consumers without exposing raw mutation escape hatches.
-- [ ] Run the full `just` gate when Phase 4D completes.
-- [ ] Commit: `EIMP-11 Phase 4D: validate metadata by construction`.
+- [x] **Handed off, not implemented:** [EIMP 81 plan](EIMP-81.plan.md), Phases 2–3.
+      (2026-09-21 17:45)
+  §S.16: private validated metadata, derived section declarations, timestamp/provenance/reference types, consumer migration and invalid-construction tests.
+  The child owns implementation, its focused subset, full gates, and completion evidence.
 
 ### Phase 4E — Dependency and published surface (§S.17)
 
@@ -717,6 +656,11 @@ accepted child ownership and remaining evidence tasks below.
 - [ ] Commit: `EIMP-11 complete: transactional hardening and documentation reset`.
 
 ## Last Updated
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Reconciled accepted worktree proposals with current jia numbering;
+preserved approvals and distinguished historical evidence from pending integration.
 
 **Date**: 2026-09-20
 **Updated By**: OpenAI Codex (GPT-6)
