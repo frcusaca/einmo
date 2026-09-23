@@ -52,7 +52,7 @@ Transaction state is not history. Opaque revisions and receipts exist only for
 consistent reads, optimistic conflict detection, retry, recovery, and garbage
 collection. Completed historical states remain the responsibility of the
 external repository. Likewise, transaction receipts do not strengthen EIMP
-31's signature, reviewer, source-provenance, Git, CI, release, or durability
+41's signature, reviewer, source-provenance, Git, CI, release, or durability
 claims.
 
 ## Impact Overview
@@ -291,7 +291,15 @@ that changed even when one destination happens to be equal.
 
 ## Open Questions
 
-None. Gate A selected §S.7 option 3 with the recorded bounds.
+Gate A selected §S.7 option 3 with the recorded bounds; retention is resolved.
+
+The Phase 0 source audit exposed one additional selection question before
+generation implementation: does filtered generation atomically overlay the
+selected cases while preserving unmatched results, refuse filtering, or replace
+the entire current generated view? Also state the corresponding unfiltered CLI
+and inline-batch rules. The recommendation and compatibility consequences are
+in the [operation inventory](EIMP-11.workfile.phase2a-operation-inventory.md#human--generation-selection-decision-pending).
+This does not reopen retention or confirmed-review atomicity.
 
 ## References
 
@@ -302,6 +310,11 @@ None. Gate A selected §S.7 option 3 with the recorded bounds.
   `src/einmo_suite.rs`.
 
 ## Last Updated
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Recorded the source-audit generation-selection question without
+choosing new semantics; corrected a line-wrapped charter reference.
 
 **Date**: 2026-09-21
 **Updated By**: OpenAI Codex (GPT-6)

@@ -44,9 +44,19 @@ Proposed steady state; new incompatibilities must be recorded before code.
 
 ## Phase 0 — Baseline and operation inventory
 
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`.
+- [x] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `promote_cosigns_when_destination_content_matches`, `retract_output_cascades_through_checked_and_verified`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`.
+      (2026-09-21 17:59)
+  All four passed in 21.887 seconds, run
+  `c0504d40-1a84-4370-8fde-906222f0bb2c` (441 outside the subset).
 - [ ] Begin work: set EIMP 51 `begun: [x]` and `status: Implementing` after Gate A accepts the design.
 - [ ] Re-run the clean formatting, clippy, nextest, and doctest baseline before Rust changes.
+  Focused tests, formatting and workspace all-target clippy passed on
+  2026-09-21. Full run `91b68c40-b4d1-4af5-b115-05c8b240a0db`
+  started all 445 tests and reported the seven known socket-related failures;
+  interruption lost its final summary and exit status. Do not infer final
+  pass/fail totals. On 2026-09-22, workspace doctests exited 0 with zero
+  doctests in each of the three crates. The previous maintainer-provided
+  unrestricted 445/445 baseline remains separate evidence. No Rust changed.
 - [ ] Inventory every mutation path in `src/case.rs`, `src/suite.rs`, `src/review.rs`, `src/einmo_suite.rs`, `src/corpus_signer.rs`, CLI, and server execution.
 - [ ] Record each path's reads, membership dependency, writes/removes, present partial-failure behavior, operation boundary, capability, and retry identity.
 - [ ] Cross-check the inventory against EIMP 51 §S.5; resolve omissions in the specification before implementation.
@@ -54,6 +64,13 @@ Proposed steady state; new incompatibilities must be recorded before code.
   addressing, generation-input observations, batch scope, and review receipt /
   journal / decision-cleanup integration issues. Preserve accepted semantics;
   bring any materially different policy back to the maintainer.
+  - [x] Audit CLI/HTTP/console delegates, note and section-signature writes,
+    generation variants and review cleanup; record concrete source symbols and
+    acceptance requirements in the existing operation inventory.
+        (2026-09-21 17:59)
+  - [ ] Record the maintainer's generation-selection decision, including
+    filtered/unfiltered CLI and inline batches; update §S.5 and name tests
+    before implementing publication. Do not silently broaden selected scope.
 - [ ] Run the full `just` gate; commit: `EIMP-51 Phase 0: transaction operation baseline`.
 
 ## Phase 1 — Reference state machine and typed outcomes
@@ -108,6 +125,16 @@ Proposed steady state; new incompatibilities must be recorded before code.
 - [ ] Commit: `EIMP-51 complete: transactional storage contract`.
 
 ## Last Updated
+
+**Date**: 2026-09-22
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Recorded recovered verification evidence and successful separate
+doctest checks without claiming the interrupted full run completed.
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Recorded the passing four-test baseline and source audit;
+kept Phase 0 open for the generation-selection decision and full verification.
 
 **Date**: 2026-09-21
 **Updated By**: OpenAI Codex (GPT-6)

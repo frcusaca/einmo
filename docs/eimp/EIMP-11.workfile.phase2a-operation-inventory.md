@@ -46,11 +46,80 @@ construction must also move to declared snapshots.
 `EinmoDirectory::write` creates parent directories and calls `std::fs::write`;
 `remove` calls `std::fs::remove_file`, treating absence as success. Neither
 operation has a transaction revision, dependency validation, or recovery
-record. `InMemoryStorage` locks its map separately for each read, write,
-remove, and enumeration: individual map access is synchronized, but a domain
-operation spanning several accesses is not atomic. The reference transaction
-model must therefore strengthen both backends' contracts, not only the disk
-implementation.
+record. `InMemoryStorage` is a test-only `RefCell<HashMap<...>>`, borrowing
+its map separately for each read, write, remove, and enumeration. It is not
+a synchronized concurrent backend. The reference transaction model must
+therefore strengthen both backends' contracts, not only the disk implementation.
+
+## Phase 0 source audit — 2026-09-21
+
+@agent: Audited on jia at `71d4477`. Source symbols below supplement the
+earlier table; they do not claim transaction behavior is implemented.
+
+| Entry surface | Delegation / mutation authority | Additional observation |
+|---|---|---|
+| CLI `cmd_promote`, `cmd_flag`, `cmd_retract` (`src/cli.rs`) | `EinmoSuite::scan` then the corresponding suite operation | Scan unions input and ordinary stage membership; explicit IDs override the filter; missing IDs are skipped. Selection and execution currently use different reads. |
+| HTTP `post_execute`, immediate flag/retract handlers (`src/review_server.rs`) | `EinmoReview::execute`, `flag_now`, `retract_now` | No separate HTTP storage transaction; server console execution in `src/bin/einmo_review_server.rs` also delegates to review. |
+| `EinmoReview::execute` (`src/review.rs`) | Per-case promotion, flag and retract; decision cleanup; `Journal::log_at` | Keys are resolved before mutations, but drift/action errors become skipped entries. Verified-corpus score reads are additional dependencies; the execution mutex does not freeze all external storage writers. |
+| `promote_flag_to_note` (`src/transitions.rs`, public library export) | Flagged enumeration, signed source read, destination validation, direct note write | Source is retained. A note is not another pipeline stage; repeated invocations construct newly signed bytes rather than using a transaction identity. |
+| `cmd_generate` (`src/cli.rs`) | Enumerates/filter inputs, calls `EinmoTestRunner::evaluate` in a loop | Does not call `evaluate_all` or prune stale generated members. Even an unfiltered CLI generation currently differs from whole-suite generation. |
+| `evaluate` / `evaluate_inline` (`src/einmo_suite.rs`) | Crumb check/write, evaluator, `write_generated` | A single-case operation; inline source is caller-owned input, not a disk observation. |
+| `evaluate_all` | Input enumeration, `prune_generated`, serial or parallel evaluation, final writes | Removes stale ordinary generated artifacts but excludes nested flagged artifacts; input reads occur later than enumeration. |
+| `evaluate_all_inline` | Supplied pairs, evaluator and direct `write_generated` loop | Does not call `evaluate_inline`, write pre-evaluation crumbs, or prune. Omitted names are currently preserved. |
+| `update_corpus_signature`, `CorpusSigner::sign` / `sign_via_storage` | Manifest/digest, `sign_digest`, direct `.section.sig` write | Case-storage reads do not bind the external signer's output directory to that storage. A currently valid signature is a no-op regardless of the newly supplied key. |
+
+### Contract consequences and implementation acceptance tests
+
+1. **Addressing:** transactions need typed case-artifact, note, and stage
+   section-signature targets. Do not manufacture a case ID for `.section.sig`
+   or expose arbitrary filesystem paths. Snapshot observations and writes must
+   use the same suite authority; reject a foreign signer/storage association
+   before mutation. Tests must cover source/destination note drift, section
+   membership drift, and wrong-suite metadata targets.
+2. **Selection:** preserve explicit-ID-over-filter precedence, including
+   observed absence. Promotion remains an atomic selected batch; standalone
+   flag/retract/note loops must not acquire an undocumented whole-command
+   guarantee. Each flag move, retract cascade, or note publication is its own
+   boundary unless included in an accepted confirmed-review transaction.
+   Tests must cover a late failure and distinguish prior committed case
+   receipts from an all-or-nothing review failure.
+3. **Review:** commit intent includes the confirmed decision identity and
+   basis, required keys/policy observations, and every artifact dependency.
+   Cleanup must compare decision identity, not merely remove by case ID:
+   a newer decision must survive an old receipt. Recovery/retry must consult
+   receipts before attempting mutations again. The current best-effort
+   session journal is not a durable commit authority; EIMP 71 owns journal
+   failure policy. Fault tests must cover lost responses and failure between
+   commit, cleanup, and journal recording.
+4. **Generation:** observe the source bytes used, selected membership and
+   relevant configuration; explicitly distinguish disk inputs from immutable
+   inline pairs. Complete evaluation means every selected case has a terminal
+   result, not that every evaluator result is semantically correct. Never
+   confuse a valid signed error result with an interrupted attempt. Crumbs
+   belong to the private attempt, and flagged artifacts are not stale ordinary
+   members. Tests must cover input changes, late evaluator interruption,
+   stale-member removal, flagged preservation and opt-in diagnostic exclusion.
+5. **Retry:** bind a transaction ID to exact frozen intent (including already
+   constructed signed bytes and selection), never freshly sign on retry.
+   No-op destinations still validate all other observations. Receipt retention
+   cannot be shortened merely because incomplete diagnostics expire after
+   seven days; these are distinct lifecycles.
+
+### @human — generation selection decision pending
+
+@agent: The accepted whole-view rule does not say what `generate --filter`
+or `evaluate_all_inline` does with unmatched existing generated results.
+Recommend an atomic overlay: preserve unmatched results and publish all
+selected results together; full discovered-suite generation also removes stale
+ordinary members. This preserves filtered/inline selection scope without
+claiming a filtered run freshly evaluated the entire suite. A read-only gate
+must still describe its actual compared membership, not infer full regeneration.
+
+@human: Choose preservation, refusal of filtered generation, or whole-view
+replacement. This affects CLI/library selection behavior and migration; no
+production implementation will choose implicitly. The same rule must then be
+recorded for unfiltered CLI generation and inline batches with tests showing
+which old members survive. EIMP 51 is the owner; work is on jia.
 
 ## Commit outcomes and conflict table
 
@@ -110,6 +179,31 @@ is completed. Restore registry access or the locked dependency cache, rerun
 
 ## Remaining evidence before Phase 2A completion
 
+### Verification resumption — 2026-09-22
+
+The 2026-09-21 focused subset passed 4/4 (run
+`c0504d40-1a84-4370-8fde-906222f0bb2c`); formatting and workspace
+all-target clippy with warnings denied also passed. Full run
+`91b68c40-b4d1-4af5-b115-05c8b240a0db` scheduled 445 tests. The test
+agent reported these failures before interruption:
+
+- `private_socket_path_can_be_served_over`
+- `serve_tcp_end_to_end_enforces_the_bearer_token`
+- `serve_uds_rebinds_a_stale_socket_file`
+- `serve_uds_end_to_end_and_cleans_up_on_shutdown`
+- `serve_uds_refuses_a_live_socket`
+- `suite_lock::tests::acquire_refuses_a_second_lock_while_the_first_socket_is_live`
+- `run_serve_refuses_when_suite_lock_is_held`
+
+These match the previously observed restricted socket failures; TCP and lock
+failures explicitly reported EPERM. The repaired decision-replacement test
+passed. The process is unavailable after resumption, so final totals and exit
+status are unknown, not a clean full gate. Workspace doctests separately
+exited 0 on 2026-09-22, with zero doctests in each of three crates. No package
+was installed and no Rust or signed artifact changed during this audit.
+
+### Earlier baseline and remaining tasks
+
 Update 2026-09-18: the maintainer's external build restored the dependencies.
 The subsequent offline run completed all 445 tests: 438 passed and seven
 socket-binding tests failed under sandbox restrictions. The unrelated
@@ -124,13 +218,27 @@ not supplied. Phase 2A can proceed from that baseline.
   and every generation entry point, against this inventory.
 - Resolve note and multi-case flag/retract selection scope in operation
   descriptors without broadening the accepted review/batch contract.
-- Reconcile the accepted charter and child plans with the current numbering.
-- Populate platform/crash-floor evidence and validate retention cleanup,
-  privacy, and disk-growth requirements; filesystem architecture remains open.
+- Numbering reconciliation is complete at `71d4477`; EIMP 51 owns this
+  inventory, and EIMP 61 owns physical platform/crash-floor evidence.
+- EIMP 51 must test logical retention count/age/exclusion transitions; EIMP 61
+  must validate filesystem cleanup, permissions, disk growth and crash recovery.
+  The pending filesystem architecture decision does not block the in-memory
+  reference model once Phase 0's logical contract and baseline are settled.
 - Keep implementation and handoff completion separate from this evidence
   inventory; neither is completed merely by establishing the baseline.
 
 ## Last Updated
+
+**Date**: 2026-09-22
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Preserved the interrupted run's observed failures and missing
+completion evidence; recorded separate successful zero-doctest checks.
+
+**Date**: 2026-09-21
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Audited concrete entry paths, corrected the RefCell backend
+description, identified CLI/inline generation differences, and recorded
+addressing, selection, receipt, and generation acceptance requirements.
 
 **Date**: 2026-09-21
 **Updated By**: OpenAI Codex (GPT-6)
