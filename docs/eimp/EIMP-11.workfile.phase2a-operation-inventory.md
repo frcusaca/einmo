@@ -105,21 +105,20 @@ earlier table; they do not claim transaction behavior is implemented.
    cannot be shortened merely because incomplete diagnostics expire after
    seven days; these are distinct lifecycles.
 
-### @human — generation selection decision pending
+### Invocation scope decision — accepted 2026-09-23
 
-@agent: The accepted whole-view rule does not say what `generate --filter`
-or `evaluate_all_inline` does with unmatched existing generated results.
-Recommend an atomic overlay: preserve unmatched results and publish all
-selected results together; full discovered-suite generation also removes stale
-ordinary members. This preserves filtered/inline selection scope without
-claiming a filtered run freshly evaluated the entire suite. A read-only gate
-must still describe its actual compared membership, not infer full regeneration.
+@human: The maintainer clarified that scope restricts the entire invocation,
+not merely generation: checking a,b,c must not judge d,e,f. The accepted
+model has exactly two modes, ALL and inclusion list.
 
-@human: Choose preservation, refusal of filtered generation, or whole-view
-replacement. This affects CLI/library selection behavior and migration; no
-production implementation will choose implicitly. The same rule must then be
-recorded for unfiltered CLI generation and inline batches with tests showing
-which old members survive. EIMP 51 is the owner; work is on jia.
+@agent: [EIMP 51 §S.1a](EIMP-51.md#s1a--invocation-scope-all-or-inclusion-list)
+is now authoritative. Empty lists never mean ALL; missing requested cases
+remain explicit. Filters resolve once to inclusion lists. The same scope
+governs reads, mutations, cleanup, checks, conflicts and reports. Unfiltered
+CLI generation uses ALL; filtered/inline batches preserve excluded results.
+No implicit dependency expansion or out-of-scope corpus scans are allowed.
+The plan records test-first implementation and migration; the decision is
+complete, but no production scope enforcement has landed.
 
 ## Commit outcomes and conflict table
 
@@ -137,7 +136,7 @@ remain unchanged.
 | Retract | Remove the complete selected case cascade together | Same-intent receipt; an initially absent member stays an observed absence | A member changes or appears after observation; delete/modify conflict; unsupported cascade atomicity |
 | Confirmed review | Publish every action in the confirmed plan together | Receipt survives a lost response; decision cleanup and journal reconciliation follow that receipt | Any action failure, changed decision identity/basis, missing key, artifact conflict, or required membership drift aborts the whole plan |
 | Batch promotion | Publish all selected destinations and any promised section signature together | Same-intent receipt, without re-running prior mutations | Selection membership drift; any constituent conflict; signature-manifest dependency change; unsupported multi-case atomicity |
-| Generation publication | Replace the complete successful generated view, including stale-member removals | Receipt identifies publication; retry must not rerun evaluation as part of commit | Input membership/bytes or other declared dependencies changed; incomplete evaluation is not a successful view |
+| Generation publication | Publish all selected results together; ALL also removes stale ordinary members, inclusion lists preserve excluded results | Receipt binds scope and publication; retry must not rerun evaluation as part of commit | Scoped input membership/bytes or other declared dependencies changed; incomplete evaluation is not a successful view |
 | Read-only suite operation | Return results from one snapshot | Re-reading the same snapshot is stable; no commit receipt is needed | Report `SnapshotChanged` rather than return a mixture when coherence cannot be maintained |
 
 Transaction identity must bind intent: reuse of an ID for different changes
@@ -228,6 +227,11 @@ not supplied. Phase 2A can proceed from that baseline.
   inventory; neither is completed merely by establishing the baseline.
 
 ## Last Updated
+
+**Date**: 2026-09-23
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Replaced the pending generation question with the accepted
+invocation-wide ALL/inclusion-list decision and linked its normative contract.
 
 **Date**: 2026-09-22
 **Updated By**: OpenAI Codex (GPT-6)

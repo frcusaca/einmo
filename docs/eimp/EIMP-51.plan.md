@@ -68,17 +68,32 @@ Proposed steady state; new incompatibilities must be recorded before code.
     generation variants and review cleanup; record concrete source symbols and
     acceptance requirements in the existing operation inventory.
         (2026-09-21 17:59)
-  - [ ] Record the maintainer's generation-selection decision, including
+  - [x] Record the maintainer's generation-selection decision, including
     filtered/unfiltered CLI and inline batches; update §S.5 and name tests
     before implementing publication. Do not silently broaden selected scope.
+        (2026-09-23 19:55)
+    §S.1a records the stronger invocation-wide ALL/inclusion-list contract.
+    Phase 1A below owns implementation; this check records the decision only.
 - [ ] Run the full `just` gate; commit: `EIMP-51 Phase 0: transaction operation baseline`.
 
 ## Phase 1 — Reference state machine and typed outcomes
+
+### Phase 1A — Explicit scope contract (§S.1a)
+
+- [ ] Establish relevant tests using [these instructions](../../README.md#running-specific-tests): existing `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`; new targets `scope_empty_inclusion_is_not_all`, `scope_missing_requested_case_is_reported`, `scope_filter_resolves_once`, `scope_deduplicates_ids`, `scope_rejects_outside_access`, `scope_unrelated_case_changes_do_not_conflict`, `scope_changed_intent_rejects_retry`.
+- [ ] Write scope table and spy-storage tests first; distinguish resolved membership from requested mode and preserve explicit absence. Missing target tests are not passing coverage.
+- [ ] Introduce the shared ALL/inclusion-list domain model with validated construction; no optional-list or empty-means-all shortcut. Bind resolved scope to snapshots, observations, change sets and receipts as those types land in Phase 1B/2.
+- [ ] Define explicit scope/missing-case/dependency/refusal outcomes in the central error/result model; keep selection discovery separate from reading selected artifacts.
+- [ ] Trace every CLI/library/HTTP/review entry point to one scope adapter and record the §S.1a migration mapping before moving callers. Inline pairs are an inclusion list; unrestricted CLI generation is ALL.
+- [ ] Run the focused subset and full gate; commit the scope model and tests without claiming adapters already migrated.
+
+### Phase 1B — Transaction reference model (§§S.2–S.7)
 
 - [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `transaction_disjoint_changes_merge`, `transaction_same_destination_diverges`, `transaction_delete_modify_conflicts`, `transaction_membership_drift_conflicts`, `transaction_invalid_artifact_is_not_absence`, `transaction_already_applied_is_idempotent`.
 - [ ] Write the deterministic base/current/proposed table tests first for every EIMP 51 §S.4 rule.
 - [ ] Introduce private-field `SuiteRevision`, versions, observations, `TransactionId`, `ChangeSet`, capabilities, receipts, commit outcomes, and central typed errors.
 - [ ] Implement the reference state machine independently of filesystem paths.
+- [ ] Enforce the Phase 1A scope on observations and changes; test selected membership conflicts versus unrelated changes, ALL membership drift, and changed-scope receipt reuse.
 - [ ] Implement semantic co-sign merge against the current verified body/chain; never merge envelope text or rebuild from stale planned bytes.
 - [ ] Implement the accepted incomplete-generation state transition without persistence layout.
 - [ ] Run the focused subset after each outcome and the full `just` gate at phase completion.
@@ -89,6 +104,7 @@ Proposed steady state; new incompatibilities must be recorded before code.
 - [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `einmo_directory_and_in_memory_storage_agree_on_the_contract`, `snapshot_reads_one_revision`, `commit_validates_all_dependencies_before_write`, `unsupported_atomicity_fails_before_mutation`, `transaction_already_applied_is_idempotent`.
 - [ ] Write the cross-backend contract suite first against the in-memory reference.
 - [ ] Add immutable snapshot and single-commit behavior to `EinmoStorage` without exposing backend representation.
+- [ ] Enforce scoped read/list/write/remove access centrally, including note and section-signature targets; spy-storage tests must fail on attempted out-of-scope access even when final results look correct.
 - [ ] Make invalid artifact observations distinct from absence at every API boundary.
 - [ ] Implement capability checks that reject before the first mutation.
 - [ ] Preserve legacy methods only as a migration bridge with explicit deprecation and no new callers.
@@ -108,8 +124,11 @@ Proposed steady state; new incompatibilities must be recorded before code.
 ### Phase 3B — Suite and review boundaries
 
 - [ ] Establish relevant tests for this sub-section. Use [these instructions](../../README.md#running-specific-tests) to run: `transactional_review_plan_is_all_or_nothing`, `transactional_batch_promotion_includes_section_signature`, `transactional_generation_publishes_complete_revision`, `read_only_suite_snapshot_reports_revision_change`.
+- [ ] Add test-first targets to this subset as written: `scope_unselected_corruption_does_not_affect_verdict`, `scope_generation_preserves_unselected_results`, `scope_all_generation_prunes_stale_results`, `scope_review_preserves_unselected_decisions`, `scope_dependency_outside_selection_is_reported`, `scope_corpus_operation_refuses_widening`, `scope_json_and_prose_report_selected_counts`.
 - [ ] Write suite-wide all-or-nothing tests first, including one late invalid action that leaves every earlier action untouched.
 - [ ] Refactor confirmed review, batch promotion/corpus signature, generation publication, compare, integrity, worklist, and manifest construction to one snapshot/change set.
+- [ ] Carry the same scope through CLI/HTTP/library adapters and every operation above. Test empty and missing selections end-to-end, filtered and inline overlays, ALL cleanup, flagged preservation, and out-of-scope read/mutation refusal. Report selected verdicts without claiming whole-suite success.
+- [ ] Reject incompatible corpus-wide scoring/signature requests before mutation; neither scan outside scope nor bypass existing required policy. Do not invent a partial section-signature format or remove the compression score.
 - [ ] Implement accepted incomplete-run inspect/prune behavior at the domain API boundary; persistence mechanics remain for the filesystem successor.
 - [ ] Run the focused subset frequently and full `just` at sub-section completion.
 - [ ] Commit: `EIMP-51 Phase 3: migrate transaction boundaries`.
@@ -118,6 +137,7 @@ Proposed steady state; new incompatibilities must be recorded before code.
 
 - [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `eimp51_transaction_contract_comprehensive`, `eimp01_comprehensive_the_whole_chain`, `comprehensive_multi_reviewer_end_to_end`, `eimp31_integrity_claims_comprehensive`.
 - [ ] Write and pass `eimp51_transaction_contract_comprehensive` across disjoint commits, conflicting review intent, safe retry, invalid evidence, capability refusal, and complete generation publication.
+- [ ] Include ALL and inclusion-list comprehensive scenarios with corrupt excluded cases, zero selection, explicit missing cases, unrelated concurrent changes, dependency refusal, scoped reports and selected-only cleanup.
 - [ ] Structurally search for legacy direct mutation callers; remove the bridge only when none remain.
 - [ ] Update README/API/CLI/JSON documentation and migration/rollback instructions; update every modified Markdown Last Updated section.
 - [ ] Run formatting, workspace clippy with warnings denied, workspace nextest, doctests, documentation/link checks, and scoped mutation coverage of conflict/idempotence logic.
@@ -125,6 +145,12 @@ Proposed steady state; new incompatibilities must be recorded before code.
 - [ ] Commit: `EIMP-51 complete: transactional storage contract`.
 
 ## Last Updated
+
+**Date**: 2026-09-23
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Recorded the accepted scope decision; added ordered test-first
+scope-model, storage enforcement, adapter migration and end-to-end isolation
+tasks. Implementation and the incomplete full baseline remain unchecked.
 
 **Date**: 2026-09-22
 **Updated By**: OpenAI Codex (GPT-6)

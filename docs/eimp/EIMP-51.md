@@ -66,12 +66,18 @@ membership drift, invalid current artifact, or unsupported atomicity. Opaque
 revision/version tokens are comparable but are not paths, timestamps, or a
 historical browsing API.
 
+Every invocation carries an explicit operation scope: `ALL` or
+`InclusionList(ids)`. Callers cannot encode both with an optional or empty
+list. Scope constrains reads, mutations, validation and verdicts, not just
+generation; §S.1a defines the shared contract.
+
 ### Einmo Integration changes
 
 Concurrent writers may receive typed conflicts and must refresh and re-plan;
 blind overwrite retry is invalid. Confirmed review and batch promotion are
-suite-wide all-or-nothing. Generation publishes one complete current view or
-leaves the prior view current. Read-only suite commands see one revision or
+all-or-nothing across the selected cases. Generation publishes the selected
+changes together or leaves the prior view current; unselected cases remain
+untouched. Read-only suite commands see one revision or
 report `SnapshotChanged`. No on-disk layout changes in this EIMP.
 
 ### Einmo Development changes
@@ -93,6 +99,13 @@ semantics. New backends must advertise capabilities and pass the same suite.
 6. Remove legacy mutation methods only after structural call-site search and
    contract tests find no consumer. During rollout, rollback may use the
    legacy path only before revision-only transaction state has been committed.
+7. Replace independently applied file/filter options with one resolved scope
+   at each CLI/library/HTTP entry point. Preserve explicit empty selections;
+   report missing requested cases instead of dropping them. Inline batches
+   use their supplied names as an inclusion list. Update JSON/prose to state
+   scope and selected counts; a restricted pass is not whole-suite approval.
+   Test the old callers' selection behavior before removing adapters. No
+   signed-format migration or partial `.section.sig` format is introduced.
 
 ## Specification
 
@@ -115,11 +128,83 @@ No transaction type asserts who signed an artifact, whether a reviewer is
 human, which repository commit produced it, whether CI should merge, or whether
 a specific filesystem crash floor is met.
 
+### S.1a — Invocation scope: ALL or inclusion list
+
+@human: The maintainer clarified that restricting an invocation restricts its
+entire operation, then selected two modes: `ALL` versus an inclusion list.
+This model was approved for formalization on 2026-09-23.
+
+@agent: Scope is an explicit domain value carried from the entry point through
+planning, snapshot access, commit validation, cleanup and reporting. It is not
+a per-subsystem filter, a new stage, or a filesystem path.
+
+| Mode | Membership | Meaning |
+|---|---|---|
+| `ALL` | All cases in the operation's declared suite universe at its snapshot | No case restriction; required-stage absence and orphan checks remain visible |
+| `InclusionList(ids)` | Exactly the validated requested IDs, including requested-but-missing IDs | Only these cases may be read, changed or judged; an empty list means no cases |
+
+Resolve scope once. Filters are selection syntax, not a third mode: resolve
+them to an inclusion list before execution. Discovery may enumerate names to
+resolve selection but must not parse or verify unselected artifact bodies.
+Validate identifiers and deduplicate membership deterministically; preserve
+the requested mode even if the list happens to cover every current case.
+An empty selection must be reported as zero selected, never as suite success.
+An explicitly requested missing case must be reported; if required input or
+evidence is absent, the operation cannot claim that case passed. Intentional
+absence-based no-ops, such as retracting an already absent artifact, retain
+their documented meaning and explicit outcome.
+
+For `check a,b,c`, missing or corrupt `d,e,f` cannot change the verdict,
+counts or case-conflict outcome. No helper may expand the scope to repair,
+verify or clean those cases. This is a semantic boundary, not a promise that
+shared I/O, configuration or backend failures cannot prevent execution.
+
+Freeze membership against the snapshot. `ALL` observes the whole relevant
+membership; inclusion-list execution observes only selected membership and
+artifacts. Unrelated insertions or changes do not create a conflict. A filter
+is not reevaluated during commit or retry. Scope and resolved selection form
+part of transaction intent and receipt reporting; reusing an ID with a changed
+scope is not an idempotent retry.
+
+Atomicity and scope are distinct: §S.5 defines which selected changes commit
+together. An inclusion list never expands an individual flag or retract into
+an undocumented batch transaction. A confirmed review commits every selected
+action together and must not clear unselected decisions.
+
+Generation follows the same rule:
+
+- `ALL`: publish the complete discovered input result set and remove stale
+  ordinary generated members in the same commit. Include existing generated
+  membership when planning cleanup; nested flagged artifacts remain separate.
+- `InclusionList(ids)`: publish selected results together, preserving all
+  unselected generated artifacts. Cleanup may only address selected IDs and
+  cannot conceal a missing requested input.
+- Unrestricted CLI generation uses `ALL`; filtered CLI generation and inline
+  batches use inclusion lists. A single-case call uses a singleton list.
+  This intentionally replaces today's unfiltered CLI per-case loop semantics.
+
+Dependencies and auxiliary features are not exceptions. If evaluation requires
+an excluded case, return an explicit out-of-scope dependency outcome before
+reading it; do not silently include it. The caller may issue a new request.
+Corpus-wide scoring and whole-stage section-signature operations must not
+scan excluded cases or silently skip a required policy. Until a compatible
+scoped contract is specified and tested, refuse such combinations before
+mutation with an explicit scope limitation. Do not relabel a partial digest
+as the existing whole-stage `.section.sig`. This does not authorize removal
+of the compression score or weaken a signing policy.
+
+Library constructors and snapshot/change-set APIs must enforce this boundary
+centrally. CLI, HTTP, review and JSON adapters consume the same scope; they
+do not reconstruct it independently. The Impact Overview and Migration above
+apply; exact DTO spelling and error variants are implementation details, but
+the two modes and no-widening rule are normative.
+
 ### S.2 — Proposed steady state — observe, plan, commit, recover
 
-1. A caller requests a snapshot at the backend's current opaque revision.
+1. A caller supplies `ALL` or `InclusionList(ids)` and requests a snapshot at
+   the backend's current opaque revision; selection resolves once under §S.1a.
 2. Every read and enumeration used to decide an operation occurs through that
-   snapshot and yields artifact or membership observations.
+   snapshot within scope and yields artifact or membership observations.
 3. The domain object constructs a change set without mutating storage. Invalid
    source/destination bytes fail here as invalid evidence, never as mergeable
    content.
@@ -210,10 +295,10 @@ hierarchy.
 | promote/co-sign | one case's source, destination, and one destination update |
 | flag | origin plus its nested flagged destination; create and remove together |
 | retract | one case and every downstream removal in the cascade |
-| confirmed review | every action in the confirmed plan, suite-wide |
-| batch promotion | selected cases plus the promised section-signature update |
-| generation publication | discovered input membership plus one complete generated-current view |
-| read-only suite operation | one declared snapshot or `SnapshotChanged` |
+| confirmed review | every selected action in the confirmed plan, all-or-nothing |
+| batch promotion | selected cases plus any promised scope-compatible section-signature update; otherwise refuse before mutation |
+| generation publication | §S.1a scoped input membership plus one atomic publication; only ALL performs whole-view stale-member cleanup |
+| read-only suite operation | one declared scoped snapshot or `SnapshotChanged`; selected cases alone determine the case verdict |
 
 Co-signing is the only semantic merge: re-read the current valid destination,
 prove equal reviewed body, append only the new signer to the current chain, and
@@ -259,6 +344,18 @@ mechanics, and migration from current catastrophe crumbs.
 
 ## Test Plan
 
+- Scope tables distinguish ALL, populated/empty inclusion lists, duplicates,
+  missing IDs and filters matching nothing. Spy-storage tests reject every
+  out-of-scope body read/write/remove, not just incorrect final output.
+- End-to-end tests place malformed and failing cases outside the selection;
+  selected generation, checks, cleanup, review and JSON/prose verdicts stay
+  unaffected. Explicit dependencies and incompatible corpus operations fail
+  visibly without widening or mutation.
+- Concurrency tests show unrelated changes do not conflict with an inclusion
+  list, relevant ALL membership drift does conflict, and changed-scope retry
+  cannot reuse a receipt. Generation tests distinguish ALL cleanup from scoped
+  overlays and preserve unselected and flagged bytes.
+
 - A deterministic reference-state-machine table covers every
   base/current/proposed conflict and idempotence row.
 - Cross-backend contract tests cover immutable snapshots, invalid-versus-absent
@@ -291,15 +388,11 @@ that changed even when one destination happens to be equal.
 
 ## Open Questions
 
-Gate A selected §S.7 option 3 with the recorded bounds; retention is resolved.
-
-The Phase 0 source audit exposed one additional selection question before
-generation implementation: does filtered generation atomically overlay the
-selected cases while preserving unmatched results, refuse filtering, or replace
-the entire current generated view? Also state the corresponding unfiltered CLI
-and inline-batch rules. The recommendation and compatibility consequences are
-in the [operation inventory](EIMP-11.workfile.phase2a-operation-inventory.md#human--generation-selection-decision-pending).
-This does not reopen retention or confirmed-review atomicity.
+None for the accepted scope model: §S.1a resolves the generation-selection
+question for the entire invocation. Gate A's retention option 3 remains
+unchanged. Scoped corpus-wide scoring/signature extensions require their own
+explicit contract before support; refusal is the safe default, not permission
+to widen scope or silently bypass required policy.
 
 ## References
 
@@ -310,6 +403,12 @@ This does not reopen retention or confirmed-review atomicity.
   `src/einmo_suite.rs`.
 
 ## Last Updated
+
+**Date**: 2026-09-23
+**Updated By**: OpenAI Codex (GPT-6)
+**Changes**: Formalized accepted ALL/inclusion-list invocation scope, empty
+and missing selections, no-widening enforcement, scoped generation/conflicts,
+auxiliary-operation refusals, migration and isolation tests.
 
 **Date**: 2026-09-21
 **Updated By**: OpenAI Codex (GPT-6)
