@@ -113,6 +113,14 @@ path = "src/bin/einmo_review_server.rs"
 name = "cargo-einmo-review-server"
 path = "src/bin/cargo_einmo_review_server.rs"
 
+# Dependencies are compiled optimized even in dev/test builds. The suite's cost
+# is real key derivation and signing (Argon2id, SLH-DSA), and those crates are
+# 10-50x slower unoptimized: without this the full suite takes ~6 minutes and
+# single tests run past 90 seconds. einmo's own code stays at opt-level 0, so
+# debugging and incremental rebuilds of the workspace are unaffected.
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -241,7 +241,7 @@ fn main() -> ExitCode {
 /// async runtime — it builds one itself and blocks on it; every other
 /// subcommand is `EinmoReview`'s ordinary synchronous API and runs directly
 /// on the calling thread.
-#[must_use]
+#[must_use = "the exit code is the only report of whether the command succeeded"]
 fn cli_main(args: Vec<OsString>) -> ExitCode {
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
@@ -1395,7 +1395,7 @@ mod tests {
         let tmp = seeded_suite();
         let session = "undecide-chain";
 
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             decision: vec!["skip".to_string()],
@@ -1408,7 +1408,7 @@ mod tests {
         assert_eq!(review.decision(&id), Some(Decision::Skip));
         drop(review);
 
-        cmd_undecide(UndecideArgs {
+        let _ = cmd_undecide(UndecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             json: false,
@@ -1423,7 +1423,7 @@ mod tests {
     fn list_reflects_a_pending_decision_across_a_resumed_session() {
         let tmp = seeded_suite();
         let session = "list-chain";
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             decision: vec![
@@ -1472,7 +1472,7 @@ mod tests {
     fn execute_without_confirm_refuses_a_pending_promotion_and_touches_nothing() {
         let tmp = seeded_suite();
         let session = "confirm-refused";
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             decision: vec![
@@ -1501,7 +1501,7 @@ mod tests {
     fn execute_with_confirm_applies_a_checked_promotion_needing_no_passphrase() {
         let tmp = seeded_suite();
         let session = "confirm-applied";
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             decision: vec![
@@ -1513,7 +1513,7 @@ mod tests {
         })
         .unwrap();
 
-        cmd_execute(ExecuteArgs {
+        let _ = cmd_execute(ExecuteArgs {
             session: session_args(tmp.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: None,
@@ -1531,7 +1531,7 @@ mod tests {
         let tmp = seeded_suite();
         let session = "verified-with-passphrase";
         // checked must exist before verified can promote from it.
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             decision: vec![
@@ -1542,7 +1542,7 @@ mod tests {
             json: false,
         })
         .unwrap();
-        cmd_execute(ExecuteArgs {
+        let _ = cmd_execute(ExecuteArgs {
             session: session_args(tmp.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: None,
@@ -1552,7 +1552,7 @@ mod tests {
         })
         .unwrap();
 
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp.path(), session),
             id: "a.foo".to_string(),
             decision: vec![
@@ -1563,7 +1563,7 @@ mod tests {
             json: false,
         })
         .unwrap();
-        cmd_execute(ExecuteArgs {
+        let _ = cmd_execute(ExecuteArgs {
             session: session_args(tmp.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: Some("s3cr3t".to_string()),
@@ -1611,7 +1611,7 @@ mod tests {
         // (EIMP-1 S.6).
         let tmp_review = seeded_suite();
         let session = "cli-equivalence";
-        cmd_decide(DecideArgs {
+        let _ = cmd_decide(DecideArgs {
             session: session_args(tmp_review.path(), session),
             id: "a.foo".to_string(),
             decision: vec![
@@ -1622,7 +1622,7 @@ mod tests {
             json: false,
         })
         .unwrap();
-        cmd_execute(ExecuteArgs {
+        let _ = cmd_execute(ExecuteArgs {
             session: session_args(tmp_review.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: None,

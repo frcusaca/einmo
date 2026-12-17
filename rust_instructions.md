@@ -75,7 +75,7 @@ installed.
 | Tier | When | Command | Cost |
 |---|---|---|---|
 | Inner loop | every edit | `just test <filter>` | seconds |
-| Phase gate | before each commit | `just` (fmt + lint + full suite) | ~6 min |
+| Phase gate | before each commit | `just` (fmt + lint + full suite) | ~1 min |
 | Merge gate | before an EIMP is marked complete | `just pr`, plus the mutation/coverage checkboxes the plan schedules | tens of minutes |
 
 Develop against the inner loop. `just test <substring>` filters by test name
@@ -91,9 +91,16 @@ run once, after the feature is complete — see `eimp.md`.
 
 ### What the suite costs
 
-394 tests, ~345s wall-clock for the full workspace, 18 of them flagged SLOW,
-three over 60 seconds. The cost is Argon2id key derivation — these are real
-signatures, not stubs. A six-minute `just test` is normal, not a hang.
+445 tests, ~36s wall-clock for the full workspace (measured 2026-12-16 on a
+48-core machine; the slowest single tests, the SLH-DSA corpus-signing ones,
+take ~17s). The cost is Argon2id key derivation and SLH-DSA signing — these
+are real signatures, not stubs.
+
+That figure depends on `[profile.dev.package."*"] opt-level = 3` in
+`Cargo.toml`, which compiles dependencies optimized in dev/test builds.
+Without it the same suite takes ~6-7 minutes and single tests pass 90s,
+close enough to the nextest timeout that a loaded machine kills them. Do not
+remove that profile entry to speed up a cold build.
 
 ### Commands
 
@@ -208,7 +215,7 @@ table is the durable defence against that — a toolchain pin would only choose
 error is a finding about the code.
 
 **`just mutants` is slow.** It rebuilds and reruns the suite per mutant, and
-the baseline suite is ~345s. Always scope it (`--file`, `--in-diff`); an
+the baseline suite is ~36s. Always scope it (`--file`, `--in-diff`); an
 unscoped run is never useful here. Do not rely on `just pr` to scope it for
 you — see above.
 
@@ -242,7 +249,8 @@ that table is not a formatting change.
 | Stale results | `cargo clean -p einmo` |
 | Failures you can't explain | Re-run the one test alone; if it disagrees with the full run, the build is stale — `cargo clean -p einmo` |
 | Two runs disagree with each other | Something else wrote `CARGO_TARGET_DIR`. Stop all other cargo processes, clean, re-run |
-| A test dies at ~120s | `slow-timeout` in `.config/nextest.toml` (`terminate-after = 4` × 30s). The slowest legitimate test measures 116s |
+| A test dies at ~240s | `slow-timeout` in `.config/nextest.toml` (`terminate-after = 8` × 30s). The slowest legitimate test measures ~17s; if tests are suddenly minutes long, check that `[profile.dev.package."*"]` is still in `Cargo.toml` |
+| `zweimomo` fails to load `libpython`, or Python `division_by_zero` baselines differ | pyo3 linked a Python other than the one the baselines were signed under (3.14: `ZeroDivisionError: division by zero`; 3.12 words it differently). Build with `PYO3_PYTHON=/usr/bin/python3.14` |
 | Mutants crawling | Look for `TIMEOUT` in output; scope harder |
 
 Toolchain precedence, highest first: `+toolchain` → `RUSTUP_TOOLCHAIN` env →
@@ -1223,6 +1231,15 @@ AI-generated code is human-verified before submission. *(c23, c24)*
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-16
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Developer Guide timings refreshed after adding
+`[profile.dev.package."*"] opt-level = 3` to `Cargo.toml`: the full suite is
+445 tests in ~36s (was ~345s), the phase gate ~1 min. Corrected the
+troubleshooting row for the nextest timeout (`terminate-after = 8`, ~240s) and
+added a row for `zweimomo` linking the wrong Python (baselines are signed
+under Python 3.14; set `PYO3_PYTHON`).
 
 **Date**: 2026-08-13
 **Updated By**: Sisyphus (mimo-v2.5-pro)

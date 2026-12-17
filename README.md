@@ -654,7 +654,7 @@ A subset run is a development-loop ANALYSIS tool — it never replaces the full
 suite. At every sub-section and phase boundary, the canonical judgment is:
 
 ```bash
-just                                     # fmt + lint + full suite (~6 min)
+just                                     # fmt + lint + full suite (~1 min)
 just test                                # all tests only
 ```
 
@@ -1775,6 +1775,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-16
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Running specific tests" — the full `just` gate now takes ~1 min
+(dependencies are compiled optimized in dev/test builds), down from ~6 min.
 
 **Date**: 2026-09-04
 **Updated By**: OpenAI Codex (GPT-5)

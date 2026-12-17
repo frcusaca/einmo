@@ -345,7 +345,7 @@ struct EvaluateArgs {
 /// The shared CLI entry point used by both the `einmo` and `cargo-einmo` bins.
 ///
 /// Returns a process exit code; every error is reported to stderr.
-#[must_use]
+#[must_use = "the exit code is the only report of whether the command succeeded"]
 pub fn cli_main(args: Vec<OsString>) -> ExitCode {
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
