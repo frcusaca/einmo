@@ -91,6 +91,48 @@ cargo run -p einmo --bin einmo -- promote output to checked suites/javascript/da
 The passphrase is read from `day.1/einmo.toml` automatically — no
 `--passphrase` flag needed on the command line.
 
+## Running the suites by hand
+
+`zweimomo-eval` puts the two evaluators behind the interface `einmo generate
+--command` speaks — source on stdin, value on stdout — so the whole loop can
+be walked through the `einmo` CLI without writing Rust:
+
+```bash
+cargo build -p einmo -p zweimomo          # builds einmo and zweimomo-eval
+BIN="$(cargo metadata --format-version 1 --no-deps | python3 -c \
+  'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug"
+
+# Work on a COPY. Promoting inside suites/ rewrites the signed baselines the
+# tests check against.
+cp -r zweimomo/suites/javascript/day.1 /some/scratch/day.1 && cd /some/scratch/day.1
+
+"$BIN/einmo" list .
+"$BIN/einmo" generate . --command "$BIN/zweimomo-eval javascript"
+"$BIN/einmo" compare generated output . --root-cause   # 8 matching, 0 differing
+"$BIN/einmo" body generated/data_structures.js.einmo
+"$BIN/einmo" verify . --level output --command "$BIN/zweimomo-eval javascript"
+"$BIN/einmo" verify . --level checked
+```
+
+To see the loop go red, change an input (or an evaluator) and generate again;
+`promote generated to output` then `promote output to checked` accept the
+change, each making the claim described in the root `AGENTS.md`.
+
+`zweimomo-eval python` does the same for `suites/python`, with one known gap:
+**6 of its 8 cases reproduce, and the two error cases do not.** A failing
+`--command` is recorded by einmo as `evaluator exited 1: <stderr>`, where the
+Rust `Evaluator` path that signed the baselines records the message alone:
+
+```text
+committed:  INPUT ERROR: python error: ZeroDivisionError: division by zero
+--command:  INPUT ERROR: evaluator exited 1: python error: ZeroDivisionError: division by zero
+```
+
+The difference is einmo's command path, not the evaluator; it is pinned by
+`tests/eval_cli.rs`. The Python baselines were also signed under **Python
+3.14** — earlier versions word that error differently — so build with
+`PYO3_PYTHON=/usr/bin/python3.14` if another Python is first on `PATH`.
+
 ## Reviewing with einmo-review-server
 
 The review server (`einmo-review-server`) provides backend capabilities —
@@ -152,6 +194,14 @@ table.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-16
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §"Running the suites by hand": the new `zweimomo-eval`
+binary (the evaluators behind `einmo generate --command`), a copy-pasteable
+manual walkthrough on a scratch copy, the known gap for the two Python error
+cases (einmo's `evaluator exited 1:` prefix), and the Python 3.14 requirement
+of the Python baselines.
 
 **Date**: 2026-08-09
 **Updated By**: Sisyphus (mimo-v2.5-pro)

@@ -6,6 +6,7 @@
 //! exercising einmo's signed-snapshot pipeline against real, previously-
 //! reviewed test fixtures.
 
+pub mod eval_cli;
 pub mod evaluators;
 
 pub use evaluators::{BoaEvaluator, Pyo3Evaluator};

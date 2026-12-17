@@ -11,6 +11,13 @@ publish = false
 [lints]
 workspace = true
 
+# The evaluators behind `einmo generate --command`: source on stdin, value on
+# stdout. Lets a reviewer working through the einmo CLI by hand reproduce the
+# committed baselines (see README.md §"Running the suites by hand").
+[[bin]]
+name = "zweimomo-eval"
+path = "src/bin/zweimomo_eval.rs"
+
 [dependencies]
 einmo = { path = ".." }
 # Exact pin: interpreter output text is part of the signed baselines, so a
