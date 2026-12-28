@@ -98,6 +98,27 @@ the argument for *when* the format work lands — a published crate with users
 makes every signed-format change a migration, so the protocol gate is cheaper
 before `EIMP-4` uploads than after.
 
+### How well the tests guard the code (2026-12-28)
+
+Every source file of the `einmo` crate has been through mutation testing
+once (`cargo-mutants`; evidence D44–D51): about 1,200 small deliberate
+breakages, each run against the whole test suite. 182 went unnoticed. What
+they showed, and what was added:
+
+| Found | Fixed by |
+|---|---|
+| No automated test ran the `einmo` binary: eleven commands could be replaced by "do nothing, exit 0" | `tests/cli.rs`, twelve end-to-end tests |
+| The passphrase check on promotion to `verified` had no test | Tests that it refuses, and only where it should; **the score itself is decision 16** |
+| The seal's header (stage, algorithm, file names) was untested | A byte-for-byte pin |
+| The single-threaded evaluation path was untested | Serial-path tests of every limit |
+| A stamp's name and role were never checked against each other | Refused when read (D44) |
+| A separator containing a space wrote unreadable artifacts | Refused when written (D45) |
+
+Known survivors: four reachable only from a terminal (the passphrase
+prompt), and a handful judged equivalent, each named in the ledger. Only two
+of the seven batches were re-run in full after their tests were added; the
+others were confirmed by re-applying a sample by hand.
+
 ### Decisions awaiting the maintainer
 
 Collected 2026-12-28 so they survive the session that raised them. Each is a
@@ -239,6 +260,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (8)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"North star" — added "How well the tests guard the code": the
+whole-crate mutation testing result and what it led to. No status changed.
 
 **Date**: 2026-12-28 (7)
 **Updated By**: Claude Code (Fable 5.2)
