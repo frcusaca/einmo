@@ -307,6 +307,14 @@ signing command, naming it and the setting it was probably meant to be.
 Ignored, a misspelt restriction would simply not apply, and the gate would
 pass without it.
 
+### Naming a case that is not at the stage
+
+`promote`, `flag`, `retract` and `compare` accept case names. A name with
+no artifact at the stage the command acts on is an error — einmo names the
+case and the stage, says if it is in that stage's `flagged/`, and does
+nothing to the other cases named beside it. Without names, a batch that
+finds nothing still succeeds with `0 file(s)`.
+
 ### A stamp's name and what it signs
 
 A stage stamp (`stage:output`, `stage:checked`, `stage:verified`, …) signs
@@ -2213,6 +2221,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (35)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Naming a case that is not at the stage".
 
 **Date**: 2026-12-28 (34)
 **Updated By**: Claude Code (Fable 5.2)

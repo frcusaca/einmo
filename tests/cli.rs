@@ -756,6 +756,90 @@ fn a_stored_verified_passphrase_is_announced_and_fails_the_gate() {
     assert!(gate.err.contains("a key anyone can derive"), "{}", gate.err);
 }
 
+/// Naming a case that has nothing at the stage a command acts on is an
+/// error, not "0 file(s)" and success — and nothing is done to the other
+/// cases named beside it.
+#[test]
+fn naming_a_case_with_nothing_at_the_stage_is_refused() {
+    let suite = Suite::new();
+    suite.generate();
+    suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "a.txt",
+        "--passphrase",
+        "",
+    ]);
+
+    let promote = suite.run(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "a.txt",
+        "b.txt",
+        "--passphrase",
+        "",
+    ]);
+    assert_eq!(promote.code, 1, "{}", promote.out);
+    assert!(
+        promote.err.contains("`b.txt` has no artifact at output"),
+        "{}",
+        promote.err
+    );
+    assert!(!suite.exists("checked/a.txt.einmo"), "nothing was promoted");
+
+    let flag = suite.run(&["flag", ".", "checked", "a.txt", "--reason", "x"]);
+    assert_eq!(flag.code, 1);
+    assert!(flag.err.contains("nothing to flag"), "{}", flag.err);
+
+    let retract = suite.run(&["retract", ".", "checked", "a.txt"]);
+    assert_eq!(retract.code, 1);
+    assert!(
+        retract.err.contains("nothing to retract"),
+        "{}",
+        retract.err
+    );
+
+    let compare = suite.run(&["compare", "output", "checked", ".", "b.txt"]);
+    assert_eq!(compare.code, 1);
+    assert!(
+        compare.err.contains("nothing to compare"),
+        "{}",
+        compare.err
+    );
+
+    // A flagged case says where it went.
+    suite.ok(&["flag", ".", "output", "a.txt", "--reason", "looks wrong"]);
+    let promote = suite.run(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "a.txt",
+        "--passphrase",
+        "",
+    ]);
+    assert_eq!(promote.code, 1);
+    assert!(promote.err.contains("output/flagged/"), "{}", promote.err);
+
+    // Without names, an empty batch is still not an error.
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "x",
+    ]);
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();

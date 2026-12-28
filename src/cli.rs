@@ -575,6 +575,44 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
     }
 }
 
+/// Whether the case `id` has an artifact in `stage`'s ordinary flow.
+fn is_at_stage(id: &EinmoId, stage: Stage, config: &TestConfig) -> bool {
+    config
+        .stage_dir(stage)
+        .join(crate::stage::mirror_input_path(Path::new(id.as_str())))
+        .exists()
+}
+
+/// Refuse, before anything is done, a command that names a case with
+/// nothing at the stage it acts on. `promoted 0 file(s)` and exit 0 over a
+/// case the reviewer named reads as done when nothing was.
+fn require_named_at(
+    ids: Option<&[EinmoId]>,
+    stage: Stage,
+    config: &TestConfig,
+    doing: &str,
+) -> Result<()> {
+    for id in ids.unwrap_or_default() {
+        if is_at_stage(id, stage, config) {
+            continue;
+        }
+        let flagged = config
+            .flagged_dir(stage)
+            .join(crate::stage::mirror_input_path(Path::new(id.as_str())))
+            .exists();
+        let why = if flagged {
+            format!("it is flagged there, in {stage}/flagged/")
+        } else {
+            "run `einmo list` to see where it is".to_string()
+        };
+        return Err(EinmoError::Config(format!(
+            "`{id}` has no artifact at {stage}, so there is nothing to {doing} ({why}). \
+             Nothing was done"
+        )));
+    }
+    Ok(())
+}
+
 /// Split promote's positional arguments into `(from, to, work_dir, files)`.
 ///
 /// Accepts two shapes:
@@ -618,6 +656,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     let key = resolve_promotion_key(to, &args, &config)?;
     let files = resolve_files(positional_files)?;
     let ids = files_ref_to_ids(&files, &config)?;
+    require_named_at(ids.as_deref(), from, &config, "promote")?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
 
@@ -716,6 +755,7 @@ fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
     }
     let files = resolve_files(args.files)?;
     let ids = files_ref_to_ids(&files, &config)?;
+    require_named_at(ids.as_deref(), stage, &config, "flag")?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.flag(stage, &args.reason, args.filter.as_deref(), ids.as_deref())?;
     if args.json {
@@ -736,6 +776,12 @@ fn cmd_retract(args: RetractArgs) -> Result<ExitCode> {
     let ids = files_ref_to_ids(&files, &config)?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.retract(stage, args.filter.as_deref(), ids.as_deref())?;
+    if ids.is_some() && report.retracted.is_empty() {
+        return Err(EinmoError::Config(format!(
+            "none of the named cases has an artifact at {stage} or after it, so there is \
+             nothing to retract (run `einmo list` to see where they are). Nothing was done"
+        )));
+    }
     if args.json {
         println!("{{\"retracted\":{}}}", report.retracted.len());
     } else {
@@ -761,7 +807,13 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
     };
     let files = resolve_files(args.files)?;
     for given in &files {
-        known_case_id(given, &config)?;
+        let id = known_case_id(given, &config)?;
+        if !is_at_stage(&id, a, &config) && !is_at_stage(&id, b, &config) {
+            return Err(EinmoError::Config(format!(
+                "`{id}` has no artifact at {a} or at {b}, so there is nothing to compare \
+                 (run `einmo list` to see where it is)"
+            )));
+        }
     }
     let result = crate::compare(&config, a, b, sections, files_ref(&files))?;
 
