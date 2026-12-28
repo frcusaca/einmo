@@ -1551,6 +1551,9 @@ impl EinmoTestRunner {
     /// Returns [`EinmoError::Io`] on read/write failure, or
     /// [`EinmoError::SeparatorCollision`] if a body contains the separator.
     pub fn evaluate(&self, input_rel: &Path, evaluator: &dyn Evaluator) -> Result<FileResult> {
+        // The same refusal `evaluate_all` makes: one case at a time is
+        // still signing under settings that must have been read.
+        self.config.ensure_readable()?;
         self.evaluate_impl(input_rel, evaluator)
     }
 
@@ -5356,6 +5359,26 @@ mod tests {
             "{:?}",
             kinds(&problems)
         );
+    }
+
+    /// Evaluating one case refuses an unreadable `einmo.toml` just as
+    /// evaluating all of them does.
+    #[test]
+    fn evaluating_one_case_refuses_settings_it_could_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("input")).unwrap();
+        std::fs::write(tmp.path().join("input/a.foo"), "{5;}").unwrap();
+        std::fs::write(tmp.path().join("einmo.toml"), "this is = not [valid").unwrap();
+        let config = TestConfig::new(tmp.path(), ValidationLevel::Output);
+        let runner = EinmoTestRunner::new(config);
+        let all = runner.evaluate_all(&Echo).unwrap_err().to_string();
+        let one = runner
+            .evaluate(Path::new("a.foo"), &Echo)
+            .unwrap_err()
+            .to_string();
+        assert!(all.contains("could not read"), "{all}");
+        assert_eq!(one, all);
+        assert!(!tmp.path().join("generated/a.foo.einmo").exists());
     }
 
     #[test]

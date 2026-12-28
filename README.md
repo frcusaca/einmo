@@ -280,6 +280,14 @@ last stamp's own stage name, time and producer. That is the gap `EIMP-91`
 closes; until then, configure `reviewer_key_prefix` so a reviewer's key is
 only accepted where it belongs.
 
+### The directory name `flagged` is reserved
+
+Every stage keeps its flagged artifacts in `<stage>/flagged/`. An input
+directory `input/flagged/` would put its cases' artifacts in that same
+place, where they read as flags nobody raised. `generate`, `promote` and
+the gates refuse a suite that has one and say to rename it. (The name
+follows the configured flagged-directory name.)
+
 ### A stamp's name and what it signs
 
 A stage stamp (`stage:output`, `stage:checked`, `stage:verified`, …) signs
@@ -2186,6 +2194,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (31)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"The directory name `flagged` is reserved".
 
 **Date**: 2026-12-28 (30)
 **Updated By**: Claude Code (Fable 5.2)

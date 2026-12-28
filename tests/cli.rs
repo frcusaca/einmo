@@ -555,6 +555,53 @@ fn an_artifact_nobody_signed_at_its_stage_is_refused_everywhere() {
     assert!(gate.out.contains("  FAILED a.txt.einmo"), "{}", gate.out);
 }
 
+/// Each stage keeps flagged artifacts in a `flagged/` directory of its own.
+/// An input directory of the same name would put its cases' artifacts in
+/// that very place, where they read as flags nobody raised — so it is
+/// refused before anything is written or signed.
+#[test]
+fn an_input_directory_named_like_the_flagged_sink_is_refused() {
+    let suite = Suite::new();
+    std::fs::create_dir_all(suite.path().join("input/flagged")).unwrap();
+    suite.write_input("flagged/a.txt", "hidden\n");
+    for args in [
+        &["generate", ".", "--command", "cat"][..],
+        &["generate", ".", "--command", "cat", "--filter", "a"][..],
+        &["verify", ".", "--level", "checked"][..],
+        &[
+            "promote",
+            "generated",
+            "to",
+            "output",
+            ".",
+            "--passphrase",
+            "",
+        ][..],
+    ] {
+        let ran = suite.run(args);
+        assert_ne!(ran.code, 0, "einmo {args:?}\n{}", ran.out);
+        assert!(
+            ran.err.contains("input/flagged") && ran.err.contains("reserved"),
+            "einmo {args:?}\n{}",
+            ran.err
+        );
+    }
+    assert!(!suite.exists("generated/flagged"), "nothing was written");
+
+    // Renamed, the same inputs are an ordinary subdirectory.
+    std::fs::rename(
+        suite.path().join("input/flagged"),
+        suite.path().join("input/marked"),
+    )
+    .unwrap();
+    let generated = suite.generate();
+    assert!(
+        generated.out.contains("  ✓ marked/a.txt.einmo"),
+        "{}",
+        generated.out
+    );
+}
+
 #[test]
 fn retract_removes_the_named_case_even_after_its_input_is_gone() {
     let suite = Suite::at_checked();

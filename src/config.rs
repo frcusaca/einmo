@@ -602,6 +602,20 @@ impl TestConfig {
     ///
     /// [`EinmoError::Config`] naming the file and the reason.
     pub fn ensure_readable(&self) -> Result<()> {
+        // Each stage keeps flagged artifacts in `<stage>/<flagged>/`. A
+        // case under `input/<flagged>/` would have its artifacts written to
+        // that same place, where they read as flags nobody raised (and a
+        // real flag on a same-named top-level case would overwrite them).
+        let reserved = self.input_path().join(self.flagged_dir_name());
+        if reserved.is_dir() {
+            return Err(EinmoError::Config(format!(
+                "{} is a directory, but the name `{}` is reserved: every stage keeps its \
+                 flagged artifacts in a directory of that name, and this one's cases would \
+                 land there. Rename the input directory",
+                reserved.display(),
+                self.flagged_dir_name()
+            )));
+        }
         match &self.unreadable_config {
             None => Ok(()),
             Some(detail) => Err(EinmoError::Config(format!(

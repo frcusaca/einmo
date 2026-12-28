@@ -1706,6 +1706,9 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
+    // Once, before any case runs: otherwise the filtered path would report
+    // the same refusal against every case in turn.
+    config.ensure_readable()?;
     let suite = crate::einmo_suite::EinmoTestRunner::new(config);
     let evaluator = CommandEvaluator {
         command: args.command,
