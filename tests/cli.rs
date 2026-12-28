@@ -396,7 +396,18 @@ fn show_and_body_print_a_verified_artifact_and_refuse_a_changed_one() {
         "{}",
         gate.out
     );
-    assert!(gate.out.contains("  FAILED a.txt.einmo"), "{}", gate.out);
+    assert!(
+        gate.out
+            .contains("  FAILED a.txt.einmo (signature verification failed"),
+        "{}",
+        gate.out
+    );
+    assert_eq!(
+        gate.out.matches("FAILED ").count(),
+        1,
+        "only the file that failed is listed:\n{}",
+        gate.out
+    );
     let json = suite.run(&["verify", ".", "--json"]);
     assert_eq!(json.code, 1);
     assert!(json.out.contains("\"failures\":1"), "{}", json.out);

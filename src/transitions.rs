@@ -498,6 +498,23 @@ mod tests {
         let error = collect(&root, 0).unwrap_err().to_string();
         assert!(error.contains("exceeded max depth 0"), "{error}");
 
+        // Depth is counted through a real directory and through a linked
+        // one alike.
+        assert!(collect(&root.join("sub"), 0).is_ok());
+        let only_real = tmp.path().join("only-real");
+        std::fs::create_dir_all(only_real.join("d")).unwrap();
+        let only_link = tmp.path().join("only-link");
+        std::fs::create_dir_all(&only_link).unwrap();
+        symlink(&elsewhere, only_link.join("d")).unwrap();
+        for start in [&only_real, &only_link] {
+            let mut found = Vec::new();
+            assert!(
+                collect_einmo_files(start, &mut found, 0).is_err(),
+                "{}",
+                start.display()
+            );
+        }
+
         // A single file, named directly.
         assert_eq!(collect(&root.join("top.einmo"), 8).unwrap(), ["top.einmo"]);
         assert!(collect(&root.join("top.txt"), 8).unwrap().is_empty());
