@@ -1104,6 +1104,30 @@ emergent rather than enforced — see "The Three-Role Key Model" above.
 Stage *directory names* are not configurable from `einmo.toml`; only the keys
 are.
 
+#### `checker_key_prefixes` — naming who may vouch at the checked stage
+
+```toml
+[signing]
+checker_key_prefixes = ["5e5851e32e9b0761", "a1b2c3d4e5f60718"]
+```
+
+By default the checked gate does not judge who signed: the `output to
+checked` promotion is normally made with the well-known computer key, so a
+checked stamp names no one and anyone could have made it. With this list set,
+`einmo verify --level checked` also fails for any artifact in `checked/`
+without a `stage:checked` stamp from a listed key. Each agent or person who
+checks then promotes with their own passphrase, and `einmo census` shows
+which listed key vouched for what.
+
+A listed key that anyone can derive — the empty passphrase, or a passphrase
+stored in `einmo.toml` — does not count. An unreadable list fails closed.
+
+This identifies a **key**. Which agent or model holds it, and who answers for
+it, is whatever the people maintaining the list say: the list is
+configuration, reviewed like any other change to the repository, not a signed
+delegation (proposed in `docs/eimp/EIMP-12.md`). The Rust equivalent is
+`TestConfig::with_required_checker_keys`.
+
 #### `verified_source = "interactive"` — a guard rail for the human's stage
 
 By default the `verified` passphrase may arrive by any tier of the cascade,
@@ -1189,6 +1213,7 @@ which gate an unpopulated stage should fail.
 | `new(work_dir, level)` | Create a config for the work directory, validating at the given `ValidationLevel`. |
 | `with_validation_level(level)` | Select a different gate for an existing config. |
 | `with_reviewer_key_prefix(hex)` | Name the reviewer key the verified gate requires. |
+| `with_required_checker_keys([hex, …])` | Name the keys allowed to vouch at the checked stage. Empty by default. |
 | `with_required_section_signer(hex)` | Require `verified/` to be sealed (SLH-DSA) by this key. Unset by default. |
 | `with_verified_passphrase_interactive_only(bool)` | Accept the verified passphrase only from the prompt. A guard rail; off by default. |
 | `require_correspondence(a, b)` | Add a required stage pair checked after `evaluate_all`. |
@@ -1906,6 +1931,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (7)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Documented the opt-in `[signing] checker_key_prefixes`
+(`TestConfig::with_required_checker_keys`): the checked gate can require a
+stamp from a named, non-public key.
 
 **Date**: 2026-12-28 (6)
 **Updated By**: Claude Code (Fable 5.2)

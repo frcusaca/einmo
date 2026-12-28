@@ -1342,6 +1342,7 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
                      anyone can sign with it)"
                 }
                 crate::SignerClass::Reviewer => " (matches the configured reviewer prefix)",
+                crate::SignerClass::Checker => " (a configured checker key)",
                 crate::SignerClass::Unknown => " (not a key einmo knows; not evidence of a person)",
             };
             let _ = writeln!(

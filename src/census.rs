@@ -20,6 +20,7 @@
 //!   can read those can produce a stamp with it, so it identifies no one.
 //! - [`SignerClass::Reviewer`] — a key matching the configured
 //!   `reviewer_key_prefix`.
+//! - [`SignerClass::Checker`] — a key listed in `checker_key_prefixes`.
 //! - [`SignerClass::Unknown`] — any other key. It was derived from some
 //!   non-empty passphrase; einmo knows nothing else about it. It is **not**
 //!   evidence of a human: an agent given a passphrase lands here too.
@@ -47,6 +48,9 @@ pub enum SignerClass {
     Anonymous,
     /// A key matching the configured reviewer prefix.
     Reviewer,
+    /// A key listed as allowed to vouch at the checked stage
+    /// ([`TestConfig::with_required_checker_keys`]).
+    Checker,
     /// Any other key. Not evidence of a human.
     Unknown,
 }
@@ -58,6 +62,7 @@ impl SignerClass {
         match self {
             SignerClass::Anonymous => "anonymous",
             SignerClass::Reviewer => "reviewer",
+            SignerClass::Checker => "checker",
             SignerClass::Unknown => "unknown",
         }
     }
@@ -74,6 +79,7 @@ pub struct SignerClassifier {
     /// the key of every passphrase written in `einmo.toml`.
     public: Vec<String>,
     reviewer_prefix: Option<String>,
+    checker_prefixes: Vec<String>,
 }
 
 impl SignerClassifier {
@@ -104,7 +110,25 @@ impl SignerClassifier {
                 .reviewer_key_prefix()
                 .filter(|prefix| !prefix.is_empty())
                 .map(str::to_string),
+            // An empty prefix would match every key; it names none.
+            checker_prefixes: config
+                .required_checker_keys()
+                .iter()
+                .filter(|prefix| !prefix.is_empty())
+                .cloned()
+                .collect(),
         }
+    }
+
+    /// Whether `pubkey_hex` is a listed checker key that is **not** publicly
+    /// known — the test the checked gate applies.
+    #[must_use]
+    pub fn is_identified_checker(&self, pubkey_hex: &str) -> bool {
+        !self.public.iter().any(|known| known == pubkey_hex)
+            && self
+                .checker_prefixes
+                .iter()
+                .any(|prefix| pubkey_hex.starts_with(prefix.as_str()))
     }
 
     /// Classify one stamp's public key.
@@ -119,6 +143,7 @@ impl SignerClassifier {
         }
         match &self.reviewer_prefix {
             Some(prefix) if pubkey_hex.starts_with(prefix.as_str()) => SignerClass::Reviewer,
+            _ if self.is_identified_checker(pubkey_hex) => SignerClass::Checker,
             _ => SignerClass::Unknown,
         }
     }

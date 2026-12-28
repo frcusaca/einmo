@@ -156,6 +156,9 @@ pub struct TestConfig {
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`. See
     /// [`TestConfig::with_required_section_signer`].
     section_signer_prefix: Option<String>,
+    /// Hex prefixes of the keys allowed to vouch at the checked stage. See
+    /// [`TestConfig::with_required_checker_keys`].
+    checker_key_prefixes: Vec<String>,
     /// Configurable recursion depth limit for the directory walk (Feature A).
     walk_depth_limit: usize,
     /// Per-test duration limit (`EINMO_DURATION_LIMIT`, Feature B).
@@ -215,6 +218,11 @@ impl TestConfig {
         TestConfig {
             unreadable_config,
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
+            checker_key_prefixes: toml
+                .signing
+                .checker_key_prefixes
+                .clone()
+                .unwrap_or_default(),
             work_dir,
             input_dir: "input".into(),
             stages: StageDirs::default(),
@@ -403,6 +411,47 @@ impl TestConfig {
     pub fn with_reviewer_key_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.reviewer_key_prefix = Some(prefix.into());
         self
+    }
+
+    /// Name the keys allowed to vouch at the **checked** stage
+    /// (`[signing] checker_key_prefixes = ["…", "…"]` in `einmo.toml`). Empty
+    /// by default, and then the checked gate does not judge who signed, as
+    /// it never has.
+    ///
+    /// When non-empty, `--level checked` additionally fails for any artifact
+    /// in `checked/` that has no `stage:checked` stamp from a listed key. A
+    /// listed key that anyone can derive — the empty passphrase, or a
+    /// passphrase stored in `einmo.toml` — does not count: the point is that
+    /// the stamp names someone.
+    ///
+    /// # What this gives, and does not
+    ///
+    /// The `output to checked` promotion is normally an agent's, made with
+    /// the well-known computer key, so a checked stamp identifies no one and
+    /// anyone could have made it. With this set, each agent (or person) who
+    /// checks holds their own key, and a checked artifact shows *which* of
+    /// the listed keys vouched for it.
+    ///
+    /// It identifies a **key**. Which agent or model holds that key, and who
+    /// answers for it, is whatever the people maintaining this list say it
+    /// is — the list is configuration, not a signed delegation
+    /// (`docs/eimp/EIMP-12.md` proposes that).
+    #[must_use]
+    pub fn with_required_checker_keys<I, S>(mut self, prefixes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.checker_key_prefixes = prefixes.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The key prefixes allowed to vouch at the checked stage; empty when the
+    /// gate does not judge who checked. See
+    /// [`with_required_checker_keys`](Self::with_required_checker_keys).
+    #[must_use]
+    pub fn required_checker_keys(&self) -> &[String] {
+        &self.checker_key_prefixes
     }
 
     /// Require the `verified` stage to be **sealed**: covered, exactly as it
@@ -855,6 +904,8 @@ pub struct SigningConfig {
     pub reviewer_key_prefix: Option<String>,
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`.
     pub section_signer_prefix: Option<String>,
+    /// Hex prefixes of the keys allowed to vouch at the checked stage.
+    pub checker_key_prefixes: Option<Vec<String>>,
     /// `[signing] verified_source`: `Some(true)` for `"interactive"` (and for
     /// any unrecognized value — it fails closed), `Some(false)` for `"any"`,
     /// `None` when unset. See
@@ -959,6 +1010,11 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .section_signer_prefix
                 .clone()
                 .or(crate_wide.signing.section_signer_prefix),
+            checker_key_prefixes: per_suite
+                .signing
+                .checker_key_prefixes
+                .clone()
+                .or(crate_wide.signing.checker_key_prefixes),
             // Restriction wins: a suite's own file cannot relax a guard set
             // above it. Otherwise the nearer file's explicit choice stands.
             verified_interactive_only: match (
@@ -1026,6 +1082,19 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
             .and_then(|v| v.as_str())
         {
             config.signing.section_signer_prefix = Some(v.to_string());
+        }
+        if let Some(v) = signing.get("checker_key_prefixes") {
+            // Present but not a list of strings: an entry that cannot be
+            // read becomes an empty prefix, which matches no key — the gate
+            // then fails closed rather than silently not being required.
+            let prefixes = match v.as_array() {
+                Some(items) => items
+                    .iter()
+                    .map(|item| item.as_str().unwrap_or_default().to_string())
+                    .collect(),
+                None => vec![String::new()],
+            };
+            config.signing.checker_key_prefixes = Some(prefixes);
         }
         if let Some(v) = signing.get("verified_source") {
             // Only the exact word "any" lifts the restriction. Anything else

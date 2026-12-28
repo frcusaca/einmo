@@ -144,7 +144,11 @@ reviewer, and may be asked for presence when doing so).
 > `Unknown`) and `SignerClassifier` are on `jia`, used by the read-only
 > `einmo census`. `Anonymous` there is slightly wider than below: it also
 > covers a key whose passphrase is stored in the suite's `einmo.toml`, since
-> that is as public as the file. There is no `Agent` class yet — that needs
+> that is as public as the file. A fourth class, `Checker`, marks a key
+> listed in the opt-in `[signing] checker_key_prefixes`, which the checked
+> gate can now require (`Problem::MissingIdentifiedChecker`) — identity by
+> configuration, the unsigned precursor of what this EIMP proposes. There is
+> no `Agent` class yet — that needs
 > delegations — and the gates do not yet use the classifier; they still call
 > `is_computer_key` directly.
 
@@ -390,6 +394,12 @@ binding.
   `COMMENTS` section).
 
 ## Last Updated
+
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.2 — noted the opt-in `checker_key_prefixes` gate requirement
+now on `jia`, and that it is configuration, not the signed delegation
+proposed here.
 
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)

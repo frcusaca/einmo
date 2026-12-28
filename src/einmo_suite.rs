@@ -324,6 +324,12 @@ pub enum Problem {
     /// applies in any position and beside any co-signer, and needs no
     /// configured reviewer to detect. `pubkey` is the offending key.
     PubliclyKnownKeyAttested { path: PathBuf, pubkey: String },
+    /// Checker keys are configured
+    /// ([`TestConfig::with_required_checker_keys`]) and this `checked/`
+    /// artifact has no `stage:checked` stamp from one of them. `found` lists
+    /// every distinct key that did sign it at that stage; a listed key that
+    /// anyone can derive does not count and appears here too.
+    MissingIdentifiedChecker { path: PathBuf, found: Vec<String> },
     /// A sealer is required ([`TestConfig::with_required_section_signer`])
     /// and `verified/` has no `.section.sig`.
     SectionSealMissing { path: PathBuf },
@@ -361,6 +367,7 @@ impl Problem {
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
             Problem::KeyDerivedFromEmptyPassphrase { .. } => "key-derived-from-empty-passphrase",
             Problem::PubliclyKnownKeyAttested { .. } => "publicly-known-key-attested",
+            Problem::MissingIdentifiedChecker { .. } => "missing-identified-checker",
             Problem::SectionSealMissing { .. } => "section-seal-missing",
             Problem::SectionSealInvalid { .. } => "section-seal-invalid",
             Problem::SectionSealedByUnexpectedKey { .. } => "section-sealed-by-unexpected-key",
@@ -399,6 +406,7 @@ impl Problem {
                 Stage::Checked => ValidationLevel::Checked,
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
             },
+            Problem::MissingIdentifiedChecker { .. } => ValidationLevel::Checked,
             Problem::SignedByUnexpectedKey { .. }
             | Problem::MissingVerifiedAttestation { .. }
             | Problem::MissingExpectedReviewer { .. }
@@ -428,6 +436,7 @@ impl Problem {
             | Problem::MissingExpectedReviewer { path, .. }
             | Problem::KeyDerivedFromEmptyPassphrase { path }
             | Problem::PubliclyKnownKeyAttested { path, .. }
+            | Problem::MissingIdentifiedChecker { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealedByUnexpectedKey { path, .. }
@@ -475,6 +484,11 @@ impl Problem {
                 "retract it, remove the passphrase from einmo.toml, and have a reviewer sign \
                  with a passphrase that is not written down: \
                  `einmo promote checked to verified <suite> --interactive`"
+            }
+            Problem::MissingIdentifiedChecker { .. } => {
+                "a listed checker reviews it and promotes with their own key: \
+                 `einmo promote output to checked <suite>` — the computer key, and any key \
+                 whose passphrase is in einmo.toml, does not count"
             }
             Problem::SectionSealMissing { .. } => {
                 "once every reviewer has signed, the sealer runs `einmo seal <suite> verified`"
@@ -582,6 +596,16 @@ impl std::fmt::Display for Problem {
                 "{}: stage:verified is signed by {}…, a key anyone can derive — its passphrase is stored in einmo.toml, or it is the stock build key — so the stamp does not show who attested",
                 path.display(),
                 &pubkey[..pubkey.len().min(16)]
+            ),
+            Problem::MissingIdentifiedChecker { path, found } => write!(
+                f,
+                "{}: no configured checker vouched for it — stage:checked is signed by [{}]",
+                path.display(),
+                found
+                    .iter()
+                    .map(|key| format!("{}…", &key[..key.len().min(16)]))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Problem::SectionSealMissing { path } => write!(
                 f,
@@ -881,6 +905,10 @@ impl EinmoTestRunner {
 
         // Verified alone asks *who* signed, not merely whether the signature
         // is valid (V6/V7).
+        // Opt-in: who vouched at the checked stage.
+        if level == ValidationLevel::Checked {
+            add!(self.checker_problems()?);
+        }
         if level == ValidationLevel::Verified {
             add!(self.attestation_problems()?);
             // Opt-in: the stage as a whole, under a post-quantum signature.
@@ -1032,6 +1060,43 @@ impl EinmoTestRunner {
             }
             debug_assert_eq!(policy.final_verdict, artifact_problems.is_empty());
             out.extend(artifact_problems);
+        }
+        out.sort_by(|x, y| x.path().cmp(&y.path()));
+        Ok(out)
+    }
+
+    /// Did a configured checker vouch for every `checked/` artifact? Asked
+    /// only when checker keys are configured
+    /// ([`TestConfig::with_required_checker_keys`]); otherwise the checked
+    /// gate does not judge who signed, as it never has.
+    fn checker_problems(&self) -> Result<Vec<Problem>> {
+        if self.config.required_checker_keys().is_empty() {
+            return Ok(Vec::new());
+        }
+        let classifier = crate::census::SignerClassifier::new(&self.config);
+        let dir = self.config.stage_dir(Stage::Checked);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
+        let mut out = Vec::new();
+        for rel in present {
+            let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
+                continue; // SignatureInvalid is reported by the stage-pair check
+            };
+            let mut found: Vec<String> = file
+                .stamps()
+                .entries()
+                .iter()
+                .filter(|stamp| stamp.key() == Stage::Checked.stamp_key())
+                .map(|stamp| stamp.pubkey_hex().to_string())
+                .collect();
+            found.sort();
+            found.dedup();
+            if !found
+                .iter()
+                .any(|key| classifier.is_identified_checker(key))
+            {
+                out.push(Problem::MissingIdentifiedChecker { path: rel, found });
+            }
         }
         out.sort_by(|x, y| x.path().cmp(&y.path()));
         Ok(out)
@@ -2167,6 +2232,132 @@ mod tests {
         promote_generated_to_output(&config);
         promote_with(&config, Stage::Output, Stage::Checked, "checker");
         (tmp, config)
+    }
+
+    // ---- opt-in: who vouched at the checked stage ----
+
+    fn checked_problems(config: &TestConfig) -> Vec<Problem> {
+        check_suite_integrity(
+            &config
+                .clone()
+                .with_validation_level(ValidationLevel::Checked),
+            FailurePolicy::FailAtEnd,
+        )
+        .unwrap()
+        .problems
+    }
+
+    fn full_key(passphrase: &str) -> String {
+        crate::signature::StageKeypair::derive(passphrase).pubkey_hex()
+    }
+
+    /// Unconfigured, the checked gate does not judge who signed: the
+    /// computer key satisfies it, exactly as before.
+    #[test]
+    fn the_checked_gate_does_not_judge_signers_unless_checkers_are_listed() {
+        let (_tmp, runner) = suite();
+        let config = runner.config().clone();
+        std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        promote_with(&config, Stage::Output, Stage::Checked, "");
+        assert!(checked_problems(&config).is_empty());
+    }
+
+    #[test]
+    fn a_listed_checker_satisfies_the_checked_gate() {
+        let (_tmp, config) = checked_case(); // checked by "checker"
+        let listed = config.with_required_checker_keys([&full_key("checker")[..16]]);
+        assert!(checked_problems(&listed).is_empty());
+    }
+
+    #[test]
+    fn an_unlisted_checker_fails_the_checked_gate_and_is_named() {
+        let (_tmp, config) = checked_case(); // checked by "checker"
+        let listed = config.with_required_checker_keys([&full_key("someone-else")[..16]]);
+        let problems = checked_problems(&listed);
+        assert_eq!(kinds(&problems), ["missing-identified-checker"]);
+        assert_eq!(problems[0].level(), ValidationLevel::Checked);
+        let text = problems[0].to_string();
+        assert!(text.contains("a.foo.einmo"), "{text}");
+        assert!(
+            text.contains(&full_key("checker")[..16]),
+            "names who did sign: {text}"
+        );
+    }
+
+    /// One of several listed checkers is enough, and a co-signature by an
+    /// unlisted key does no harm.
+    #[test]
+    fn any_listed_checker_among_cosigners_is_enough() {
+        let (_tmp, config) = checked_case(); // checked by "checker"
+        promote_with(&config, Stage::Output, Stage::Checked, "a-bystander");
+        let listed = config.with_required_checker_keys([
+            full_key("agent-one")[..16].to_string(),
+            full_key("checker")[..16].to_string(),
+        ]);
+        assert!(checked_problems(&listed).is_empty());
+    }
+
+    /// The point of listing checkers is that the stamp names someone. A key
+    /// anyone can derive names no one, listed or not.
+    #[test]
+    fn a_listed_key_that_anyone_can_derive_does_not_count() {
+        let (_tmp, runner) = suite();
+        let config = runner.config().clone();
+        std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        promote_with(&config, Stage::Output, Stage::Checked, "");
+        let computer = full_key("");
+        let listed = config.clone().with_required_checker_keys([&computer[..16]]);
+        assert_eq!(
+            kinds(&checked_problems(&listed)),
+            ["missing-identified-checker"]
+        );
+
+        // ...and likewise a passphrase stored in einmo.toml.
+        promote_with(&config, Stage::Output, Stage::Checked, "team-dev-shared");
+        let shared = full_key("team-dev-shared");
+        let on_disk = with_einmo_toml(
+            &config,
+            &format!(
+                "[signing]\nchecked = \"team-dev-shared\"\nchecker_key_prefixes = [\"{}\"]\n",
+                &shared[..16]
+            ),
+        );
+        assert_eq!(on_disk.required_checker_keys(), [shared[..16].to_string()]);
+        assert_eq!(
+            kinds(&checked_problems(&on_disk)),
+            ["missing-identified-checker"]
+        );
+    }
+
+    /// A malformed list must not quietly mean "nobody is required".
+    #[test]
+    fn a_malformed_checker_list_fails_closed() {
+        let (_tmp, config) = checked_case();
+        for toml in [
+            "[signing]\nchecker_key_prefixes = \"not-a-list\"\n",
+            "[signing]\nchecker_key_prefixes = [\"\"]\n",
+            "[signing]\nchecker_key_prefixes = [7]\n",
+        ] {
+            let on_disk = with_einmo_toml(&config, toml);
+            assert_eq!(
+                kinds(&checked_problems(&on_disk)),
+                ["missing-identified-checker"],
+                "{toml}"
+            );
+        }
+    }
+
+    /// The verified gate checks its own link only; listing checkers does not
+    /// change it.
+    #[test]
+    fn listing_checkers_does_not_change_the_verified_gate() {
+        let (_tmp, config) = verified_case();
+        let listed = config.with_required_checker_keys([&full_key("someone-else")[..16]]);
+        assert!(verified_problems(&listed).is_empty());
     }
 
     // ---- the opt-in post-quantum seal on verified/ ----

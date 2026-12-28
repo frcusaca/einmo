@@ -137,8 +137,14 @@ Additional findings of this re-audit, none of which were in the August ledger:
 | D22 | An `einmo.toml` that failed to parse was discarded whole and silently: a syntax error removed `reviewer_key_prefix`, and the verified gate fell back to accepting any non-computer key. Reproduced 2026-12-28 with a duplicated `[signing]` header; the README's own `[signing]` example contained a line that is not valid TOML. | **Fixed 2026-12-28.** `TestConfig` records the unreadable file; `check_suite_integrity`, `verify`, `compare`, `evaluate_all`, and `resolve_stage_key` refuse to proceed (`TestConfig::ensure_readable`). README example corrected. Library callers that build a `KeySource` and call `promote` directly do not pass through these checks. |
 | D23 | The verified gate rejected exactly one public key, the empty-passphrase one. A `stage:verified` stamp made with a passphrase written in the suite's own `einmo.toml` (under any stage) derives a key that is just as public, and was accepted — including as the configured reviewer. Found 2026-12-28 by `einmo census` on the JavaScript demo suite, whose `checked` passphrase is committed. | **Fixed 2026-12-28.** New `Problem::PubliclyKnownKeyAttested`: the verified gate rejects any such key (and the stock build key) in any position, beside any co-signer, with or without a configured reviewer. Limit: einmo detects only passphrases it can read; one shared by other means is indistinguishable from a private one. |
 | D24 | (Follow-up to D14.) The one post-quantum signature einmo has was written by no command and read by no gate. | **Changed 2026-12-28, opt-in.** `einmo seal <suite> <stage>` writes it. With `[signing] section_signer_prefix` set, the verified gate requires `verified/` to be sealed, as it stands, by that key, and rejects a missing, stale, wrong-key, or publicly-derivable seal. Unset — the default — D14 stands exactly: no gate reads it. It still carries no outcomes and is one key's signature over the stage, not each reviewer's. |
+| D25 | The checked gate does not judge who signed; a `stage:checked` stamp from the well-known computer key satisfies it, so "checked" names no one. | **Changed 2026-12-28, opt-in.** With `[signing] checker_key_prefixes` set, the checked gate requires a `stage:checked` stamp from a listed key that is not publicly derivable (`Problem::MissingIdentifiedChecker`). Unset — the default — the claim is exactly as before. The list is configuration, not a signed delegation; it identifies a key, not which agent holds it. |
 
 ## Last Updated
+**Date**: 2026-12-28 (6)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: D25 — the checked gate can now, opt-in, require a named
+non-public checker key.
+
 **Date**: 2026-12-28 (5)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: D24 — the stage section signature can now be written (`einmo
