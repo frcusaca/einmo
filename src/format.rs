@@ -491,6 +491,18 @@ impl EinmoFile {
     /// metadata) contains the configured separator — the suite must configure a
     /// different separator (§4.1).
     pub fn serialize(&self) -> Result<Vec<u8>> {
+        // The header carries the separator as one whitespace-delimited word
+        // (with `\n` and `\\` escaped). A separator it cannot carry would
+        // produce a file that signs and then cannot be read back.
+        let in_header = escape_separator(&self.separator);
+        if in_header.is_empty() || in_header.chars().any(char::is_whitespace) {
+            return Err(EinmoError::Config(format!(
+                "the section separator {:?} cannot be written in an artifact's header line: \
+                 it must be non-empty and contain no space, tab or carriage return (a newline \
+                 is fine)",
+                self.separator
+            )));
+        }
         // Collision rule: no signed section may contain the separator sequence.
         let meta = self.metadata.serialize();
         if meta.contains(&self.separator) {
@@ -693,6 +705,103 @@ mod tests {
         let stamps = Stamps::generate(&file.signed_prefix(), &configured, &stage);
         file.set_stamps(stamps);
         file
+    }
+
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// `content_matches` compares section names, section bodies, and who
+    /// signed — and nothing else.
+    #[test]
+    fn content_matches_compares_sections_and_signing_keys_only() {
+        let bodies = |output: &str| {
+            vec![
+                Section::new("INPUT", "{5;}"),
+                Section::new("OUTPUT", output),
+            ]
+        };
+        let base = signed_file(DEFAULT_SEPARATOR, bodies("5"));
+        assert!(base.content_matches(&signed_file(DEFAULT_SEPARATOR, bodies("5"))));
+        // A different body.
+        assert!(!base.content_matches(&signed_file(DEFAULT_SEPARATOR, bodies("6"))));
+        // A different section name, same body.
+        let renamed = signed_file(
+            DEFAULT_SEPARATOR,
+            vec![Section::new("INPUT", "{5;}"), Section::new("RESULT", "5")],
+        );
+        assert!(!base.content_matches(&renamed));
+        // One section fewer.
+        let shorter = signed_file(DEFAULT_SEPARATOR, vec![Section::new("INPUT", "{5;}")]);
+        assert!(!base.content_matches(&shorter));
+        assert!(!shorter.content_matches(&base));
+        // Same sections, one more signer.
+        let mut cosigned = signed_file(DEFAULT_SEPARATOR, bodies("5"));
+        cosigned.append_stage_stamp_with("stage:checked", &StageKeypair::derive("x"));
+        assert!(!base.content_matches(&cosigned));
+        // Metadata is ignored.
+        let mut later = signed_file(DEFAULT_SEPARATOR, bodies("5"));
+        later.metadata.generated = "2030-01-01T00:00:00Z".into();
+        assert!(base.content_matches(&later));
+    }
+
+    /// `chain_valid` is false for a file whose signed bytes were changed.
+    #[test]
+    fn chain_valid_is_false_once_a_signed_section_is_changed() {
+        let mut file = signed_file(DEFAULT_SEPARATOR, vec![Section::new("OUTPUT", "5")]);
+        assert!(file.chain_valid());
+        file.sections[0] = Section::new("OUTPUT", "6");
+        assert!(!file.chain_valid());
+    }
+
+    /// Clearing the advisory removes it from the serialized file and
+    /// changes nothing signed.
+    #[test]
+    fn clear_advisory_removes_the_block_and_keeps_the_chain() {
+        let mut file = signed_file(DEFAULT_SEPARATOR, vec![Section::new("OUTPUT", "5")]);
+        let plain = file.serialize().unwrap();
+        file.set_advisory("# flagged: why 2026-07-11T07:00:00Z");
+        assert_ne!(file.serialize().unwrap(), plain);
+        file.clear_advisory();
+        assert_eq!(file.advisory(), None);
+        assert_eq!(file.serialize().unwrap(), plain);
+    }
+
+    /// A separator the header line cannot carry is refused when writing,
+    /// instead of producing a signed file that cannot be read back.
+    #[test]
+    fn a_separator_the_header_cannot_carry_is_refused_on_write() {
+        for bad in ["== section ==\n", "", "a\tb", "x\r\n", "\u{a0}"] {
+            let file = signed_file(bad, vec![Section::new("OUTPUT", "5")]);
+            let error = file.serialize().unwrap_err().to_string();
+            assert!(error.contains("cannot be written"), "{bad:?}: {error}");
+        }
+        for good in [DEFAULT_SEPARATOR, "@", "==section==\n", "a\\b\n"] {
+            let file = signed_file(good, vec![Section::new("OUTPUT", "5")]);
+            let parsed = EinmoFile::parse(&file.serialize().unwrap()).unwrap();
+            assert_eq!(parsed.separator(), good);
+            assert!(parsed.chain_valid());
+        }
+    }
+
+    /// Only text after the STAMPS section is an advisory. A body section
+    /// that happens to end with a `# flagged:` line is content — with any
+    /// separator, however long.
+    #[test]
+    fn a_flagged_line_inside_a_body_section_is_content_not_advisory() {
+        let separator = "<<<<<<<<<<<<-SECTION->>>>>>>>>>>>\n";
+        let file = signed_file(
+            separator,
+            vec![
+                Section::new("OUTPUT", "5"),
+                Section::new("COMMENTS", "see below\n# flagged: not an advisory"),
+            ],
+        );
+        let parsed = EinmoFile::parse(&file.serialize().unwrap()).unwrap();
+        assert_eq!(parsed.advisory(), None);
+        assert_eq!(
+            parsed.section("COMMENTS").unwrap().body(),
+            "see below\n# flagged: not an advisory"
+        );
+        assert!(parsed.chain_valid());
     }
 
     #[test]

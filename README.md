@@ -1434,7 +1434,7 @@ which gate an unpopulated stage should fail.
 | `with_required_section_signer(hex)` | Require `verified/` to be sealed (SLH-DSA) by this key. Unset by default. |
 | `with_verified_passphrase_interactive_only(bool)` | Accept the verified passphrase only from the prompt. A guard rail; off by default. |
 | `require_correspondence(a, b)` | Add a required stage pair checked after `evaluate_all`. |
-| `with_separator(sep)` | Set a custom section separator. |
+| `with_separator(sep)` | Set a custom section separator. It must be non-empty and contain no space, tab or carriage return (a newline is fine): the header line carries it as one word, and einmo refuses to write an artifact with one it could not read back. |
 | `foolish_separator()` | Use `!!\n` (a Foolish line comment) as the separator. |
 | `with_perspectives(vec)` | Register statically configured perspectives. |
 | `with_parallel(threads)` | Run with `n` threads (`None` for serial). |
@@ -2148,6 +2148,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (28)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `with_separator` row — what a separator may contain.
 
 **Date**: 2026-12-28 (27)
 **Updated By**: Claude Code (Fable 5.2)

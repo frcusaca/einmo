@@ -543,6 +543,54 @@ pub(crate) fn refuse_symlinked_path(suite_root: &Path, path: &Path) -> Result<()
 mod tests {
     use super::*;
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// A case id is a path below the suite: never absolute, never with an
+    /// empty or `..` component, whichever slash is used.
+    #[test]
+    fn a_case_id_cannot_climb_out_or_be_absolute() {
+        for good in ["a.foo", "sub/a.foo", "a..b.foo", "sub\\a.foo", "..a"] {
+            assert!(EinmoId::from_input_rel(Path::new(good)).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "..",
+            "../a.foo",
+            "sub/../a.foo",
+            "sub/..",
+            "/etc/passwd",
+            "\\share",
+            "a//b",
+            "sub\\..\\a",
+            "a\0b",
+        ] {
+            assert!(EinmoId::from_input_rel(Path::new(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    /// The depth limit counts directories below the root: a file exactly at
+    /// the limit is found, one directory deeper is an error — and the limit
+    /// is measured per branch, not by how many directories exist.
+    #[test]
+    fn the_walk_depth_limit_is_exact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let deep = tmp.path().join("a").join("b");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("x.foo"), "x").unwrap();
+        // Two shallow siblings: many directories, little depth.
+        for sibling in ["s1", "s2", "s3"] {
+            std::fs::create_dir_all(tmp.path().join(sibling)).unwrap();
+        }
+        assert_eq!(
+            walk_input_tree(tmp.path(), 2).unwrap(),
+            [PathBuf::from("a").join("b").join("x.foo")]
+        );
+        assert!(walk_input_tree(tmp.path(), 3).is_ok());
+        let error = walk_input_tree(tmp.path(), 1).unwrap_err().to_string();
+        assert!(error.contains("exceeded max depth 1"), "{error}");
+        assert!(walk_input_tree(tmp.path(), 0).is_err());
+    }
+
     // ---- writing an artifact never leaves the suite ----
 
     #[cfg(unix)]
