@@ -106,6 +106,68 @@ impl DecisionBook {
 pub struct VerifiedBody {
     /// `(section name, section body)` pairs, STAMPS excluded.
     pub sections: Vec<(String, String)>,
+    /// Where the artifact came from and who has signed it so far.
+    pub provenance: Provenance,
+}
+
+/// What an artifact says about its own origin, and its stamp chain — what a
+/// reviewer needs beside the body before adding a signature of their own:
+/// did the evaluator succeed, which checkout produced this, and was each
+/// earlier stage signed by a person's key or by the computer key anyone
+/// can use.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Provenance {
+    /// `normal`, `input-error` or `output-error`.
+    pub status: String,
+    /// The evaluator's own account of an error status; empty otherwise.
+    pub status_detail: String,
+    /// The checkout that produced the result (`producer:`).
+    pub producer: String,
+    /// The hash of that checkout's uncommitted changes (`producer-diff:`).
+    pub producer_diff: String,
+    /// One entry per stamp, in chain order.
+    pub stamps: Vec<StampSummary>,
+}
+
+/// One stamp of an artifact's chain, as a reviewer needs to see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StampSummary {
+    /// The stamp's role, e.g. `stage:checked`.
+    pub key: String,
+    /// The signer's public key, hex. The signature under it was verified
+    /// when the artifact was read.
+    pub pubkey: String,
+    /// Whether that key is the computer key (derived from the empty
+    /// passphrase): a signature anyone and anything can make.
+    pub computer_key: bool,
+    /// When the stamp says it was made. The stamp's own claim.
+    pub timestamp: String,
+    /// What the stamp says made it. The stamp's own claim.
+    pub produced_by: String,
+}
+
+impl Provenance {
+    fn of(file: &EinmoFile) -> Self {
+        let meta = file.metadata();
+        Provenance {
+            status: meta.status.to_string(),
+            status_detail: meta.status_detail.clone(),
+            producer: meta.producer.clone(),
+            producer_diff: meta.producer_diff.clone(),
+            stamps: file
+                .stamps()
+                .entries()
+                .iter()
+                .map(|stamp| StampSummary {
+                    key: stamp.key().to_string(),
+                    pubkey: stamp.pubkey_hex().to_string(),
+                    computer_key: crate::signature::is_computer_key(stamp.pubkey_hex()),
+                    timestamp: stamp.timestamp().to_string(),
+                    produced_by: stamp.produced_by().to_string(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// One line of a section's diff between two stages.
@@ -198,6 +260,7 @@ impl VerifiedCache {
             EinmoFile::from_file(path)
                 .map(|file| VerifiedBody {
                     sections: body_sections(&file, None),
+                    provenance: Provenance::of(&file),
                 })
                 .map_err(|e| e.to_string())
         });

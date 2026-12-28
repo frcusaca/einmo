@@ -378,6 +378,14 @@ what promoting `output` would change there, the verified pane what
 promoting `checked` would change — `-` is what stands at the stage now, `+`
 what would replace it — and a stage that already reads the same says so.
 
+Above each stage's body the page says what a person about to sign needs
+to know: whether the evaluator failed (`!! EVALUATOR ERROR`), which
+checkout produced the result and whether it had uncommitted changes, and
+who signed the case into each stage — a key's first eight digits, or **the
+computer key (anyone can sign with it)**. The vim client prints the same
+lines, `einmo show` marks the computer key in its stamp list, and the
+server's body answer carries it all as `provenance`.
+
 A case with a flag standing on it is marked `flagged` in the page's list,
 and what the flag says is shown above the case. `einmo list` and the vim
 client show the same:
@@ -2338,6 +2346,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (53)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Status, producer and signers shown beside a body under review.
 
 **Date**: 2026-12-28 (52)
 **Updated By**: Claude Code (Fable 5.2)

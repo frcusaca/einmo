@@ -125,7 +125,7 @@ After the mutation campaign, einmo's binary was fed awkward and hostile
 input by hand in scratch suites, and the day's changes were then read by a
 second agent that was given the diff and not the conclusions. Each finding
 below was seen with the real binary before it was fixed; the evidence
-ledger entries are D56–D81 in `EIMP-41.workfile.evidence-ledger.md`.
+ledger entries are D56–D83 in `EIMP-41.workfile.evidence-ledger.md`.
 
 | What went wrong | Now | Ledger |
 |---|---|---|
@@ -141,6 +141,7 @@ ledger entries are D56–D81 in `EIMP-41.workfile.evidence-ledger.md`.
 | The review page could not open any case in a sub-directory, sent `%41` in a name as a different case, and reported every successful decision as an error | Fixed; the page's script now has a check that runs it against a live server | D78 |
 | No ordinary browser could open the review page (it demanded a header a browser cannot send); its status line and toast covered the buttons; the keys its buttons name did not exist | Fixed, and re-run in headless Chromium. **The page itself is now served without the token** — see D80; the maintainer may prefer another way | D79, D80 |
 | A flag, and the reason written with it, was shown nowhere a case is listed | `einmo list`, the review page and the vim client now show both, marked as unsigned | D81 |
+| The review tools showed a body without its status, its producer or who had signed it — a reviewer could not tell that an earlier stage was signed by the computer key; the page's diff showed one comparison, signs reversed | Both shown now: provenance above each body, and a diff per promotion | D82, D83 |
 
 One of the second agent's findings was a regression made the same day: a
 change of order that could print a passphrase read from standard input. It
@@ -293,6 +294,10 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (14)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: D82 and D83 added to the hand-testing summary. No status changed.
 
 **Date**: 2026-12-28 (13)
 **Updated By**: Claude Code (Fable 5.2)

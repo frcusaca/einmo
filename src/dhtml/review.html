@@ -255,6 +255,28 @@ function renderCaseList() {
   });
 }
 
+// What stands above a stage's body: whether the evaluator succeeded, which
+// checkout produced the result, and who signed it into each stage. The
+// computer key is named for what it is -- a signature anyone, or anything,
+// can make -- since that is what a person about to sign needs to know.
+function provenanceText(p, stage) {
+  if (!p || !p.stamps) return '';
+  const lines = [];
+  if (p.status && p.status !== 'normal') {
+    lines.push(`!! EVALUATOR ERROR (${p.status}): ${visible(p.status_detail || '')}`.trimEnd());
+  }
+  // `producer_diff` is empty for a clean checkout.
+  const dirty = p.producer_diff ? ' + uncommitted changes' : '';
+  lines.push(`produced by: ${visible((p.producer || 'unknown').slice(0, 12))}${dirty}`);
+  // The stage signatures only; `einmo show` prints the whole chain.
+  for (const s of p.stamps.filter(s => s.key.startsWith('stage:'))) {
+    const who = s.computer_key ? 'the computer key (anyone can sign with it)' : `key ${s.pubkey.slice(0, 8)}…`;
+    const here = s.key === `stage:${stage}` ? '  <- this stage' : '';
+    lines.push(`${visible(s.key)}: ${who}, ${visible(s.timestamp)}${here}`);
+  }
+  return lines.join('\n') + '\n' + '─'.repeat(24) + '\n';
+}
+
 // Whether the case has an artifact at `stage`, by the list's own account.
 function isAt(c, stage) {
   return !c.stages || c.stages.some(s => s[0] === stage && s[1]);
@@ -294,7 +316,7 @@ async function selectCase(idx) {
       // stage panes, so what differs between stages is what is read.
       const found = body.sections.find(s => s[0] === 'INPUT');
       if (found) input = visible(found[1]);
-      text = body.sections.filter(s => s[0] !== 'INPUT')
+      text = provenanceText(body.provenance, stage) + body.sections.filter(s => s[0] !== 'INPUT')
         .map(s => `=== ${s[0]} ===\n${visible(s[1])}`).join('\n\n');
     } catch (e) {
       text = `(${stage}: ${e.message})`;

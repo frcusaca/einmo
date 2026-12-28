@@ -1523,11 +1523,18 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
         println!("stamps:");
         for stamp in file.stamps().entries() {
             println!(
-                "  {} pubkey={}… {} [{}]",
+                "  {} pubkey={}… {} [{}]{}",
                 stamp.key(),
                 &stamp.pubkey_hex()[..stamp.pubkey_hex().len().min(8)],
                 stamp.timestamp(),
-                visible_text(stamp.produced_by())
+                visible_text(stamp.produced_by()),
+                // The one key everybody has: say so, rather than leave a
+                // reader to recognise eight hex digits.
+                if crate::signature::is_computer_key(stamp.pubkey_hex()) {
+                    " (the computer key: anyone can sign with it)"
+                } else {
+                    ""
+                }
             );
         }
         if let Some(adv) = file.advisory() {

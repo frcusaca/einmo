@@ -330,6 +330,62 @@ async fn case_detail(
 pub struct BodyResponse {
     /// `(section name, section body)` pairs, STAMPS excluded.
     pub sections: Vec<(String, String)>,
+    /// Where the artifact came from and who has signed it so far
+    /// ([`crate::review::Provenance`]).
+    #[serde(default)]
+    pub provenance: ProvenanceResponse,
+}
+
+/// [`crate::review::Provenance`] on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceResponse {
+    /// `normal`, `input-error` or `output-error`.
+    pub status: String,
+    /// The evaluator's account of an error status; empty otherwise.
+    pub status_detail: String,
+    /// The checkout that produced the result.
+    pub producer: String,
+    /// The hash of that checkout's uncommitted changes.
+    pub producer_diff: String,
+    /// One entry per stamp, in chain order.
+    pub stamps: Vec<StampResponse>,
+}
+
+/// One stamp of the chain ([`crate::review::StampSummary`] on the wire).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StampResponse {
+    /// The stamp's role, e.g. `stage:checked`.
+    pub key: String,
+    /// The signer's public key, hex.
+    pub pubkey: String,
+    /// Whether that is the computer key, which anyone can sign with.
+    pub computer_key: bool,
+    /// When the stamp says it was made.
+    pub timestamp: String,
+    /// What the stamp says made it.
+    pub produced_by: String,
+}
+
+impl From<crate::review::Provenance> for ProvenanceResponse {
+    fn from(p: crate::review::Provenance) -> Self {
+        ProvenanceResponse {
+            status: p.status,
+            status_detail: p.status_detail,
+            producer: p.producer,
+            producer_diff: p.producer_diff,
+            stamps: p
+                .stamps
+                .into_iter()
+                .map(|s| StampResponse {
+                    key: s.key,
+                    pubkey: s.pubkey,
+                    computer_key: s.computer_key,
+                    timestamp: s.timestamp,
+                    produced_by: s.produced_by,
+                })
+                .collect(),
+        }
+    }
 }
 
 async fn case_body(
@@ -340,6 +396,7 @@ async fn case_body(
     let body = review.body(&id, stage).map_err(ApiError::from)?;
     Ok(Json(BodyResponse {
         sections: body.sections,
+        provenance: body.provenance.into(),
     }))
 }
 
@@ -1588,6 +1645,50 @@ mod tests {
         // none.
         assert!(REVIEW_DHTML.contains("addEventListener('keydown'"));
         assert!(!REVIEW_DHTML.contains("k: kick"));
+    }
+
+    /// A body comes with what the reviewer needs beside it: the result's
+    /// status, the checkout that produced it, and who signed each stage --
+    /// in particular whether that was the computer key anyone can use.
+    #[tokio::test]
+    async fn a_body_comes_with_its_status_producer_and_signers() {
+        let ctx = test_context();
+        write_input(ctx.path(), "a.foo", "{1+1;}");
+        generate_and_accept(ctx.path());
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(ctx.path());
+        let app = router(state);
+        let req = Request::get(format!("/einmo/{session}/cases/a.foo/body/output"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: BodyResponse = serde_json::from_slice(&bytes).unwrap();
+        let p = body.provenance;
+        assert_eq!(p.status, "normal");
+        assert!(!p.producer.is_empty());
+        let roles: Vec<&str> = p.stamps.iter().map(|s| s.key.as_str()).collect();
+        // The whole chain, in order: the build's and the configuration's
+        // stamps first, then one per stage reached.
+        assert!(
+            roles.ends_with(&["stage:generated", "stage:output"]),
+            "{:?}",
+            p.stamps
+        );
+        for stamp in &p.stamps {
+            assert_eq!(stamp.pubkey.len(), 64);
+            assert!(!stamp.timestamp.is_empty());
+        }
+        // `generate_and_accept` signs with the test's own passphrase or the
+        // computer key; either way the flag agrees with the key itself.
+        for stamp in &p.stamps {
+            assert_eq!(
+                stamp.computer_key,
+                crate::signature::is_computer_key(&stamp.pubkey)
+            );
+        }
     }
 
     /// A flag raised on a case is listed with the case, reason included --

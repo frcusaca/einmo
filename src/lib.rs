@@ -79,8 +79,8 @@ pub use journal::{
 };
 pub use review::{
     ActiveClaim, Decision, DiffHunks, DiffLine, EinmoReview, Executed, ExecutionPlan,
-    ExecutionReport, PlannedAction, ReviewItem, ReviewMode, ReviewOpts, SectionDiff, SignerSet,
-    VerifiedBody,
+    ExecutionReport, PlannedAction, Provenance, ReviewItem, ReviewMode, ReviewOpts, SectionDiff,
+    SignerSet, StampSummary, VerifiedBody,
 };
 pub use review_server::{
     ApiError, AppState, DiffLineResponse, DiffResponse, SectionDiffResponse, SessionId,

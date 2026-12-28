@@ -273,7 +273,19 @@ while (( idx < ${#ids[@]} )); do
     stages_line="$(echo "$detail_json" | jq -r \
         '.stages | map("\(.[0]):\(.[1] // "—")") | join(" ")')"
     echo "   $stages_line"
-    # A flag on the case is someone's message about it: show what it says.
+    # Who signed the furthest stage this case has reached, and whether the
+    # evaluator failed: what a person about to sign needs beside the body.
+    for stage in verified checked output; do
+        if prov_json="$(api GET "/einmo/$SESSION/cases/$eid/body/$stage" 2>/dev/null)" \
+            && echo "$prov_json" | jq -e '.provenance.stamps' >/dev/null 2>&1; then
+            echo "$prov_json" | jq -r --arg stage "$stage" '.provenance as $p
+                | (if $p.status != "normal" then "   !! EVALUATOR ERROR (\($p.status)): \($p.status_detail | gsub("[[:cntrl:]]"; "?"))" else empty end),
+                  ($p.stamps[] | select(.key | startswith("stage:"))
+                   | "   \(.key): \(if .computer_key then "the computer key (anyone can sign with it)" else "key \(.pubkey[0:8])…" end)")'
+            break
+        fi
+    done
+
     # (Control characters are replaced: the note is unsigned text.)
     echo "$detail_json" | jq -r '.flags // [] | .[] | . as $f
         | (if ($f.notes | length) == 0 then ["(no reason recorded)"] else $f.notes end)[]
