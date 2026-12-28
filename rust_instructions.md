@@ -112,6 +112,7 @@ just ci-test          # tests + JUnit XML report (CI and AI agents)
 just lint            # clippy
 just pr              # full pre-merge gate (run before opening a PR)
 just coverage        # coverage report
+just audit           # locked dependencies vs. the RustSec advisory database
 just mutants --file src/verify.rs    # mutation testing, scoped
 just --list          # show all recipes
 ```
@@ -1231,6 +1232,10 @@ AI-generated code is human-verified before submission. *(c23, c24)*
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added `just audit` (cargo-audit) to the recipe list.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)

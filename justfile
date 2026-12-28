@@ -28,7 +28,12 @@ mutants *args:
 coverage:
     cargo llvm-cov --workspace --html
 
+# Check locked dependencies against the RustSec advisory database.
+audit:
+    cargo audit
+
 setup:
     cargo install --locked --version 25.0.0 cargo-mutants
     cargo install --locked --version 0.6.16 cargo-llvm-cov
     cargo install --locked --version 0.9.88 cargo-nextest
+    cargo install --locked --version 0.23.0 cargo-audit
