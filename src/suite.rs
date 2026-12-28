@@ -185,7 +185,13 @@ impl<S: EinmoStorage> EinmoSuite<S> {
         // Look at every source before signing any: a batch that stops at a
         // bad artifact must not leave the earlier cases already signed.
         for case in self.select(filter, ids) {
-            if case.read(ArtifactLocation::Stage(from))?.is_some() {
+            // Presence by raw bytes: `promotable_source` does the verifying,
+            // and names the case when it fails.
+            if self
+                .storage
+                .read(case.id(), ArtifactLocation::Stage(from))?
+                .is_some()
+            {
                 case.promotable_source(from)?;
             }
         }

@@ -2721,6 +2721,21 @@ mod tests {
         let error = promote(&config).unwrap_err().to_string();
         assert!(error.contains("signed as the case `a.foo`"), "{error}");
         assert!(!verified.join("a.foo.einmo").exists(), "nothing was signed");
+
+        // Likewise one damaged source: the error names it, and the sound
+        // case before it is not signed.
+        std::fs::copy(
+            config.stage_dir(Stage::Output).join("b.foo.einmo"),
+            checked.join("b.foo.einmo"),
+        )
+        .unwrap();
+        let damaged = std::fs::read_to_string(checked.join("b.foo.einmo"))
+            .unwrap()
+            .replace("{7;}", "{8;}");
+        std::fs::write(checked.join("b.foo.einmo"), damaged).unwrap();
+        let error = promote(&config).unwrap_err().to_string();
+        assert!(error.contains("b.foo at checked"), "{error}");
+        assert!(!verified.join("a.foo.einmo").exists(), "nothing was signed");
     }
 
     /// And simply leaving the case out of verified/ is a failure, not a pass.

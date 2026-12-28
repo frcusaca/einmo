@@ -2421,6 +2421,37 @@ mod tests {
         assert!(!via_cli.is_empty());
     }
 
+    /// A review session skips — and says it skipped — a promotion whose
+    /// source is another case's artifact; it never adds the reviewer's
+    /// signature to it. The sound case in the same batch still goes through.
+    #[test]
+    fn execute_skips_a_promotion_whose_source_is_another_cases_artifact() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        let checked = tmp.path().join("checked");
+        std::fs::copy(checked.join("a.foo.einmo"), checked.join("b.foo.einmo")).unwrap();
+        let review = EinmoReview::open(tmp.path());
+        let a = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let b = EinmoId::from_input_rel(std::path::Path::new("b.foo")).unwrap();
+        for id in [&a, &b] {
+            review.decide(
+                id.clone(),
+                Decision::Promote {
+                    to: Stage::Verified,
+                },
+            );
+        }
+        let keys = SignerSet {
+            to_checked: KeySource::from_passphrase(""),
+            to_verified: Some(KeySource::from_passphrase("a private reviewer phrase")),
+        };
+        let report = review.execute(&review.plan(), &keys).unwrap();
+        assert_eq!(report.skipped, [b]);
+        assert_eq!(report.executed.len(), 1);
+        assert!(tmp.path().join("verified/a.foo.einmo").exists());
+        assert!(!tmp.path().join("verified/b.foo.einmo").exists());
+    }
+
     fn seeded_suite_with_same_content() -> TestContext {
         seeded_suite()
     }
