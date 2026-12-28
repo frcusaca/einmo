@@ -62,9 +62,11 @@ Three consequences follow.
    gradually: any change to the algorithm is a flag day for every artifact.
 3. **The evidence is long-lived.** Signed baselines are committed and kept.
    An attestation made today is meant to be relied on for years, which is
-   exactly the horizon the national transition schedules address: NIST IR 8547
-   (final, October 2026) deprecates quantum-vulnerable signature algorithms
-   after 2030 and disallows them after 2035, and its coverage names EdDSA.
+   exactly the horizon the national transition schedules address. NIST IR 8547
+   (final, October 2026) states that NIST "will instead deprecate all
+   quantum-vulnerable digital signature algorithms after 2030 and disallow
+   their use under NIST standards and guidelines after 2035", and its Table 2
+   lists EdDSA by name with exactly that transition.
 
 **After this EIMP**, a stamp says what made it; a verifier states what it
 accepts; new stamps are post-quantum; an old corpus is brought forward by
@@ -239,8 +241,14 @@ verifies only if **both** do.
 Why hybrid rather than ML-DSA alone: ML-DSA is new, and its implementations
 are newer. A hybrid is no weaker than Ed25519 is today if ML-DSA or its
 implementation fails, and no weaker than ML-DSA if Ed25519 falls to a
-quantum adversary. NIST's transition guidance leaves room for hybrids that
-pair an approved post-quantum algorithm with a classical one.
+quantum adversary. NIST IR 8547 §3.2.2 addresses this directly: verification
+of a dual signature "requires all of the component signatures to be
+successfully verified", and "Existing NIST standards and guidelines
+accommodate their use provided that at least one component digital signature
+algorithm is NIST-approved." It also cautions that hybrids "add complexity"
+and "are typically expected to be temporary measures" — which is the case
+for making the classical half removable by registry entry (Rejected
+Alternative B).
 
 Why ML-DSA for stamps rather than the SLH-DSA einmo already uses:
 
@@ -256,12 +264,26 @@ hash-based security is the right trade for one signature per stage (where
 einmo uses it) and the wrong one for five or more per artifact.
 
 **The composition is not to be invented here.** `rust_instructions.md`
-forbids inventing cryptographic protocols. The IETF LAMPS working group has
-specified composite ML-DSA signatures, including an Ed25519 pairing,
-reportedly published as a Proposed Standard RFC. The proposal is to adopt
-that construction's signature combiner and domain separation rather than
-concatenate two signatures ad hoc; confirming its final status and exact
-parameters is a §S.9 gate item.
+forbids inventing cryptographic protocols. RFC 10073 (Standards Track,
+November 2026), "Composite Module-Lattice-Based Digital Signature Algorithm
+(ML-DSA) for Use in X.509 Public Key Infrastructure", defines exactly this
+pairing as `id-MLDSA65-Ed25519-SHA512`: both components sign one message
+representative built from a fixed prefix, the composite's label, a context,
+and the SHA-512 of the message; the ML-DSA component takes the label as its
+context for domain separation; the composite signature is the two
+signatures concatenated. The proposal is to adopt that construction as
+written — its combiner, its label, its pre-hash — and use only its
+`context` input for einmo's own domain separation. Einmo does not need the
+RFC's X.509 encoding, only its signature algorithm.
+
+**This constrains the parameter choice.** RFC 10073 pairs ML-DSA-65 with
+Ed25519. It defines **no** ML-DSA-87 + Ed25519 composite; ML-DSA-87 is paired
+with Ed448, ECDSA P-384/P-521, and RSA. Choosing ML-DSA-87 therefore means
+either a second classical algorithm (Ed448, and a migration of the classical
+half as well) or a composition no standard defines. ML-DSA-65 with Ed25519 is
+the only option that both keeps einmo's existing classical algorithm and
+follows a published standard. NIST IR 8547 Table 3 rates ML-DSA-65 at
+security category 3 and ML-DSA-87 at category 5.
 
 Key derivation stays deterministic from the passphrase: each component key
 is derived from an Argon2id output under a new, suite-specific,
@@ -313,6 +335,15 @@ The registry carries dates, and the dates ship in the code:
 |---|---|---|
 | `ed25519-argon2id-v1` | `Accepted` | `Deprecated` on a date fixed at §S.9; `Disallowed` no later than the national disallowance date for EdDSA |
 | first hybrid suite | `Current` | — |
+
+NIST's vocabulary has a fourth status einmo deliberately does not give the
+gate: **legacy use**, under which a disallowed algorithm "may only be used to
+process already protected information (e.g., … to verify a digital
+signature)". Verifying an old Ed25519 stamp is legacy use in that sense, and
+`einmo audit-crypto` is einmo's legacy-use reader. But a *gate* that goes
+green on such a stamp is making a present-tense claim on the strength of a
+signature that may by then be forgeable, so the gate treats `Disallowed` as a
+failure. That is stricter than the national guidance requires, on purpose.
 
 A repository may be stricter than the registry at any time
 (`minimum_suite`); it may not be laxer. There is deliberately no
@@ -432,8 +463,11 @@ published format has users.
   "national standards" would require a NIST-approved KDF or keys that are not
   password-derived at all. Is the goal alignment of the *signature*
   algorithms, or of the whole suite?
-- **ML-DSA-65 or ML-DSA-87?** 65 is smaller; 87 is the CNSA 2.0 parameter
-  set. Which standard is einmo aligning to?
+- **ML-DSA-65 or ML-DSA-87?** 65 is smaller and is the only parameter set
+  RFC 10073 pairs with Ed25519 (§S.4). 87 is, to the author's knowledge, the
+  CNSA 2.0 parameter set (not re-verified), and would also move einmo's
+  classical half to Ed448. Recommendation: ML-DSA-65 + Ed25519 unless einmo
+  must meet CNSA 2.0 specifically.
 - **Should the stage section signature become mandatory evidence?** Einmo
   already has an SLH-DSA signature over a whole stage's bytes. With a signer
   policy and gate consumption (`EIMP-81` §S.7) it would give post-quantum
@@ -464,19 +498,39 @@ published format has users.
 - Code: `src/signature.rs` (`Stamp`, `StampWire`, `StageKeypair`, the pinned
   Argon2id constants), `src/corpus_signer.rs` (`PARAM_SET_ID`,
   `derive_slh_keypair`), `src/case.rs` (`PromoteOutcome::CoSigned`).
-- External, **to be re-verified against the primary documents at §S.9** —
-  these were checked by web search on 2026-12-28, largely through secondary
-  coverage:
-  - FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA), final August 2024.
-  - FIPS 206 (FN-DSA) — still a draft; not proposed here.
-  - NIST IR 8547, final 2026-10-27 — quantum-vulnerable signatures
-    deprecated after 2030 and disallowed after 2035; reported remarks that
-    hybrids are not the target of the disallowance.
-  - IETF LAMPS composite ML-DSA signatures
-    (`draft-ietf-lamps-pq-composite-sigs`), reported published as RFC 10073.
-  - RFC 9106 (Argon2); CNSA 2.0.
+- External. **Read from the primary documents on 2026-12-28:**
+  - NIST IR 8547, "Transition to Post-Quantum Cryptography Standards", final,
+    October 2026 (`nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf`) —
+    §3.2.2 (hybrid signatures), §4.1 and Table 2 (EdDSA deprecated after 2030,
+    disallowed after 2035), Table 3 (ML-DSA and SLH-DSA categories), and the
+    definitions of deprecated, disallowed, and legacy use.
+  - RFC 10073, Standards Track, November 2026 — the composite list and
+    construction, from the first part of the document only; the security
+    considerations and test vectors were not read.
+  - FIPS 204, final 2024-08-13 (`csrc.nist.gov/pubs/fips/204/final`); the
+    page carries a 2026-07-31 note that an errata spreadsheet lists minor
+    issues to be corrected in a future revision.
+- External. **Not verified against a primary document** — from secondary
+  coverage or the author's knowledge; re-check at §S.9:
+  - the ML-DSA and SLH-DSA key and signature sizes in §S.4's table;
+  - FIPS 205 (SLH-DSA) final August 2024; FIPS 206 (FN-DSA) still a draft and
+    not proposed here;
+  - CNSA 2.0's parameter requirements; RFC 9106 (Argon2);
+  - federal deadlines earlier than 2035 for prioritized systems, which IR
+    8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Checked the standards claims against primary documents and
+replaced reported status with quotations: NIST IR 8547 (final) on the
+2030/2035 schedule for EdDSA, on hybrid signatures, and on legacy use; RFC
+10073 on the composite construction. New finding recorded in §S.4 and §Open
+Questions: RFC 10073 pairs Ed25519 only with ML-DSA-65, so choosing ML-DSA-87
+would also change einmo's classical algorithm. §S.6 now says why einmo's gate
+is stricter than NIST's "legacy use". §References separates what was read
+from what was not.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)
