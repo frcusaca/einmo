@@ -171,7 +171,8 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
 
     /// The per-stage presence/status facts `TestRow`/`scan_tests` compute
     /// today — same shape, still needed for `einmo list`'s existing
-    /// display. `(stage, status-string-if-present)`, `"TAMPERED"` if
+    /// display. `(stage, status-string-if-present)`, `"NOT-SIGNED-HERE"` if
+    /// the artifact verifies but carries no stamp of that stage, `"TAMPERED"` if
     /// present but verify-on-inspect fails — or `"NEWER-FORMAT"` if it
     /// fails because a newer einmo wrote the artifact.
     ///
@@ -182,6 +183,17 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         for stage in Stage::ALL {
             let status = match self.read_stage_for_agreement(stage)? {
                 StageRead::Absent => None,
+                // Present and verifying, but never signed at this stage: it
+                // was copied here, not promoted. Not "ok" in any listing.
+                StageRead::Present(file)
+                    if !file
+                        .stamps()
+                        .entries()
+                        .iter()
+                        .any(|stamp| stamp.key() == stage.stamp_key()) =>
+                {
+                    Some("NOT-SIGNED-HERE".to_string())
+                }
                 StageRead::Present(file) => Some(file.metadata().status.to_string()),
                 // Unreadable is not always damaged: an artifact written by a
                 // newer einmo is refused too, and must not be called tampered.
@@ -1365,6 +1377,31 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A listing does not call an artifact fine at a stage it was never
+    /// signed at.
+    #[test]
+    fn stages_marks_an_artifact_that_was_not_signed_at_its_stage() {
+        let storage = InMemoryStorage::new();
+        let case_id = id("a.foo");
+        let output_signed = signed_bytes("a.foo", "5", "");
+        for stage in [Stage::Output, Stage::Checked] {
+            storage
+                .write(&case_id, ArtifactLocation::Stage(stage), &output_signed)
+                .unwrap();
+        }
+        let case = EinmoCase::new(case_id, &storage);
+        let statuses: Vec<(Stage, Option<String>)> = case.stages().unwrap();
+        let at = |stage| {
+            statuses
+                .iter()
+                .find(|(s, _)| *s == stage)
+                .and_then(|(_, status)| status.clone())
+        };
+        assert_eq!(at(Stage::Output).as_deref(), Some("normal"));
+        assert_eq!(at(Stage::Checked).as_deref(), Some("NOT-SIGNED-HERE"));
+        assert_eq!(at(Stage::Verified), None);
     }
 
     #[test]

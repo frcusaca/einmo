@@ -268,6 +268,8 @@ stage's stamp. Three things follow, and einmo enforces each:
   (`missing-stage-stamp`). Copying `output/a.einmo` into `checked/` gives two
   stages that match, every signature genuine, and nobody having signed at
   `checked`.
+- **Listings say so.** `einmo list` and the review worklist show
+  `NOT-SIGNED-HERE` for that stage, not `ok`.
 - **Promotion refuses such a source** and signs nothing: a reviewer's
   `verified` signature is never the first signature after `output`.
 
@@ -2211,6 +2213,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (34)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"An artifact must be signed at the stage it sits in" — the
+`NOT-SIGNED-HERE` status in listings.
 
 **Date**: 2026-12-28 (33)
 **Updated By**: Claude Code (Fable 5.2)
