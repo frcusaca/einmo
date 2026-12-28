@@ -2013,7 +2013,8 @@ struct CommandEvaluator {
 /// shell's own children hold the output pipe open.
 ///
 /// Returns whether the signal was sent. It is not when there is no `kill`
-/// to run, or when the group is already gone.
+/// to run, when the evaluator was not given a group of its own, or when
+/// the group is already gone.
 fn kill_process_group(pgid: u32) -> bool {
     std::process::Command::new("kill")
         .args(["-KILL", "--", &format!("-{pgid}")])
@@ -2023,9 +2024,25 @@ fn kill_process_group(pgid: u32) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Read `pipe` to its end on another thread, reporting on a channel.
+fn read_in_background<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = match pipe {
+            Some(mut pipe) => pipe.read_to_end(&mut bytes).map(|_| bytes),
+            None => Ok(bytes),
+        };
+        let _ = send.send(result);
+    });
+    receive
+}
+
 impl crate::einmo_suite::Evaluator for CommandEvaluator {
     fn evaluate(&self, source: &str) -> std::result::Result<Vec<String>, String> {
-        use std::io::Write;
+        use std::io::Write as _;
         use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
         let mut command = std::process::Command::new("sh");
         command.arg("-c").arg(&self.command);
@@ -2043,60 +2060,96 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| format!("evaluator command failed: {e}"))?;
-        // The input is written from its own thread while the output is
-        // read here. Written first and read after, an evaluator that
-        // answers as it reads (`cat`) fills its output pipe, stops reading,
-        // and einmo — still writing — waits on it forever.
-        let stdin = child.stdin.take();
         let pgid = child.id();
-        let (finished, wait_for_finish) = std::sync::mpsc::channel::<()>();
-        let timed_out = std::sync::atomic::AtomicBool::new(false);
-        let (output, written) = std::thread::scope(|scope| {
-            if let Some(limit) = self.limit {
-                let timed_out = &timed_out;
-                scope.spawn(move || {
-                    use std::sync::mpsc::RecvTimeoutError::Timeout;
-                    if wait_for_finish.recv_timeout(limit) == Err(Timeout) {
-                        // Only an evaluator einmo did stop is reported as
-                        // stopped: if the signal could not be sent, its
-                        // output — should it ever end — is its own.
-                        if kill_process_group(pgid) {
-                            timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
-                        } else {
-                            eprintln!(
-                                "einmo: warning: the evaluator reached its time limit but \
-                                 could not be stopped (is `kill` on PATH?); waiting for it"
-                            );
-                        }
-                    }
-                });
-            }
-            let writer = scope.spawn(move || match stdin {
+        // The input is written, and each output read, from its own thread.
+        // Written first and read after, an evaluator that answers as it
+        // reads (`cat`) fills its output pipe, stops reading, and einmo —
+        // still writing — waits on it forever. Each thread reports on a
+        // channel rather than being joined, so that a time limit can stop
+        // waiting for a pipe some process still holds open.
+        let stdin = child.stdin.take();
+        let input = source.as_bytes().to_vec();
+        let (wrote, written) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = match stdin {
                 // Dropping `stdin` at the end of this arm closes the pipe,
                 // which is what tells the evaluator its input has ended.
-                Some(mut stdin) => stdin.write_all(source.as_bytes()),
+                Some(mut stdin) => stdin.write_all(&input),
                 None => Ok(()),
-            });
-            let output = child.wait_with_output();
-            // Ends the watchdog's wait, whether or not it is running.
-            drop(finished);
-            (output, writer.join())
+            };
+            let _ = wrote.send(result);
         });
-        if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(format!(
+        let stdout = read_in_background(child.stdout.take());
+        let stderr = read_in_background(child.stderr.take());
+
+        let deadline = self.limit.map(|limit| std::time::Instant::now() + limit);
+        let left = || deadline.map(|at| at.saturating_duration_since(std::time::Instant::now()));
+        // Everything a limit can reach: the group, for what the shell
+        // started, and the shell itself, which needs no outside program.
+        let stop = |child: &mut std::process::Child| {
+            let _ = kill_process_group(pgid);
+            let _ = child.kill();
+            let _ = child.wait();
+            format!(
                 "evaluator stopped by einmo after reaching the time limit of {}s",
                 self.limit.unwrap_or_default().as_secs()
-            ));
-        }
-        let output = output.map_err(|e| format!("evaluator command failed: {e}"))?;
+            )
+        };
+        let failed = |e: std::io::Error| format!("evaluator command failed: {e}");
+
+        let status = match deadline {
+            None => child.wait().map_err(failed)?,
+            Some(at) => {
+                let mut pause = std::time::Duration::from_millis(1);
+                loop {
+                    if let Some(status) = child.try_wait().map_err(failed)? {
+                        break status;
+                    }
+                    if std::time::Instant::now() >= at {
+                        return Err(stop(&mut child));
+                    }
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(std::time::Duration::from_millis(20));
+                }
+            }
+        };
+        // The shell has ended; its output ends when every process holding
+        // the pipe has. Under a limit that wait is bounded too: a process
+        // that left the group and kept the pipe would otherwise hold the
+        // run long after the limit.
+        let mut collect = |pipe: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
+            let got = match left() {
+                None => pipe.recv().ok(),
+                Some(left) => pipe.recv_timeout(left).ok(),
+            };
+            match got {
+                Some(bytes) => bytes.map_err(failed),
+                None => Err(stop(&mut child)),
+            }
+        };
+        let stdout_bytes = collect(&stdout)?;
+        let stderr_bytes = collect(&stderr)?;
+        let written = match left() {
+            None => written.recv().ok(),
+            // An evaluator that has ended and answered is not held to
+            // account for input nobody read.
+            Some(left) => written.recv_timeout(left).ok().or(Some(Ok(()))),
+        };
         match written {
             // An evaluator may stop reading, or never read: that is its
             // answer to this input, not a failure to deliver it.
-            Ok(Ok(())) => {}
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
-            Ok(Err(e)) => return Err(format!("could not write the input to the evaluator: {e}")),
-            Err(_) => return Err("could not write the input to the evaluator".to_string()),
+            Some(Ok(())) => {}
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Some(Err(e)) => {
+                return Err(format!("could not write the input to the evaluator: {e}"));
+            }
+            None => return Err("could not write the input to the evaluator".to_string()),
         }
+        let output = std::process::Output {
+            status,
+            stdout: stdout_bytes,
+            stderr: stderr_bytes,
+        };
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             // No exit code means a signal ended it: say which, not "-1".
@@ -2671,6 +2724,28 @@ mod tests {
             limit: Some(std::time::Duration::from_secs(30)),
         };
         assert_eq!(quick.evaluate("in time\n").unwrap(), ["in time\n"]);
+
+        // A process that leaves the evaluator's group and keeps its output
+        // open is beyond the signal, but not allowed to hold the run: the
+        // shell here ends at once, and the pipe stays open for 30 seconds.
+        if std::process::Command::new("setsid")
+            .arg("true")
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            let started = std::time::Instant::now();
+            let escaped = CommandEvaluator {
+                command: "setsid sleep 30 & echo started".to_string(),
+                limit: Some(std::time::Duration::from_secs(1)),
+            };
+            let error = escaped.evaluate("x").unwrap_err();
+            assert!(error.contains("time limit of 1s"), "{error}");
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(15),
+                "{:?}",
+                started.elapsed()
+            );
+        }
 
         let killed = CommandEvaluator {
             command: "kill -9 $$".to_string(),
