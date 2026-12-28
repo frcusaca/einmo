@@ -1143,6 +1143,28 @@ emergent rather than enforced — see "The Three-Role Key Model" above.
 Stage *directory names* are not configurable from `einmo.toml`; only the keys
 are.
 
+#### The reviewer's key signs only at the verified stage
+
+A stage stamp's signature covers the bytes of the artifact before it. It
+does **not** cover the stamp's own fields: its stage name, its timestamp, or
+the einmo version that made it. Two things follow in this format version.
+
+- **A signature can be re-labelled.** If the reviewer's key signs an artifact
+  at `checked`, that stamp can be edited to read `stage:verified`. When it is
+  the artifact's last stamp, the result is byte-for-byte what a real verified
+  attestation of the same content would be, and no gate can tell them apart.
+  The content is what the reviewer signed; the *claim* is not.
+- **A stamp's timestamp and version are not evidence.** On the last stamp
+  they can be edited freely.
+
+So keep the reviewer's key for `promote checked to verified` alone. With
+`reviewer_key_prefix` set, einmo enforces this where it can: a promotion to
+any earlier stage with that key is refused, and the checked gate fails with
+`reviewer-key-below-verified` if such a stamp is found in `checked/`. It
+cannot detect a stamp that was re-labelled and then removed from `checked/`.
+The cure is a format whose signatures cover the stage name, proposed in
+`docs/eimp/EIMP-91.md`.
+
 #### Choosing the reviewer's passphrase
 
 A reviewer's key is derived from their passphrase alone, with a salt that is
@@ -2025,6 +2047,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (15)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"The reviewer's key signs only at the verified stage": a
+stamp's signature does not cover its stage name, timestamp or version, what
+follows from that, and the guard einmo now applies.
 
 **Date**: 2026-12-28 (14)
 **Updated By**: Claude Code (Fable 5.2)

@@ -734,6 +734,40 @@ impl TestConfig {
         &self.configured_passphrase
     }
 
+    /// Refuse to sign below the verified stage with the reviewer's key.
+    ///
+    /// A stage stamp's signature covers the bytes before it — not its own
+    /// stage label. So a signature the reviewer makes at `checked` can be
+    /// re-labelled `stage:verified` and, when it is the last stamp, the
+    /// result is byte-for-byte what a real verified attestation over the
+    /// same content would be: no gate can tell them apart. The only defence
+    /// in this format is never to make that signature. (A format in which
+    /// the label is signed is proposed in `docs/eimp/EIMP-91.md`.)
+    ///
+    /// No-op when `stage` is `Verified`, or no reviewer key is configured.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EinmoError::Config`] if `passphrase` derives a key matching
+    /// the configured `reviewer_key_prefix`.
+    pub fn refuse_reviewer_key_below_verified(&self, stage: Stage, passphrase: &str) -> Result<()> {
+        let Some(prefix) = self.reviewer_key_prefix().filter(|p| !p.is_empty()) else {
+            return Ok(());
+        };
+        if stage == Stage::Verified {
+            return Ok(());
+        }
+        let pubkey = crate::signature::StageKeypair::derive(passphrase).pubkey_hex();
+        if pubkey.starts_with(prefix) {
+            return Err(EinmoError::Config(format!(
+                "this is the reviewer's key, and it may only sign at the verified stage. A \
+                 signature it makes at {stage} does not cover the stage name, so it could be \
+                 re-labelled as a verified attestation. Use a different passphrase for {stage}"
+            )));
+        }
+        Ok(())
+    }
+
     /// Every passphrase that is written down rather than held by a person:
     /// each stage's configured passphrase, and every stage passphrase in any
     /// `einmo.toml` that applies to the suite — including a crate-wide one
@@ -1479,6 +1513,39 @@ mod tests {
         // Counted in characters, not bytes.
         assert!(passphrase_guessability("ééééééééééééééé").is_some());
         assert!(passphrase_guessability("éééééééééééééééé").is_none());
+    }
+
+    #[test]
+    fn the_reviewers_key_may_sign_only_at_verified() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reviewer = crate::signature::StageKeypair::derive("the reviewer").pubkey_hex();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified)
+            .with_reviewer_key_prefix(&reviewer);
+        for below in [Stage::Generated, Stage::Output, Stage::Checked] {
+            let error = c
+                .refuse_reviewer_key_below_verified(below, "the reviewer")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("re-labelled"), "{error}");
+            assert!(
+                !error.contains("the reviewer\""),
+                "never echo the passphrase"
+            );
+        }
+        assert!(
+            c.refuse_reviewer_key_below_verified(Stage::Verified, "the reviewer")
+                .is_ok()
+        );
+        assert!(
+            c.refuse_reviewer_key_below_verified(Stage::Checked, "someone else")
+                .is_ok()
+        );
+        // No reviewer configured: nothing to protect, nothing refused.
+        let open = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
+        assert!(
+            open.refuse_reviewer_key_below_verified(Stage::Checked, "the reviewer")
+                .is_ok()
+        );
     }
 
     // ---- found by review: settings that were dropped or ignored ----

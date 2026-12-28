@@ -630,6 +630,7 @@ fn resolve_promotion_key(to: Stage, args: &PromoteArgs, config: &TestConfig) -> 
         env_passphrase: env_pass.as_deref(),
     };
     let key = resolve_stage_key(to, &inputs, config, prompt_tty)?;
+    config.refuse_reviewer_key_below_verified(to, key.passphrase())?;
     warn_if_guessable(to, &key);
     Ok(key)
 }

@@ -334,6 +334,15 @@ pub enum Problem {
         found: u32,
         supported: u32,
     },
+    /// A `checked/` artifact carries a stamp by the configured reviewer's
+    /// key at a stage below `verified`. That signature does not cover its
+    /// stage label, so it can be re-labelled as a verified attestation
+    /// ([`TestConfig::refuse_reviewer_key_below_verified`]).
+    ReviewerKeyBelowVerified {
+        path: PathBuf,
+        stamp: String,
+        pubkey: String,
+    },
     /// A configured key prefix is too weak to name a key
     /// ([`crate::config::key_prefix_weakness`]): anyone can generate keys
     /// until one matches it. The gate that relies on the setting fails.
@@ -387,6 +396,7 @@ impl Problem {
             Problem::SectionDifference { .. } => "section-difference",
             Problem::SignatureDoesNotVerify { .. } => "signature-does-not-verify",
             Problem::WeakKeyPrefix { .. } => "weak-key-prefix",
+            Problem::ReviewerKeyBelowVerified { .. } => "reviewer-key-below-verified",
             Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
@@ -434,7 +444,9 @@ impl Problem {
                 Stage::Checked => ValidationLevel::Checked,
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
             },
-            Problem::MissingIdentifiedChecker { .. } => ValidationLevel::Checked,
+            Problem::MissingIdentifiedChecker { .. } | Problem::ReviewerKeyBelowVerified { .. } => {
+                ValidationLevel::Checked
+            }
             Problem::WeakKeyPrefix { level, .. } => *level,
             Problem::SignedByUnexpectedKey { .. }
             | Problem::MissingVerifiedAttestation { .. }
@@ -468,6 +480,7 @@ impl Problem {
             | Problem::KeyDerivedFromEmptyPassphrase { path }
             | Problem::PubliclyKnownKeyAttested { path, .. }
             | Problem::MissingIdentifiedChecker { path, .. }
+            | Problem::ReviewerKeyBelowVerified { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -501,6 +514,11 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::ReviewerKeyBelowVerified { .. } => {
+                "treat the reviewer's key as exposed to re-labelling for this content: retract \
+                 the artifact from checked, re-promote it with a different key, and have the \
+                 reviewer use their key only for `promote checked to verified`"
             }
             Problem::WeakKeyPrefix { .. } => {
                 "set it to the full 64-character public key (at least 32 characters): \
@@ -606,6 +624,17 @@ impl std::fmt::Display for Problem {
                 "{}/{}: signature invalid: {detail}",
                 stage.dir_name(),
                 path.display()
+            ),
+            Problem::ReviewerKeyBelowVerified {
+                path,
+                stamp,
+                pubkey,
+            } => write!(
+                f,
+                "{}: the reviewer's key {}… signed at {stamp}; a signature does not cover its \
+                 stage name, so this one can be re-labelled as a verified attestation",
+                path.display(),
+                &pubkey[..pubkey.len().min(16)]
             ),
             Problem::WeakKeyPrefix {
                 setting,
@@ -989,6 +1018,7 @@ impl EinmoTestRunner {
         // is valid (V6/V7).
         // Opt-in: who vouched at the checked stage.
         if level == ValidationLevel::Checked {
+            add!(self.reviewer_key_below_verified_problems()?);
             add!(self.checker_problems()?);
         }
         if level == ValidationLevel::Verified {
@@ -1166,6 +1196,35 @@ impl EinmoTestRunner {
             out.extend(artifact_problems);
         }
         out.sort_by(|x, y| x.path().cmp(&y.path()));
+        Ok(out)
+    }
+
+    /// Has the configured reviewer's key signed anything in `checked/` at a
+    /// stage below verified? Asked only when a reviewer key is configured.
+    fn reviewer_key_below_verified_problems(&self) -> Result<Vec<Problem>> {
+        let Some(prefix) = self.config.reviewer_key_prefix().filter(|p| !p.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let dir = self.config.stage_dir(Stage::Checked);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
+        let mut out = Vec::new();
+        for rel in present {
+            let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
+                continue; // reported by the stage-pair check
+            };
+            for stamp in file.stamps().entries() {
+                if stamp.key() != Stage::Verified.stamp_key()
+                    && stamp.pubkey_hex().starts_with(prefix)
+                {
+                    out.push(Problem::ReviewerKeyBelowVerified {
+                        path: rel.clone(),
+                        stamp: stamp.key().to_string(),
+                        pubkey: stamp.pubkey_hex().to_string(),
+                    });
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -2527,6 +2586,53 @@ mod tests {
         let problems = verified_problems(&config);
         assert!(!problems.is_empty(), "the gate must not pass");
         assert_eq!(kinds(&problems), ["signature-does-not-verify"]);
+    }
+
+    // ---- a stamp's stage name is not signed ----
+
+    /// The weakness, pinned so it cannot be forgotten: a stage stamp's
+    /// signature covers only the bytes before it. A reviewer's signature
+    /// made at `checked` and re-labelled `stage:verified` is byte-identical
+    /// to a real verified attestation, and the verified gate accepts it.
+    /// The defences are at signing time and at the checked gate (below);
+    /// the cure is a format that signs the label (`EIMP-91`).
+    #[test]
+    fn a_checked_stage_signature_can_be_relabelled_as_verified_in_this_format() {
+        let (_tmp, config) = checked_case(); // checked by "checker"
+        // The reviewer co-signs at checked — the mistake the guard prevents.
+        promote_with(&config, Stage::Output, Stage::Checked, "the-reviewer");
+        let reviewer = full_key("the-reviewer");
+        let named = config.clone().with_reviewer_key_prefix(&reviewer);
+
+        // While the stamp is still in checked/, the checked gate reports it.
+        let problems = checked_problems(&named);
+        assert_eq!(kinds(&problems), ["reviewer-key-below-verified"]);
+        assert!(problems[0].to_string().contains("stage:checked"));
+
+        // Re-label it into verified/ and remove it from checked/.
+        let checked = config.stage_dir(Stage::Checked).join("a.foo.einmo");
+        let text = std::fs::read_to_string(&checked).unwrap();
+        let line = text
+            .lines()
+            .rfind(|l| l.contains(&reviewer))
+            .expect("the reviewer's checked stamp");
+        let relabelled =
+            line.replacen("\"key\":\"stage:checked\"", "\"key\":\"stage:verified\"", 1);
+        assert_ne!(line, relabelled);
+        std::fs::create_dir_all(config.stage_dir(Stage::Verified)).unwrap();
+        std::fs::write(
+            config.stage_dir(Stage::Verified).join("a.foo.einmo"),
+            text.replacen(line, &relabelled, 1),
+        )
+        .unwrap();
+        std::fs::write(&checked, text.replacen(&format!("\n{line}"), "", 1)).unwrap();
+
+        assert!(checked_problems(&named).is_empty(), "the evidence is gone");
+        assert!(
+            verified_problems(&named).is_empty(),
+            "KNOWN LIMIT of format version 1: the re-labelled stamp passes. If this \
+             assertion fails, the format now signs the label — update the docs."
+        );
     }
 
     // ---- a key prefix must be too long to brute-force ----

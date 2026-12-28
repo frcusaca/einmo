@@ -465,6 +465,33 @@ Rejected: the evidence is long-lived, re-attestation only works before the
 break, and reviewers leave. The cheap moment to add agility is before a
 published format has users.
 
+## Addendum (2026-12-28): the new stamp must sign its own claim
+
+Found while auditing format version 1, and a requirement on whatever
+signature suite this EIMP adopts — independent of the algorithm:
+
+- A version-1 stage stamp signs the bytes before it and nothing of itself.
+  Its `key` (the stage name), `timestamp` and `produced_by` are unsigned
+  until a later stamp covers the line. Demonstrated on `jia`: a reviewer's
+  `stage:checked` stamp re-labelled `stage:verified` passes the verified
+  gate with that reviewer named (test
+  `a_checked_stage_signature_can_be_relabelled_as_verified_in_this_format`;
+  evidence ledger D31).
+- A version-1 certification stamp (`compiled`, `configured`) signs only a
+  public key, so it can be copied between artifacts.
+
+**Requirement.** In the new suite, every stamp's signed message MUST bind,
+with unambiguous encoding and a domain-separation label: the signature
+suite identifier, the stamp's role (stage name), its timestamp and producer
+string, the signer's public key, and the digest of all prior bytes. RFC 10073's
+context string is the natural carrier for the domain label. A stamp that
+verifies under one role must not verify under any other.
+
+Version 1 cannot be repaired in place: changing what is signed invalidates
+every existing signature. Until re-attestation, `jia` refuses to sign below
+`verified` with the configured reviewer's key and reports such stamps at the
+checked gate.
+
 ## Open Questions
 
 - **Passphrase-derived keys under "national standards".** Argon2id is
@@ -540,6 +567,12 @@ published format has users.
     8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (9)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added an addendum: version-1 stamps do not sign their own stage
+name, timestamp or producer, demonstrated by re-labelling; the new suite must
+bind them. Draft content only; no status change.
 
 **Date**: 2026-12-28 (8)
 **Updated By**: Claude Code (Fable 5.2)

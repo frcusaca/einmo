@@ -1066,6 +1066,8 @@ impl EinmoReview {
             // is ~1.8s by design, so per-case derivation would make a
             // multi-case batch promotion unusable
             // (`execute_derives_stage_key_once_per_batch_not_per_case`).
+            self.config
+                .refuse_reviewer_key_below_verified(to, key.passphrase())?;
             let keypair = StageKeypair::derive(key.passphrase());
 
             if to == Stage::Verified {
