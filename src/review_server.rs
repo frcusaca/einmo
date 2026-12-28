@@ -643,6 +643,11 @@ pub struct PlanResponse {
     /// Every currently-active soft claim (`EIMP-1` §S.5) — advisory
     /// display data only, never consulted by `execute` itself.
     pub claims: Vec<ClaimResponse>,
+    /// Ids of pending promotions whose source artifact this session never
+    /// served ([`EinmoReview::unopened_promotions`]). Advisory: it shows
+    /// what was served, not what a person read.
+    #[serde(default)]
+    pub unopened: Vec<String>,
 }
 
 async fn get_plan(
@@ -651,7 +656,13 @@ async fn get_plan(
 ) -> Result<Json<PlanResponse>, ApiError> {
     let review = state.get(session)?;
     let plan = review.plan();
+    let unopened = review
+        .unopened_promotions()
+        .iter()
+        .map(|id| id.as_str().to_string())
+        .collect();
     Ok(Json(PlanResponse {
+        unopened,
         actions: plan.actions.into_iter().map(Into::into).collect(),
         claims: plan.claims.into_iter().map(Into::into).collect(),
     }))
@@ -2072,6 +2083,47 @@ mod tests {
     }
 
     // --- claim endpoint (EIMP-1 §S.5/§S.7) ---------------------------------
+
+    /// The plan names promotions decided without the case ever being served,
+    /// and stops naming one once its body has been fetched.
+    #[tokio::test]
+    async fn plan_names_promotions_whose_case_was_never_opened() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+
+        let req = Request::put(format!("/einmo/{session}/cases/a.foo/decision"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({"kind": "promote", "to": "checked"}))
+                    .unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::OK
+        );
+
+        let plan_req = || {
+            Request::get(format!("/einmo/{session}/plan"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let plan: PlanResponse = body_json(app.clone().oneshot(plan_req()).await.unwrap()).await;
+        assert_eq!(plan.actions.len(), 1);
+        assert_eq!(plan.unopened, ["a.foo"]);
+
+        let req = Request::get(format!("/einmo/{session}/cases/a.foo/body/output"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let plan: PlanResponse = body_json(app.oneshot(plan_req()).await.unwrap()).await;
+        assert!(plan.unopened.is_empty(), "{:?}", plan.unopened);
+    }
 
     #[tokio::test]
     async fn claim_endpoint_surfaces_in_plan() {

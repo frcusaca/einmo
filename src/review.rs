@@ -414,6 +414,9 @@ pub struct EinmoReview {
     journal: crate::journal::Journal,
     /// Soft claims (`EIMP-1` §S.5): id -> the instant it expires at.
     claims: RwLock<HashMap<EinmoId, std::time::Instant>>,
+    /// Every artifact whose body this session has served, by the content
+    /// fingerprint it had when served. See [`EinmoReview::was_opened`].
+    opened: RwLock<std::collections::HashSet<Fingerprint>>,
 }
 
 impl EinmoReview {
@@ -501,6 +504,7 @@ impl EinmoReview {
             exec: Mutex::new(()),
             journal,
             claims: RwLock::new(HashMap::new()),
+            opened: RwLock::new(std::collections::HashSet::new()),
         }
     }
 
@@ -593,6 +597,14 @@ impl EinmoReview {
             },
         );
         let result = self.cache.get_or_verify(&path);
+        if result.is_ok()
+            && let Ok(fingerprint) = Fingerprint::of(&path)
+        {
+            self.opened
+                .write()
+                .expect("opened lock poisoned")
+                .insert(fingerprint);
+        }
         self.journal.log_at(
             crate::journal::JournalLevel::Fine,
             crate::journal::JournalEvent::VerifyEnd {
@@ -846,6 +858,50 @@ impl EinmoReview {
     #[must_use]
     pub fn verified_passphrase_interactive_only(&self) -> bool {
         self.config.verified_passphrase_interactive_only()
+    }
+
+    /// Whether this session has served the body of `id` at `stage` **as the
+    /// file stands now** — through [`body`](Self::body) or
+    /// [`diff`](Self::diff). A file that changed since it was served counts
+    /// as not opened.
+    ///
+    /// "Opened" means einmo handed the content to whatever is driving the
+    /// session. It is not evidence that a person read it, and it lasts only
+    /// for this session.
+    #[must_use]
+    pub fn was_opened(&self, id: &EinmoId, stage: Stage) -> bool {
+        let path = id.to_stage_path(self.config.work_dir(), stage);
+        Fingerprint::of(&path).is_ok_and(|fingerprint| {
+            self.opened
+                .read()
+                .expect("opened lock poisoned")
+                .contains(&fingerprint)
+        })
+    }
+
+    /// The pending promotions whose source artifact this session never
+    /// opened ([`was_opened`](Self::was_opened)) — cases about to be signed
+    /// for without their content having been served to the reviewer at all.
+    /// Sorted by id.
+    ///
+    /// Advisory: [`execute`](Self::execute) does not consult it. An empty
+    /// list shows only that every case was *served*; see `was_opened`.
+    #[must_use]
+    pub fn unopened_promotions(&self) -> Vec<EinmoId> {
+        let mut unopened: Vec<EinmoId> = self
+            .plan()
+            .actions
+            .into_iter()
+            .filter_map(|action| match action {
+                PlannedAction::Promote { id, to } => {
+                    let from = source_stage_for_promote(&self.config, &id, to)?;
+                    (!self.was_opened(&id, from)).then_some(id)
+                }
+                PlannedAction::Retract { .. } | PlannedAction::Flag { .. } => None,
+            })
+            .collect();
+        unopened.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        unopened
     }
 
     /// A preview of what [`EinmoReview::execute`] would do right now.
@@ -1313,6 +1369,95 @@ mod tests {
         write_input(ctx.path(), "b.foo", "{2+2;}");
         generate_and_accept(ctx.path());
         ctx
+    }
+
+    // ---- what the reviewer was actually shown ----
+
+    fn id_of(name: &str) -> EinmoId {
+        EinmoId::from_input_rel(std::path::Path::new(name)).unwrap()
+    }
+
+    #[test]
+    fn a_promotion_decided_without_opening_the_case_is_reported() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let (a, b) = (id_of("a.foo"), id_of("b.foo"));
+        review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
+        review.decide(b.clone(), Decision::Promote { to: Stage::Checked });
+        assert_eq!(review.unopened_promotions(), [a.clone(), b.clone()]);
+
+        review.body(&a, Stage::Output).unwrap();
+        assert!(review.was_opened(&a, Stage::Output));
+        assert_eq!(review.unopened_promotions(), [b]);
+    }
+
+    /// Opening a different stage of the case is not opening what is promoted.
+    #[test]
+    fn opening_another_stage_does_not_count() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let a = id_of("a.foo");
+        review.body(&a, Stage::Generated).unwrap();
+        review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
+        assert_eq!(review.unopened_promotions(), [a]);
+    }
+
+    /// A diff serves both sides, so it opens both.
+    #[test]
+    fn a_diff_opens_both_of_its_sides() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        let review = EinmoReview::open(tmp.path());
+        let a = id_of("a.foo");
+        review.diff(&a, Stage::Output, Stage::Checked).unwrap();
+        assert!(review.was_opened(&a, Stage::Output));
+        assert!(review.was_opened(&a, Stage::Checked));
+        review.decide(
+            a,
+            Decision::Promote {
+                to: Stage::Verified,
+            },
+        );
+        assert!(review.unopened_promotions().is_empty());
+    }
+
+    /// What was opened is the content as it stood. If the artifact changes
+    /// afterwards, the reviewer has not been shown what is there now.
+    #[test]
+    fn a_case_that_changed_after_it_was_opened_is_unopened_again() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let a = id_of("a.foo");
+        review.body(&a, Stage::Output).unwrap();
+        assert!(review.was_opened(&a, Stage::Output));
+
+        write_input(tmp.path(), "a.foo", "{9+9+9;}");
+        generate_and_accept(tmp.path());
+        assert!(!review.was_opened(&a, Stage::Output));
+        review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
+        assert_eq!(review.unopened_promotions(), [a]);
+    }
+
+    /// Retractions and flags sign for nothing; only promotions are listed.
+    #[test]
+    fn only_promotions_are_reported_as_unopened() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        let review = EinmoReview::open(tmp.path());
+        review.decide(
+            id_of("a.foo"),
+            Decision::Retract {
+                from: Stage::Checked,
+            },
+        );
+        review.decide(
+            id_of("b.foo"),
+            Decision::Flag {
+                stage: Stage::Output,
+                reason: "odd".to_string(),
+            },
+        );
+        assert!(review.unopened_promotions().is_empty());
     }
 
     #[test]

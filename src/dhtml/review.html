@@ -327,6 +327,14 @@ async function showPlan() {
     div.innerHTML = `<span class="kind ${kind}">${kind}</span> ${escHtml(a.id)}${target ? ' → ' + target : ''}`;
     el.appendChild(div);
   }
+  if (plan.unopened && plan.unopened.length > 0) {
+    const warn = document.createElement('div');
+    warn.className = 'action';
+    warn.style.color = 'var(--yellow)';
+    warn.innerHTML = `<strong>${plan.unopened.length} promotion(s) are for cases never opened in this session:</strong><br>` +
+      plan.unopened.map(id => '  ' + escHtml(id)).join('<br>');
+    el.appendChild(warn);
+  }
   const claimsEl = document.getElementById('plan-claims');
   if (plan.claims && plan.claims.length > 0) {
     claimsEl.style.display = 'block';

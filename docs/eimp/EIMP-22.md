@@ -393,6 +393,15 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
 
 ## Last Updated
 
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Note only — a first, in-memory piece of the coverage idea now
+exists on `jia`: a review session records which artifacts it served and the
+plan names promotions for cases never opened (`EinmoReview::
+unopened_promotions`). It is advisory, unsigned, and not persisted; the
+coverage view and review record proposed here are still unbuilt, and no
+status changes.
+
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Note only — `einmo compare --diff` now exists on `jia`: the

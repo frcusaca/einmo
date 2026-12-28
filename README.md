@@ -965,6 +965,20 @@ Einmo's review system has two layers:
   exit. This is the user-facing tool — it passes the mode to the server
   and presents the results.
 
+### Promotions for cases that were never opened
+
+A review session remembers which artifacts it has served — a body or a diff
+— and with what content. When the plan is shown, it names every pending
+promotion whose source artifact was **never opened in this session**, or has
+changed since it was opened: the TUI client and the review page print a
+warning above the confirmation, `GET …/plan` returns them as `unopened`, and
+the library exposes `EinmoReview::unopened_promotions()` and `was_opened()`.
+
+This is advisory; nothing is refused. It shows what einmo *served*, not what
+a person read, and it is kept in memory for the life of the server process
+only. Its use is catching the bulk approval — signing for forty cases after
+looking at three.
+
 ### Reviewing with the TUI client
 
 ```bash
@@ -1931,6 +1945,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (9)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Promotions for cases that were never opened" under Review
+Server: the plan now names promotions whose source artifact the session never
+served, and what that does and does not show.
 
 **Date**: 2026-12-28 (8)
 **Updated By**: Claude Code (Fable 5.2)

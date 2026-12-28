@@ -434,6 +434,11 @@ else
     echo "── pending plan (${plan_count} action(s)) ──"
     echo "$plan_json" | jq -r '.actions[] | "  " + .kind + " " + .id + (if .to then " -> " + .to else "" end)'
     echo "$plan_json" | jq -r '.claims // [] | .[] | "  CLAIMED: \(.id) (\(.remaining_secs)s remaining)"' 2>/dev/null || true
+    unopened_count="$(echo "$plan_json" | jq '.unopened // [] | length')"
+    if (( unopened_count > 0 )); then
+        echo "   WARNING: ${unopened_count} promotion(s) are for cases never opened in this session:"
+        echo "$plan_json" | jq -r '.unopened[] | "     " + .'
+    fi
 
     needs_verified="$(echo "$plan_json" | jq '[.actions[] | select(.kind == "promote" and .to == "verified")] | length > 0')"
     passphrase=""
