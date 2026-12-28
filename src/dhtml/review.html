@@ -451,7 +451,18 @@ async function showPlan() {
     div.className = 'action';
     const kind = a.kind || 'unknown';
     const target = a.to || a.from || a.stage || '';
-    div.innerHTML = `<span class="kind ${kind}">${kind}</span> ${escHtml(a.id)}${target ? ' → ' + target : ''}`;
+    // What the promotion does to what stands there now: replacing a
+    // result someone already signed is said loudest.
+    const found = (plan.effects || []).find(e => e.id === a.id && e.to === a.to);
+    let effect = '';
+    if (kind === 'promote' && found) {
+      effect = found.effect === 'replaces'
+        ? ` <strong style="color:var(--red)">REPLACES what is at ${escHtml(found.to)} now</strong>`
+        : found.effect === 'same'
+          ? ' <span style="color:var(--dim)">(same content is already there: adds a signature)</span>'
+          : ' <span style="color:var(--dim)">(new)</span>';
+    }
+    div.innerHTML = `<span class="kind ${escHtml(kind)}">${escHtml(kind)}</span> ${escHtml(visible(a.id))}${target ? ' → ' + escHtml(target) : ''}${effect}`;
     el.appendChild(div);
   }
   if (plan.unopened && plan.unopened.length > 0) {

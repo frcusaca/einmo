@@ -457,7 +457,12 @@ if (( plan_count == 0 )); then
     echo "einmo_review_client: nothing pending to execute."
 else
     echo "── pending plan (${plan_count} action(s)) ──"
-    echo "$plan_json" | jq -r '.actions[] | "  " + .kind + " " + .id + (if .to then " -> " + .to else "" end)'
+    echo "$plan_json" | jq -r '(.effects // []) as $effects | .actions[] | . as $a
+        | ($effects | map(select(.id == $a.id and .to == $a.to)) | first | .effect) as $effect
+        | "  " + .kind + " " + .id + (if .to then " -> " + .to else "" end)
+          + (if $effect == "replaces" then "   REPLACES what is at " + .to + " now"
+             elif $effect == "same" then "   (same content is already there: adds a signature)"
+             elif $effect == "new" then "   (new)" else "" end)'
     echo "$plan_json" | jq -r '.claims // [] | .[] | "  CLAIMED: \(.id) (\(.remaining_secs)s remaining)"' 2>/dev/null || true
     unopened_count="$(echo "$plan_json" | jq '.unopened // [] | length')"
     if (( unopened_count > 0 )); then

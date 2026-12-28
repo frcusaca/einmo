@@ -386,6 +386,12 @@ computer key (anyone can sign with it)**. The vim client prints the same
 lines, `einmo show` marks the computer key in its stamp list, and the
 server's body answer carries it all as `provenance`.
 
+The plan, shown before anything is executed, says for each promotion what
+it does to its destination: `(new)`, `(same content is already there: adds
+a signature)`, or **REPLACES what is at checked now** — the same rule, and
+the same words, as the command line's preview before a `verified`
+signature. The server's plan carries it as `effects`.
+
 A case with a flag standing on it is marked `flagged` in the page's list,
 and what the flag says is shown above the case. `einmo list` and the vim
 client show the same:
@@ -2346,6 +2352,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (54)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The review plan says what each promotion replaces.
 
 **Date**: 2026-12-28 (53)
 **Updated By**: Claude Code (Fable 5.2)

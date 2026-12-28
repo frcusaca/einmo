@@ -738,6 +738,23 @@ pub struct PlanResponse {
     /// than a normal result ([`EinmoReview::error_promotions`]). Advisory.
     #[serde(default)]
     pub evaluator_errors: Vec<EvaluatorErrorResponse>,
+    /// What each pending promotion would do to its destination
+    /// ([`EinmoReview::promotion_effects`]). Advisory.
+    #[serde(default)]
+    pub effects: Vec<PromotionEffectResponse>,
+}
+
+/// What one pending promotion would do to its destination.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromotionEffectResponse {
+    /// The case.
+    pub id: String,
+    /// The stage promoted into.
+    pub to: String,
+    /// `new` (nothing there yet), `replaces` (a different result stands
+    /// there and is replaced) or `same` (the same content is there; the
+    /// promotion adds a signature or changes nothing).
+    pub effect: String,
 }
 
 /// One pending promotion of a result that records an evaluator error.
@@ -768,9 +785,24 @@ async fn get_plan(
             status: status.to_string(),
         })
         .collect();
+    let effects = review
+        .promotion_effects()
+        .into_iter()
+        .map(|(id, to, effect)| PromotionEffectResponse {
+            id: id.as_str().to_string(),
+            to: to.dir_name().to_string(),
+            effect: match effect {
+                crate::PromotionEffect::New => "new",
+                crate::PromotionEffect::Replaces => "replaces",
+                crate::PromotionEffect::SameContent => "same",
+            }
+            .to_string(),
+        })
+        .collect();
     Ok(Json(PlanResponse {
         unopened,
         evaluator_errors,
+        effects,
         actions: plan.actions.into_iter().map(Into::into).collect(),
         claims: plan.claims.into_iter().map(Into::into).collect(),
     }))

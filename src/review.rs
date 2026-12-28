@@ -1020,6 +1020,50 @@ impl EinmoReview {
         errors
     }
 
+    /// What each pending promotion would do to its destination: add a
+    /// result where there is none, replace a different one, or sign content
+    /// that is already there ([`crate::PromotionEffect`], by the
+    /// promotion's own rule). Sorted by id.
+    ///
+    /// Advisory, and what a person is shown before confirming: replacing a
+    /// result someone already signed is the promotion that most needs to
+    /// be a deliberate one. A source that cannot be read is left out here;
+    /// `execute` refuses it.
+    #[must_use]
+    pub fn promotion_effects(&self) -> Vec<(EinmoId, Stage, crate::PromotionEffect)> {
+        let mut effects: Vec<(EinmoId, Stage, crate::PromotionEffect)> = self
+            .plan()
+            .actions
+            .into_iter()
+            .filter_map(|action| match action {
+                PlannedAction::Promote { id, to } => {
+                    let from = source_stage_for_promote(&self.config, &id, to)?;
+                    let work_dir = self.config.work_dir();
+                    let source = EinmoFile::from_file(&id.to_stage_path(work_dir, from)).ok()?;
+                    let destination = id.to_stage_path(work_dir, to);
+                    let effect = if !destination.exists() {
+                        crate::PromotionEffect::New
+                    } else {
+                        match EinmoFile::from_file(&destination) {
+                            Ok(existing)
+                                if crate::case::same_promoted_content(&existing, &source) =>
+                            {
+                                crate::PromotionEffect::SameContent
+                            }
+                            // Different, or there but unreadable: either
+                            // way what stands there now is replaced.
+                            _ => crate::PromotionEffect::Replaces,
+                        }
+                    };
+                    Some((id, to, effect))
+                }
+                PlannedAction::Retract { .. } | PlannedAction::Flag { .. } => None,
+            })
+            .collect();
+        effects.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        effects
+    }
+
     /// A preview of what [`EinmoReview::execute`] would do right now.
     #[must_use]
     pub fn plan(&self) -> ExecutionPlan {
@@ -2706,6 +2750,57 @@ mod tests {
     }
 
     // EIMP-1 S.4a: content-then-key decision table for execute's promote.
+
+    /// The plan can say, for each pending promotion, whether it adds,
+    /// replaces or re-signs -- by the promotion's own rule.
+    #[test]
+    fn promotion_effects_tell_new_from_replacing_from_same_content() {
+        let tmp = seeded_suite();
+        let id = |name: &str| EinmoId::from_input_rel(std::path::Path::new(name)).unwrap();
+        let keys = || SignerSet {
+            to_checked: KeySource::from_passphrase(""),
+            to_verified: None,
+        };
+        let decide_both = |review: &EinmoReview| {
+            for name in ["a.foo", "b.foo"] {
+                review.decide(id(name), Decision::Promote { to: Stage::Checked });
+            }
+        };
+        let effects = |review: &EinmoReview| -> Vec<(String, crate::PromotionEffect)> {
+            review
+                .promotion_effects()
+                .into_iter()
+                .map(|(id, to, effect)| {
+                    assert_eq!(to, Stage::Checked);
+                    (id.as_str().to_string(), effect)
+                })
+                .collect()
+        };
+
+        let review = EinmoReview::open(tmp.path());
+        decide_both(&review);
+        assert_eq!(
+            effects(&review),
+            [
+                ("a.foo".to_string(), crate::PromotionEffect::New),
+                ("b.foo".to_string(), crate::PromotionEffect::New)
+            ]
+        );
+        review.execute(&review.plan(), &keys()).unwrap();
+
+        // `a` produces something else now; `b` is as it was.
+        write_input(tmp.path(), "a.foo", "{9+9;}");
+        generate_and_accept(tmp.path());
+        let review = EinmoReview::open(tmp.path());
+        decide_both(&review);
+        assert_eq!(
+            effects(&review),
+            [
+                ("a.foo".to_string(), crate::PromotionEffect::Replaces),
+                ("b.foo".to_string(), crate::PromotionEffect::SameContent)
+            ]
+        );
+    }
 
     #[test]
     fn execute_promote_is_a_true_noop_when_dest_already_matches_and_is_mine() {
