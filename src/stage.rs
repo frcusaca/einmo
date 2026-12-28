@@ -275,8 +275,14 @@ fn validate_id_str(s: &str) -> Result<()> {
     if s.is_empty() {
         return Err(EinmoError::InvalidId("empty id".to_string()));
     }
-    if s.contains('\0') {
-        return Err(EinmoError::InvalidId(s.to_string()));
+    // No control characters at all (NUL, newline, tab, …). A case's name is
+    // written on one line of its artifact's signed metadata and printed one
+    // per line by every listing; a name with a line break in it cannot be
+    // either.
+    if s.chars().any(char::is_control) {
+        return Err(EinmoError::InvalidId(format!(
+            "{s} (a case name cannot contain a control character such as a newline or tab)"
+        )));
     }
     if s.starts_with('/') || s.starts_with('\\') {
         return Err(EinmoError::InvalidId(s.to_string()));
@@ -551,6 +557,20 @@ mod tests {
     fn a_case_id_cannot_climb_out_or_be_absolute() {
         for good in ["a.foo", "sub/a.foo", "a..b.foo", "sub\\a.foo", "..a"] {
             assert!(EinmoId::from_input_rel(Path::new(good)).is_ok(), "{good}");
+        }
+        for bad in [
+            "new\nline.foo",
+            "tab\there.foo",
+            "cr\rhere.foo",
+            "bell\u{7}.foo",
+        ] {
+            let error = EinmoId::from_input_rel(Path::new(bad))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("control character"), "{bad:?}: {error}");
+        }
+        for odd_but_fine in ["with space.foo", "uni✓.foo", "-dash.foo", "colon: x.foo"] {
+            assert!(EinmoId::from_input_rel(Path::new(odd_but_fine)).is_ok());
         }
         for bad in [
             "",

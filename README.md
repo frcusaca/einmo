@@ -288,6 +288,14 @@ place, where they read as flags nobody raised. `generate`, `promote` and
 the gates refuse a suite that has one and say to rename it. (The name
 follows the configured flagged-directory name.)
 
+### What a case may be named
+
+A case is named by its input file's path below `input/`. Spaces, Unicode,
+a leading dash and punctuation are all fine. A name may not contain a
+control character — a newline, tab or carriage return — because the name is
+written on one line of the artifact's signed metadata; einmo stops and
+names the file. Nor may it be absolute or contain a `..` component.
+
 ### A stamp's name and what it signs
 
 A stage stamp (`stage:output`, `stage:checked`, `stage:verified`, …) signs
@@ -2194,6 +2202,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (32)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"What a case may be named".
 
 **Date**: 2026-12-28 (31)
 **Updated By**: Claude Code (Fable 5.2)
