@@ -318,8 +318,14 @@ einmo: about to sign 2 case(s) for verified in . — 1 new, 1 replacing a differ
   b.txt  (new)
 ```
 
-The first 20 cases are listed. The same list is available to a program as
+The first 20 cases are listed. A case whose result records an evaluator
+error (`input-error`, `output-error`) is named again in a second list: such
+a result can be exactly what is meant to be verified, but nobody should
+sign one unknowingly. The same information is available to a program as
 `EinmoSuite::promotion_preview`, which signs nothing.
+
+`promote`, `flag` and `retract` also print a note when a review session is
+live on the suite they are about to change.
 
 ### What a reviewer is shown cannot drive the terminal
 
@@ -2257,6 +2263,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (42)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Signing for `verified` says first what it will sign" — the
+evaluator-error list and the live-review-session note.
 
 **Date**: 2026-12-28 (41)
 **Updated By**: Claude Code (Fable 5.2)

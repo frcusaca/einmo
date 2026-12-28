@@ -725,7 +725,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
 fn attestation_preview(
     work_dir: &Path,
     from: Stage,
-    preview: &[(EinmoId, crate::PromotionEffect)],
+    preview: &[(EinmoId, crate::PromotionEffect, crate::Status)],
 ) -> String {
     use crate::PromotionEffect::{New, Replaces, SameContent};
     use std::fmt::Write as _;
@@ -733,7 +733,7 @@ fn attestation_preview(
     let count = |wanted| {
         preview
             .iter()
-            .filter(|(_, effect)| *effect == wanted)
+            .filter(|(_, effect, _)| *effect == wanted)
             .count()
     };
     let mut out = String::new();
@@ -755,7 +755,7 @@ fn attestation_preview(
         count(Replaces),
         count(SameContent),
     );
-    for (id, effect) in preview.iter().take(SHOWN) {
+    for (id, effect, _) in preview.iter().take(SHOWN) {
         let what = match effect {
             New => "new",
             Replaces => "REPLACES a different verified result",
@@ -770,6 +770,25 @@ fn attestation_preview(
             preview.len() - SHOWN,
             work_dir.display()
         );
+    }
+    // A result that records an evaluator error can be exactly what is
+    // meant to be verified — but nobody should sign one without knowing.
+    let errors: Vec<_> = preview
+        .iter()
+        .filter(|(_, _, status)| *status != crate::Status::Normal)
+        .collect();
+    if !errors.is_empty() {
+        let _ = writeln!(
+            out,
+            "einmo: {} of them record an evaluator error, not a normal result:",
+            errors.len()
+        );
+        for (id, _, status) in errors.iter().take(SHOWN) {
+            let _ = writeln!(out, "  {id}  ({status})");
+        }
+        if errors.len() > SHOWN {
+            let _ = writeln!(out, "  … and {} more", errors.len() - SHOWN);
+        }
     }
     out
 }
@@ -2338,9 +2357,9 @@ mod tests {
             Path::new("suite"),
             Stage::Checked,
             &[
-                (id("a.foo"), New),
-                (id("b.foo"), Replaces),
-                (id("c.foo"), SameContent),
+                (id("a.foo"), New, crate::Status::Normal),
+                (id("b.foo"), Replaces, crate::Status::InputError),
+                (id("c.foo"), SameContent, crate::Status::Normal),
             ],
         );
         assert!(
@@ -2351,14 +2370,21 @@ mod tests {
         assert!(text.contains("  a.foo  (new)\n"), "{text}");
         assert!(text.contains("  b.foo  (REPLACES a different verified result)\n"));
         assert!(text.contains("  c.foo  (same content)\n"));
+        // A result that records an evaluator error is pointed out.
+        assert!(
+            text.contains("1 of them record an evaluator error"),
+            "{text}"
+        );
+        assert!(text.contains("  b.foo  (input-error)\n"), "{text}");
 
         let many: Vec<_> = (0..25)
-            .map(|n| (id(&format!("n{n:02}.foo")), New))
+            .map(|n| (id(&format!("n{n:02}.foo")), New, crate::Status::Normal))
             .collect();
         let text = attestation_preview(Path::new("suite"), Stage::Checked, &many);
         assert!(text.contains("  n19.foo"), "{text}");
         assert!(!text.contains("  n20.foo"), "{text}");
         assert!(text.contains("… and 5 more"), "{text}");
+        assert!(!text.contains("evaluator error"), "{text}");
 
         let none = attestation_preview(Path::new("suite"), Stage::Checked, &[]);
         assert!(none.contains("nothing at checked to sign"), "{none}");

@@ -116,7 +116,9 @@ impl<S: EinmoStorage> EinmoSuite<S> {
     }
 
     /// What [`Self::promote`] would sign from `from` to `to`, case by case,
-    /// in id order — nothing is signed or written. A reviewer is shown
+    /// in id order, with the status each result records (an evaluator
+    /// error can be a baselined result, and the signer should know it is
+    /// one) — nothing is signed or written. A reviewer is shown
     /// this before being asked for a passphrase: a signature given without
     /// knowing what it covers attests to nothing.
     ///
@@ -129,7 +131,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
         to: Stage,
         filter: Option<&str>,
         ids: Option<&[EinmoId]>,
-    ) -> Result<Vec<(EinmoId, PromotionEffect)>> {
+    ) -> Result<Vec<(EinmoId, PromotionEffect, crate::format::Status)>> {
         let mut preview = Vec::new();
         for case in self.select(filter, ids) {
             let Some(source) = case.read(ArtifactLocation::Stage(from))? else {
@@ -153,7 +155,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
                 // is there now is replaced.
                 _ => PromotionEffect::Replaces,
             };
-            preview.push((case.id().clone(), effect));
+            preview.push((case.id().clone(), effect, source.metadata().status));
         }
         Ok(preview)
     }
@@ -440,6 +442,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    use crate::Status;
     use crate::collation::Collation;
     use crate::config::TestConfig;
     use crate::einmo_suite::ValidationLevel;
@@ -573,15 +576,18 @@ mod tests {
         assert_eq!(
             preview,
             vec![
-                (id("a.foo"), PromotionEffect::New),
-                (id("b.foo"), PromotionEffect::Replaces),
-                (id("c.foo"), PromotionEffect::SameContent),
+                (id("a.foo"), PromotionEffect::New, Status::Normal),
+                (id("b.foo"), PromotionEffect::Replaces, Status::Normal),
+                (id("c.foo"), PromotionEffect::SameContent, Status::Normal),
             ]
         );
         let only_b = suite
             .promotion_preview(Stage::Checked, Stage::Verified, None, Some(&[id("b.foo")]))
             .unwrap();
-        assert_eq!(only_b, vec![(id("b.foo"), PromotionEffect::Replaces)]);
+        assert_eq!(
+            only_b,
+            vec![(id("b.foo"), PromotionEffect::Replaces, Status::Normal)]
+        );
         assert!(
             suite
                 .storage()
