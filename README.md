@@ -203,6 +203,15 @@ A stage directory may itself be a link (pointing `generated/` at a scratch
 disk, say): that is your arrangement, not the suite's. Einmo still *reads*
 through links; what it reads must verify like anything else.
 
+### An artifact filed under another case's name
+
+Every artifact carries the name of its case in its signed metadata (`test:`).
+A gate fails with `filed-under-another-name` when an artifact sits at one
+case's path but was signed as another. Without this, copying a reviewed
+case's artifact over an unreviewed one in every stage would pass: each pair
+of stages still matches, and every signature is genuine — for the other
+case.
+
 ### An artifact written by a newer einmo
 
 The first line of every artifact declares its format version (`#einmo 1 …`).
@@ -2061,6 +2070,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (18)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"An artifact filed under another case's name"
+(`filed-under-another-name`).
 
 **Date**: 2026-12-28 (17)
 **Updated By**: Claude Code (Fable 5.2)

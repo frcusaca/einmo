@@ -343,6 +343,14 @@ pub enum Problem {
         stamp: String,
         pubkey: String,
     },
+    /// An artifact sits at one case's path but its signed `test:` names
+    /// another: a signed artifact was copied or moved over this case. Every
+    /// signature on it is genuine — for the other case.
+    FiledUnderAnotherName {
+        stage: Stage,
+        path: PathBuf,
+        signed_as: String,
+    },
     /// A configured key prefix is too weak to name a key
     /// ([`crate::config::key_prefix_weakness`]): anyone can generate keys
     /// until one matches it. The gate that relies on the setting fails.
@@ -398,6 +406,7 @@ impl Problem {
             Problem::WeakKeyPrefix { .. } => "weak-key-prefix",
             Problem::ReviewerKeyBelowVerified { .. } => "reviewer-key-below-verified",
             Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
+            Problem::FiledUnderAnotherName { .. } => "filed-under-another-name",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
@@ -444,6 +453,11 @@ impl Problem {
                 Stage::Checked => ValidationLevel::Checked,
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
             },
+            Problem::FiledUnderAnotherName { stage, .. } => match stage {
+                Stage::Verified => ValidationLevel::Verified,
+                Stage::Checked => ValidationLevel::Checked,
+                Stage::Generated | Stage::Output => ValidationLevel::Output,
+            },
             Problem::MissingIdentifiedChecker { .. } | Problem::ReviewerKeyBelowVerified { .. } => {
                 ValidationLevel::Checked
             }
@@ -481,6 +495,7 @@ impl Problem {
             | Problem::PubliclyKnownKeyAttested { path, .. }
             | Problem::MissingIdentifiedChecker { path, .. }
             | Problem::ReviewerKeyBelowVerified { path, .. }
+            | Problem::FiledUnderAnotherName { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -514,6 +529,10 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::FiledUnderAnotherName { .. } => {
+                "this is another case's artifact: restore this case's own from version control, \
+                 or delete it and regenerate and review the case"
             }
             Problem::ReviewerKeyBelowVerified { .. } => {
                 "treat the reviewer's key as exposed to re-labelling for this content: retract \
@@ -622,6 +641,17 @@ impl std::fmt::Display for Problem {
             } => write!(
                 f,
                 "{}/{}: signature invalid: {detail}",
+                stage.dir_name(),
+                path.display()
+            ),
+            Problem::FiledUnderAnotherName {
+                stage,
+                path,
+                signed_as,
+            } => write!(
+                f,
+                "{}/{}: this artifact was signed as the case `{signed_as}`, not as the case \
+                 this path names",
                 stage.dir_name(),
                 path.display()
             ),
@@ -1131,7 +1161,39 @@ impl EinmoTestRunner {
                 });
             }
         }
+        out.extend(self.misfiled_problems(left)?);
+        out.extend(self.misfiled_problems(right)?);
         out.sort_by(|x, y| x.path().cmp(&y.path()));
+        Ok(out)
+    }
+
+    /// Does every artifact in `stage` carry, in its signed metadata, the
+    /// name of the case whose path it sits at?
+    ///
+    /// Comparing two stages cannot see this: copy one case's artifact over
+    /// another's in BOTH stages and the pair still matches, with every
+    /// signature genuine.
+    fn misfiled_problems(&self, stage: Stage) -> Result<Vec<Problem>> {
+        let dir = self.config.stage_dir(stage);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
+        let spelled = |name: &str| name.replace('\\', "/");
+        let mut out = Vec::new();
+        for rel in present {
+            let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
+                continue; // reported by the stage-pair check
+            };
+            let at = rel.to_string_lossy();
+            let expected = at.strip_suffix(".einmo").unwrap_or(&at);
+            let signed_as = &file.metadata().test;
+            if spelled(signed_as) != spelled(expected) {
+                out.push(Problem::FiledUnderAnotherName {
+                    stage,
+                    path: rel,
+                    signed_as: signed_as.clone(),
+                });
+            }
+        }
         Ok(out)
     }
 
@@ -2543,6 +2605,30 @@ mod tests {
                 .iter()
                 .all(|p| p.to_string().contains("b.foo.einmo")),
             "{problems:?}"
+        );
+    }
+
+    /// The same copy made at EVERY committed stage leaves each pair of
+    /// stages identical and every signature genuine. Only the signed case
+    /// name gives it away.
+    #[test]
+    fn an_attested_artifact_copied_over_another_case_at_every_stage_fails_the_gates() {
+        let (_tmp, config) = one_attested_one_not();
+        for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
+            let dir = config.stage_dir(stage);
+            std::fs::copy(dir.join("a.foo.einmo"), dir.join("b.foo.einmo")).unwrap();
+        }
+        let problems = verified_problems(&config);
+        assert_eq!(
+            kinds(&problems),
+            ["filed-under-another-name", "filed-under-another-name"]
+        );
+        assert!(
+            problems[0]
+                .to_string()
+                .contains("signed as the case `a.foo`"),
+            "{}",
+            problems[0]
         );
     }
 
