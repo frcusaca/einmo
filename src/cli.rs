@@ -1131,6 +1131,7 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
         (true, Some(command)) => {
             let evaluator = CommandEvaluator {
                 command: command.clone(),
+                limit: config.duration_limit(),
             };
             crate::einmo_suite::EinmoTestRunner::new(config.clone()).evaluate_all(&evaluator)?;
         }
@@ -1909,14 +1910,34 @@ fn prompt_tty() -> Result<String> {
 
 struct CommandEvaluator {
     command: String,
+    /// The per-case time limit, if one is set. The evaluator — and
+    /// everything it started — is killed when it is reached: otherwise the
+    /// limit could only label a slow case after it finished, and one that
+    /// never finishes would hold the whole run.
+    limit: Option<std::time::Duration>,
+}
+
+/// Kill every process in the group `pgid`. Asked of the system's `kill`:
+/// the standard library can signal only the one child it started, and the
+/// shell's own children hold the output pipe open.
+fn kill_process_group(pgid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pgid}")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 impl crate::einmo_suite::Evaluator for CommandEvaluator {
     fn evaluate(&self, source: &str) -> std::result::Result<Vec<String>, String> {
         use std::io::Write;
+        use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
         let mut child = std::process::Command::new("sh")
             .arg("-c")
             .arg(&self.command)
+            // Its own process group, so that a time limit can end the
+            // shell and whatever the shell started together.
+            .process_group(0)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -1927,7 +1948,20 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
         // answers as it reads (`cat`) fills its output pipe, stops reading,
         // and einmo — still writing — waits on it forever.
         let stdin = child.stdin.take();
+        let pgid = child.id();
+        let (finished, wait_for_finish) = std::sync::mpsc::channel::<()>();
+        let timed_out = std::sync::atomic::AtomicBool::new(false);
         let (output, written) = std::thread::scope(|scope| {
+            if let Some(limit) = self.limit {
+                let timed_out = &timed_out;
+                scope.spawn(move || {
+                    use std::sync::mpsc::RecvTimeoutError::Timeout;
+                    if wait_for_finish.recv_timeout(limit) == Err(Timeout) {
+                        timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
+                        kill_process_group(pgid);
+                    }
+                });
+            }
             let writer = scope.spawn(move || match stdin {
                 // Dropping `stdin` at the end of this arm closes the pipe,
                 // which is what tells the evaluator its input has ended.
@@ -1935,8 +1969,16 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
                 None => Ok(()),
             });
             let output = child.wait_with_output();
+            // Ends the watchdog's wait, whether or not it is running.
+            drop(finished);
             (output, writer.join())
         });
+        if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(format!(
+                "evaluator stopped by einmo after reaching the time limit of {}s",
+                self.limit.unwrap_or_default().as_secs()
+            ));
+        }
         let output = output.map_err(|e| format!("evaluator command failed: {e}"))?;
         match written {
             // An evaluator may stop reading, or never read: that is its
@@ -1948,11 +1990,14 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
         }
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "evaluator exited {}: {}",
-                output.status.code().unwrap_or(-1),
-                stderr.trim()
-            ));
+            // No exit code means a signal ended it: say which, not "-1".
+            return Err(match (output.status.code(), output.status.signal()) {
+                (Some(code), _) => format!("evaluator exited {code}: {}", stderr.trim()),
+                (None, Some(signal)) => {
+                    format!("evaluator was killed by signal {signal}: {}", stderr.trim())
+                }
+                (None, None) => format!("evaluator ended abnormally: {}", stderr.trim()),
+            });
         }
         // Never repaired: replacing a byte that is not text with `�` would
         // sign something the program did not write, and make two different
@@ -1988,6 +2033,7 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
     let suite = crate::einmo_suite::EinmoTestRunner::new(config);
     let evaluator = CommandEvaluator {
         command: args.command,
+        limit: suite.config().duration_limit(),
     };
 
     let inputs = crate::stage::walk_input_tree(
@@ -2124,6 +2170,7 @@ mod tests {
         runner
             .evaluate_all(&CommandEvaluator {
                 command: "cat".to_string(),
+                limit: None,
             })
             .unwrap();
         let cmp = crate::compare::compare(
@@ -2196,6 +2243,7 @@ mod tests {
         // Succeeds on "fine", exits 1 on anything else.
         let evaluator = CommandEvaluator {
             command: "grep fine".to_string(),
+            limit: None,
         };
         for single in [false, true] {
             let results = if single {
@@ -2431,6 +2479,7 @@ mod tests {
         use crate::einmo_suite::Evaluator as _;
         let bad = CommandEvaluator {
             command: "printf 'out \\377 byte\\n'".to_string(),
+            limit: None,
         };
         let error = bad.evaluate("").unwrap_err();
         assert!(error.contains("not valid UTF-8"), "{error}");
@@ -2438,6 +2487,7 @@ mod tests {
 
         let fine = CommandEvaluator {
             command: "printf 'caf\\303\\251 \\342\\234\\223\\n'".to_string(),
+            limit: None,
         };
         assert_eq!(fine.evaluate("").unwrap(), ["café ✓\n"]);
     }
@@ -2453,18 +2503,55 @@ mod tests {
 
         let echo = CommandEvaluator {
             command: "cat".to_string(),
+            limit: None,
         };
         assert_eq!(echo.evaluate(&large).unwrap(), std::slice::from_ref(&large));
 
         let deaf = CommandEvaluator {
             command: "echo heard nothing".to_string(),
+            limit: None,
         };
         assert_eq!(deaf.evaluate(&large).unwrap(), ["heard nothing\n"]);
 
         let early = CommandEvaluator {
             command: "head -n 1".to_string(),
+            limit: None,
         };
         assert_eq!(early.evaluate(&large).unwrap(), ["0\n"]);
+    }
+
+    /// A time limit ends an evaluator that reaches it — and whatever the
+    /// evaluator started — instead of waiting for it; and an evaluator a
+    /// signal ended is reported as that, not as "exited -1".
+    #[test]
+    fn the_time_limit_stops_an_evaluator_and_a_signal_is_named() {
+        use crate::einmo_suite::Evaluator as _;
+        let started = std::time::Instant::now();
+        let hung = CommandEvaluator {
+            // The shell starts a child and waits: both must go.
+            command: "sleep 30; echo late".to_string(),
+            limit: Some(std::time::Duration::from_secs(1)),
+        };
+        let error = hung.evaluate("x").unwrap_err();
+        assert!(error.contains("time limit of 1s"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(15),
+            "it was stopped, not waited for: {:?}",
+            started.elapsed()
+        );
+
+        let quick = CommandEvaluator {
+            command: "cat".to_string(),
+            limit: Some(std::time::Duration::from_secs(30)),
+        };
+        assert_eq!(quick.evaluate("in time\n").unwrap(), ["in time\n"]);
+
+        let killed = CommandEvaluator {
+            command: "kill -9 $$".to_string(),
+            limit: None,
+        };
+        let error = killed.evaluate("x").unwrap_err();
+        assert!(error.contains("killed by signal 9"), "{error}");
     }
 
     // ---- compare --diff: showing the reviewer what changed ----

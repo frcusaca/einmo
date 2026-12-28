@@ -784,6 +784,13 @@ section. A non-zero exit is recorded in that case's artifact as an
 `!` instead of `✓` and counts it in its last line. The artifact is still
 written — an error can be the behaviour you mean to baseline.
 
+When a per-case time limit is set (`[suite] duration_limit`, or
+`EINMO_DURATION_LIMIT`), a `--command` evaluator that reaches it is stopped,
+together with anything it started, and the case is recorded as having
+exceeded the limit. An evaluator written in Rust against the `Evaluator`
+trait runs inside einmo and cannot be interrupted: there the limit only
+labels a case after it returns.
+
 einmo records text. Output that is not valid UTF-8 is recorded as an error
 for that case, naming the offset of the first bad byte; einmo never replaces
 bytes to make output readable, because it would then sign something the
@@ -2271,6 +2278,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (45)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Testing any program from the command line" — the time limit
+stops a `--command` evaluator.
 
 **Date**: 2026-12-28 (44)
 **Updated By**: Claude Code (Fable 5.2)
