@@ -935,7 +935,7 @@ async fn guard_execute_passphrase(
 }
 
 /// Build the TCP-served variant of [`router`]: the identical route table,
-/// wrapped in [`tcp_guard`] (`EIMP-1` §S.7). UDS callers never pay for or
+/// wrapped in `tcp_guard` (`EIMP-1` §S.7). UDS callers never pay for or
 /// see this layer — only [`serve_tcp`]'s caller opts into it.
 pub fn router_tcp(
     state: Arc<AppState>,

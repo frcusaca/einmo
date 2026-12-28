@@ -7,11 +7,14 @@
 //! byte-joined in manifest order and hashed. Because it is additive, no
 //! existing `.einmo` signature is invalidated.
 //!
-//! **Scope for this EIMP: crypto core + tests only (§S.11's own boundary).**
-//! `CorpusSigner` is proven here as a self-contained object — it is NOT held
-//! by `EinmoReview` and NOT called from the live promotion flow yet; `sign`
-//! writes `.section.sig` only where a caller (today: tests, over tempdir
-//! fixtures) explicitly asks it to. Single-threaded byte-join: `EIMP-5`
+//! **What a `.section.sig` is, and is not (`EIMP-41`).** It is stage-specific
+//! evidence: it covers one stage's ordered case identifiers and complete
+//! artifact bytes. It contains no gate outcomes, carries no expected-signer
+//! policy, and is not consumed by `einmo verify` or its reports — so it is
+//! not a suite verdict, and its absence is not a failed gate.
+//! `EinmoSuite::update_corpus_signature` is the one storage-integrated
+//! caller; nothing in the promotion flow writes it. Single-threaded
+//! byte-join: `EIMP-5`
 //! restructures the digest around a Merkle tree and parallelizes the read,
 //! measured against what ships here as the correctness/performance
 //! baseline.

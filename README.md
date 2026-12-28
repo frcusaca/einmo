@@ -9,18 +9,20 @@ generated output is a **signed artifact** and promotion between review stages
 is a **deliberate, attributable act** -- never an automated accept.
 
 The genre goes by several names (see below). Whatever you call it, the
-universal lifecycle is the same: a machine generates output, a human reviews
-the diff, and the reviewed output becomes the baseline that future runs are
+universal lifecycle is the same: a machine generates output, someone reviews
+the diff, and the accepted output becomes the baseline that future runs are
 checked against. Einmo's contribution is to make each step of that lifecycle
-**cryptographically attested** and **separately inspectable**, so that an
-auditor can tell who produced a baseline, who reviewed it, and whether the
-reviewer was a human or a machine.
+**cryptographically signed** and **separately inspectable**, so that an
+auditor can tell which key accepted a baseline, which key reviewed it, and
+whether the final attestation was made by the well-known computer key. A valid
+signature identifies a public key and the bytes it covers — what that
+establishes about people, and what it does not, is stated exactly in
+[Current integrity claims and boundaries](#current-integrity-claims-and-boundaries).
 
 ### What einmo adds
 
-- **Three-stage promotion pipeline**: the output stage, the checked stage,
-  and the verified stage. Each stage is a directory; each promotion appends
-  a signed stamp. Each stage also carries its own nested `flagged/` sink for
+- **Four-stage promotion pipeline**: generated, output, checked, and
+  verified. Each stage is a directory; each promotion appends a signed stamp. Each stage also carries its own nested `flagged/` sink for
   artifacts set aside pending reviewer action.
 - **Ed25519 + Argon2id signing**: every `.einmo` file carries a tamper-evident
   stamp chain. No surveyed framework signs its snapshots.
@@ -79,7 +81,7 @@ the FOOP-92 research appendices) surveys the landscape:
 einmo fills. insta comes closest with its two-state `.snap` / `.snap.new`
 model and `cargo insta review` TUI, and has even added [non-interactive review
 for LLMs/CI](https://github.com/mitsuhiko/insta/pull/815) -- but there is no
-signing, no human-vs-machine key distinction, and no separation between "I
+signing, no human-vs-computer key distinction, and no separation between "I
 reviewed this" and "I promoted this."
 
 For projects where a signed, auditable promotion chain is not needed, insta
@@ -88,12 +90,14 @@ matters.
 
 ## The Four Stages
 
+<!-- eimp41:stage-order generated,output,checked,verified -->
+
 | Stage | Directory | Committed | What it holds | Who writes it |
 |---|---|---|---|---|
 | **The generation stage** | `generated/` | **no** — gitignored | Fresh results, signed by the runner. The work file. | `einmo generate` |
 | **The output stage** | `output/` | yes | The accepted baseline: it ran, and the output looks reasonable | `einmo promote generated to output` |
 | **The checked stage** | `checked/` | yes | Reviewed outputs (AI or human promoted) | `einmo promote output to checked` |
-| **The verified stage** | `verified/` | yes | Human-signed (passphrase required) | `einmo promote checked to verified` |
+| **The verified stage** | `verified/` | yes | Attested: signed under a reviewer's own passphrase, never the computer key | `einmo promote checked to verified` |
 
 `generated/` is a stage in every respect the others are — signed artifacts,
 verify-on-inspect, its own nested `flagged/` sink, promotion into the next
@@ -121,7 +125,8 @@ commit `output/`.
 
 **Your suite passes when all three gates pass.** That's the whole claim, and
 it is worth understanding what it is built out of, because a red gate tells
-you not just *that* something is wrong but *where*.
+you not just *that* something is wrong but *where* — and because a green gate
+establishes exactly what is listed below and nothing beyond it.
 
 Results move through four stages, one step at a time:
 
@@ -137,13 +142,50 @@ checks exactly one arrow:
 |---|---|---|
 | `--level output` | `generated` ↔ `output` | the code still produces the baseline you committed |
 | `--level checked` | `output` ↔ `checked` | that baseline is what somebody reviewed |
-| `--level verified` | `checked` ↔ `verified` | what they reviewed is what a human signed |
+| `--level verified` | `checked` ↔ `verified` | what they reviewed is what was attested, by a key that is not the computer key (and is your reviewer's, if you configured one) |
 
 Three gates instead of one, for two reasons. A red gate **names the link that
 broke** — "the code changed" and "the review is stale" are different problems
 with different fixes. And only the first gate needs to run your code at all;
 the other two are file comparisons, so you can verify a signed release against
 its reviewed baseline with nothing but the files and the keys.
+
+### Current integrity claims and boundaries
+
+This is the authoritative statement of what einmo's evidence establishes
+today (`EIMP-41`). Each line is backed by a test; the last column is as much a
+part of the claim as the first.
+
+| Evidence | What it establishes | What it does not establish |
+|---|---|---|
+| A `.einmo` file that verifies | The recorded public keys signed the byte ranges the format defines. Any change to the metadata or body breaks the chain. | Who holds those keys. The compiled key and the empty-passphrase key are public, so a valid file can be built offline. |
+| A `generated/` artifact | `einmo generate` ran the evaluator on this input and wrote a self-verifying result. | That the result is committed, reasonable, or reviewed. The `producer` fields are the generator's own report of the checkout, not independent proof of it. |
+| Green `--level output` | Running the code *now* reproduces the committed baseline: `generated` ↔ `output` agree in the compared sections, and both verify. | Semantic or stylistic correctness. Promotion to `output` accepts a *reasonable* baseline; it is not a review. |
+| Green `--level checked` | The baseline is what was reviewed: `output` ↔ `checked` agree, and both verify. | Who reviewed. A `stage:checked` stamp from any key — including the computer key — satisfies this gate. |
+| Green `--level verified` | `checked` ↔ `verified` agree and verify; **every** verified artifact carries at least one `stage:verified` stamp; **none** of those stamps, in any position, is the well-known empty-passphrase key; and, when a reviewer key is configured, at least one of them matches it. | See below. |
+
+What a green verified gate means depends on whether you configured a reviewer:
+
+- **With `with_reviewer_key_prefix` set**, the gate names a key: a valid
+  signature from anyone else fails. This is the configuration to use when the
+  claim you need is "*our reviewer* attested".
+- **Without it**, the gate has excluded the computer key. It has not established
+  that a particular person, or any person, signed — only that someone used a
+  passphrase other than the empty one. The passphrase check on promotion (a
+  compression score against the existing verified corpus, which must be
+  positive) rejects passphrases that add nothing new; it is not an entropy
+  estimate or an identity test.
+
+Two further boundaries:
+
+- A stage's optional `.section.sig` (SLH-DSA) signs that stage's ordered case
+  identifiers and complete artifact bytes. It contains no affirmative gate
+  outcomes, has no expected-signer policy, and is not consumed by
+  `einmo verify`. Its absence means "no section signature", not a failed gate.
+- Stage signatures and section signatures do not by themselves establish Git
+  retention, a source repository or commit, a clean working tree, dependency
+  or evaluator identity, CI or release approval, or crash durability. A system
+  that consumes einmo's evidence states and enforces its own policy for those.
 
 ### Generate passes when your code ran
 
@@ -250,7 +292,7 @@ It also **does not re-check** the generated↔output link. That is the output
 gate's job, and duplicating it here would only tell you twice about the same
 failure.
 
-### Verified passes when a human signed it
+### Verified passes when a reviewer attested
 
 ```bash
 einmo verify my_suite --level verified
@@ -259,17 +301,23 @@ einmo verify my_suite --level verified
 Again the same conjunction, for `checked/` ↔ `verified/`, with signatures now
 including `stage:verified`. It runs nothing and writes nothing.
 
-It adds two checks about **who** signed, not just whether the signature is
-valid:
+It adds three checks about **who** signed, not just whether the signature is
+valid. They apply to every `stage:verified` stamp on every artifact, in any
+order — co-signatures accumulate, and one bad stamp is not hidden by a good
+one:
 
-- The `stage:verified` signature must carry your **configured reviewer's key**.
-  A perfectly valid signature from the wrong person fails.
-- It must **not** carry the well-known empty-passphrase key.
+- There must **be** a `stage:verified` stamp. A file placed in `verified/`
+  without one fails.
+- **None** of them may be the well-known empty-passphrase key.
+- If you configured a reviewer key (`with_reviewer_key_prefix`), **at least
+  one** must match it. A perfectly valid signature from the wrong key fails.
 
-That second check exists because an automated agent that pipes an empty
+The second check exists because an automated agent that pipes an empty
 passphrase produces a predictable, well-known key. Einmo derives that key
-itself and looks for it, so an agent cannot quietly stand in for the human
-whose attestation the verified stage exists to record.
+itself and looks for it, so an agent cannot quietly stand in for the reviewer
+whose attestation the verified stage exists to record. What the gate does and
+does not establish about that reviewer is stated in
+[Current integrity claims and boundaries](#current-integrity-claims-and-boundaries).
 
 ### When a gate goes red
 
@@ -336,6 +384,7 @@ rewrites it on every run, which is exactly why it must not be committed.
 
 ### Write the test
 
+<!-- compile-checked: quickstart -->
 ```rust
 use einmo::{
     EinmoTestRunner, Evaluator, FailurePolicy, TestConfig, ValidationLevel,
@@ -580,13 +629,19 @@ Content integrity comes solely from the stage-key stamps, which cover every
 prior byte. A promotion appends exactly one destination-stage stamp and never
 touches existing stamps.
 
-**Emergent human-attestation**: the `verified` stage is deliberately
+**Reviewer attestation**: the `verified` stage is deliberately
 unconfigured by default (its passphrase is `None`), so the cascade falls
 through to an interactive prompt. An AI that pipes `--passphrase ""` instead
 gets the well-known computer key. Einmo detects this post-hoc: the promotion
 report flags `non_human: true` whenever a `stage:verified` stamp is produced
-by the empty-passphrase key, and the CLI prints a warning.
-Additionally, when a human attests to a promotion to `verified`, a passphrase quality check is performed. The effectiveness of the passphrase is scored relative to the existing verified corpus, ensuring a minimum level of uniqueness.
+by the empty-passphrase key, and the CLI prints a warning. The promotion is
+not refused — the `--level verified` gate is what rejects it.
+
+When a non-empty passphrase signs a promotion to `verified`, einmo also scores
+it against the existing verified corpus: the passphrase must make the
+compressed corpus larger, or the promotion is refused. This rejects a
+passphrase that is already present in the reviewed material. It is not an
+entropy estimate, an identity proof, or a test that the signer is human.
 
 Keys are derived deterministically from a passphrase via Argon2id. The
 Argon2id parameters are pinned constants (m=19456 KiB, t=2, p=1, matching the
@@ -748,6 +803,11 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo confirm-signatures <path> <prefix>` | Report which files carry a stamp whose pubkey starts with the prefix. |
 | `einmo show <file>` | Print an envelope's metadata and stamp chain summary. |
 | `einmo self-check` | Compute the SHA-256 of the running binary (self-attestation). |
+
+<!-- eimp41:legal-transitions generated>output,output>checked,checked>verified -->
+
+The legal promotions are checked against the executable transition graph by a
+test, so this list cannot drift from what `promote` enforces.
 
 Every subcommand accepts `--json` for machine-readable output. `promote` and
 `flag` accept `--filter <glob>` to restrict the operation to matching input
@@ -1013,12 +1073,15 @@ ELOOP from a symlink cycle propagates as an error.
 
 ## The `TestConfig` API
 
-`TestConfig` is constructed via `new(work_dir)` or `default_for(work_dir)` and
-refined with builder-style methods:
+`TestConfig` is constructed via `new(work_dir, level)` and refined with
+builder-style methods. The level is required: only the suite's author knows
+which gate an unpopulated stage should fail.
 
 | Method | Effect |
 |---|---|
-| `new(work_dir)` / `default_for(work_dir)` | Create a config with all defaults for the given work directory. |
+| `new(work_dir, level)` | Create a config for the work directory, validating at the given `ValidationLevel`. |
+| `with_validation_level(level)` | Select a different gate for an existing config. |
+| `with_reviewer_key_prefix(hex)` | Name the reviewer key the verified gate requires. |
 | `require_correspondence(a, b)` | Add a required stage pair checked after `evaluate_all`. |
 | `with_separator(sep)` | Set a custom section separator. |
 | `foolish_separator()` | Use `!!\n` (a Foolish line comment) as the separator. |
@@ -1038,7 +1101,7 @@ Accessors (`work_dir()`, `input_path()`, `stage_dir(stage)`, `separator()`,
 `encoding()`, `suite_name()`, etc.) are all `#[must_use]`.
 
 Defaults: `input/` input dir, standard stage dirs
-(`output`/`checked`/`flagged`/`verified`), `①\n` separator, `InputOutput`
+(`generated`/`output`/`checked`/`verified`, each with a nested `flagged/`), `①\n` separator, `InputOutput`
 matching, empty-passphrase for `output` and `checked` stages, `verified`
 unset (prompts interactively), `++` dependent separator, 2000-char diff
 limit, 64-deep walk limit.
@@ -1050,14 +1113,18 @@ or a specific OUTPUT chunk, producing a derived section stored alongside the
 body. Einmo stays language-agnostic: it never parses body content, it just
 applies the function and stores the result.
 
+<!-- compile-checked: perspectives -->
 ```rust
-use einmo::{Perspective, PerspectiveOf};
+use einmo::{Perspective, PerspectiveOf, TestConfig, ValidationLevel};
 
-let shout = Perspective {
-    name: "shout",
-    of: PerspectiveOf::Input,
-    extract: |s| s.to_uppercase(),
-};
+fn config_with_a_perspective() -> TestConfig {
+    let shout = Perspective {
+        name: "shout",
+        of: PerspectiveOf::Input,
+        extract: |s| s.to_uppercase(),
+    };
+    TestConfig::new("tests/my_suite", ValidationLevel::Output).with_perspectives(vec![shout])
+}
 ```
 
 `PerspectiveOf::Input` derives from the INPUT body. `PerspectiveOf::Output(i)`
@@ -1065,19 +1132,10 @@ derives from the `i`-th OUTPUT chunk. Perspectives are registered via
 `TestConfig::with_perspectives(vec![...])` and emitted automatically during
 `evaluate` and `evaluate_all`.
 
-The **Charmer** plugin (in zweimomo) is a reference perspective.
-`zweimomo::aspects::aspects_perspective()` wraps `compute_aspects`, which
-reports four metrics from the primary output chunk:
-
-```
-encoding: ascii
-lines: 1
-chars: 1
-alnum: 1
-```
-
-The core `compute_aspects` function has zero einmo dependency. You can copy
-it into any project and call it directly.
+The Foolish project's original `zweimomo` carries a reference perspective,
+**Charmer**, which reports four metrics from the primary output chunk
+(encoding, lines, characters, alphanumerics). It was not ported with this
+repository's `zweimomo`, which registers no perspectives.
 
 ## Error Handling
 
@@ -1216,62 +1274,69 @@ INPUT:
 
 ### After: the einmo test
 
-The refactored test creates an einmo `EinmoSuite` over the same input
-directory, uses an `Evaluator` adapter around `UbcaEvaluator`, and enforces
-the `output == checked` correspondence gate:
+The refactored test drives an einmo `EinmoTestRunner` over the same input
+directory, uses an `Evaluator` adapter around `UbcaEvaluator`, and asserts the
+two gates a development suite cares about:
 
+<!-- compile-checked: migration_after -->
 ```rust
 // foolish-ubca/src/ubca_snapshot_tester.rs (AFTER)
 
 use std::path::PathBuf;
-use einmo::{EinmoSuite, Evaluator, Stage, TestConfig};
+
+use einmo::{
+    EinmoTestRunner, Evaluator, FailurePolicy, TestConfig, ValidationLevel,
+    check_suite_integrity,
+};
 
 fn suite_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("snapshot_tests")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("snapshot_tests")
 }
 
-#[cfg(test)]
-mod approval_tests {
-    use super::*;
+struct UbcaEinmoAdapter;
 
-    struct UbcaEinmoAdapter;
-    impl Evaluator for UbcaEinmoAdapter {
-        fn evaluate(&self, source: &str) -> Result<Vec<String>, String> {
-            let inner = crate::evaluator::UbcaEvaluator;
-            let firs = inner.evaluate(source)?;
-            Ok(firs.iter().map(|fir| {
+impl Evaluator for UbcaEinmoAdapter {
+    fn evaluate(&self, source: &str) -> Result<Vec<String>, String> {
+        let inner = crate::evaluator::UbcaEvaluator;
+        let firs = inner.evaluate(source)?;
+        Ok(firs
+            .iter()
+            .map(|fir| {
                 let fir = foolish_core::clone_steppable(fir);
                 foolish_core::FirSequencer::format(&fir)
-            }).collect())
-        }
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn approval_all() {
+    let config = TestConfig::new(suite_dir(), ValidationLevel::Output);
+
+    // Generate. Every input is evaluated into generated/ (gitignored); no
+    // committed stage is touched.
+    let results = EinmoTestRunner::new(config.clone())
+        .evaluate_all(&UbcaEinmoAdapter)
+        .expect("evaluate_all should not fail at the fs level");
+    assert!(!results.files.is_empty());
+    for file in &results.files {
+        assert!(
+            file.written_and_verified,
+            "{} was not written+verified: {:?}",
+            file.rel_path.display(),
+            file.detail
+        );
     }
 
-    #[test]
-    fn approval_all() {
-        let config = TestConfig::new(suite_dir())
-            .require_correspondence(Stage::Output, Stage::Checked);
-        let suite = EinmoSuite::new(config);
-        let results = suite.evaluate_all(&UbcaEinmoAdapter)
-            .expect("evaluate_all should not fail at the fs level");
-
-        // Every input must have produced a written, self-verifying .einmo.
-        assert!(!results.files.is_empty());
-        for file in &results.files {
-            assert!(
-                file.written_and_verified,
-                "{} was not written+verified: {:?}",
-                file.rel_path.display(),
-                file.detail
-            );
-        }
-
-        // If a checked/ baseline exists, output must match it.
-        assert!(
-            results.all_output_written_and_verified(),
-            "correspondence failures: {:?}",
-            results.correspondence_failures
-        );
+    // Gate. The code still produces the accepted baseline (output), and that
+    // baseline is still what was reviewed (checked).
+    for level in [ValidationLevel::Output, ValidationLevel::Checked] {
+        let integrity = check_suite_integrity(
+            &config.clone().with_validation_level(level),
+            FailurePolicy::FailAtEnd,
+        )
+        .unwrap();
+        assert!(integrity.is_clean(), "{level} gate:\n{}", integrity.report());
     }
 }
 ```
@@ -1280,12 +1345,12 @@ mod approval_tests {
 
 | Aspect | insta (before) | einmo (after) |
 |---|---|---|
-| **Storage** | `approved/*.snap` (flat, module-coupled) | `output/*.einmo` + `checked/*.einmo` (hierarchical, mirrors `input/`) |
+| **Storage** | `approved/*.snap` (flat, module-coupled) | `output/*.einmo` + `checked/*.einmo` (hierarchical, mirrors `input/`), with an uncommitted `generated/` work stage |
 | **Format** | YAML frontmatter + content | Header + metadata + sections + signed JSON stamps |
 | **Signing** | None | Ed25519 append chain (compiled + configured + stage stamps) |
-| **Review** | `cargo insta review` (TUI, review == promotion) | `einmo promote output to checked` (CLI, review and promotion are separate acts) |
-| **CI gate** | `INSTA_UPDATE=no` (env var, easy to miss) | `einmo compare output checked --require-match` (explicit, signed) |
-| **Human attestation** | None | `einmo promote checked to verified --interactive` (passphrase, detects computer key) |
+| **Review** | `cargo insta review` (TUI, review == promotion) | `einmo promote generated to output` accepts a baseline; `einmo promote output to checked` records the review (separate acts, separate signatures) |
+| **CI gate** | `INSTA_UPDATE=no` (env var, easy to miss) | `einmo verify --level output --command …` and `einmo verify --level checked` (explicit, signed, one link each) |
+| **Reviewer attestation** | None | `einmo promote checked to verified --interactive` (the reviewer's own passphrase); `einmo verify --level verified` rejects the computer key and matches a configured reviewer key |
 | **Crash safety** | None (crash leaves no trace) | Catastrophe crumb (signed "TEST IN PROGRESS" file survives) |
 | **Error capture** | `eprintln!` (swallowed) | `status: input-error` / `status: output-error` in the signed `.einmo` |
 
@@ -1303,7 +1368,7 @@ snapshot_tests/
 ├── generated/      # einmo generates here (new); GITIGNORED -- never commit it
 ├── output/         # the accepted baseline (new); output/flagged/ holds set-aside files
 ├── checked/        # promoted baselines (new, replaces approved/); checked/flagged/ holds set-aside files
-└── verified/       # human-signed (new); verified/flagged/ holds set-aside files
+└── verified/       # reviewer-attested (new); verified/flagged/ holds set-aside files
 ```
 
 Add `generated/` to your `.gitignore`. It is the work file: einmo rewrites it
@@ -1323,22 +1388,33 @@ internal type to a human-readable string. For Foolish, this is
 **Step 3: Replace the test function.**
 
 Replace the `insta::Settings` + `assert_snapshot!` loop with
-`EinmoSuite::evaluate_all`. The suite handles discovery, evaluation, signing,
-writing, and re-verification.
+`EinmoTestRunner::evaluate_all` and the two gates. The runner handles
+discovery, evaluation, signing, writing, and re-verification.
 
-**Step 4: Run the test to generate `output/`.**
+**Step 4: Run the test to generate, then accept the first baseline.**
 
 ```bash
 cargo test -p foolish-ubca -- approval_all
 ```
 
-Every input produces `output/<name>.einmo` -- a signed file with the input,
-the evaluator's output, and the stamp chain.
+Every input produces `generated/<name>.einmo` -- a signed file with the
+input, the evaluator's output, and the stamp chain. On this first run the
+output gate is red, because there is no baseline yet. Look at what was
+generated, and accept it:
+
+```bash
+einmo compare generated output snapshot_tests/        # everything is new
+einmo body snapshot_tests/generated/alarm_division_by_zero_in_brane.foo.einmo
+einmo promote generated to output snapshot_tests/     # accept as the baseline
+```
+
+That promotion is the weak claim -- it ran, and the output looks reasonable.
+Commit `output/`.
 
 **Step 5: Review and promote to `checked/`.**
 
 ```bash
-einmo compare output checked snapshot_tests/          # see what's new
+einmo compare output checked snapshot_tests/          # see what's unreviewed
 einmo promote output to checked snapshot_tests/          # promote all
 
 # Or promote just one file (no --filter needed):
@@ -1353,14 +1429,16 @@ find snapshot_tests/output -name '*.einmo' -newer snapshot_tests/checked | \
 ```
 
 The promoted files in `checked/` carry an additional `stage:checked` stamp.
-The `output == checked` correspondence gate now passes on the next test run.
+Both gates now pass on the next test run.
 
-**Step 6: (Optional) Human-verify for release.**
+**Step 6: (Optional) Attest for release.**
 
 ```bash
 einmo promote checked to verified snapshot_tests/ --interactive
-# Enter a human passphrase (not empty) to produce a stage:verified stamp.
-# An AI piping --passphrase "" gets the computer key -- post-hoc detectable.
+# Enter your own passphrase (not empty) to produce a stage:verified stamp.
+# An agent piping --passphrase "" gets the computer key, which the verified
+# gate rejects.
+einmo verify snapshot_tests/ --level verified
 einmo confirm-signatures snapshot_tests/verified <release-key-prefix> --require-all
 
 # Verify just one critical file before signing off:
@@ -1402,62 +1480,55 @@ migration is complete.
 
 ## Appendix: Draconian Release Gate
 
-This example shows a deployment test that enforces the strictest possible
-attestation chain. It is appropriate for a release gate where every test
-output must be human-verified under a specific release officer's key before
+This example shows a deployment test that enforces the strictest attestation
+chain einmo's gates provide. It is appropriate for a release gate where every
+test output must be attested under a specific release officer's key before
 the release may ship.
 
 The test is named `iron_grid_release_attestation` to convey its severity.
 
 ### What it enforces
 
-1. Every input file produces a written, self-verifying `.einmo` in `output/`.
-2. Every `output/` file has a corresponding, non-empty file in `verified/`.
-3. Every `verified/` file carries a `stage:verified` stamp whose public key
-   matches the release officer's key embedded in the test code.
-4. No file in `verified/` was signed by the well-known computer (empty
-   passphrase) key -- an AI bypass is detected and fails the gate.
-5. The `output` and `verified` stages are byte-identical in their INPUT and
-   OUTPUT sections (no unreviewed drift).
+1. Every input evaluates to a written, self-verifying `.einmo` in
+   `generated/`.
+2. **Output gate** -- what the code produces now is the committed baseline.
+3. **Checked gate** -- that baseline is what was reviewed.
+4. **Verified gate** -- what was reviewed is what was attested, and on every
+   artifact: a `stage:verified` stamp exists, none of them is the well-known
+   computer (empty-passphrase) key, and at least one carries the release
+   officer's key embedded in the test code.
 
-If any of these conditions fail, the test fails and the release is blocked.
+If any of these fail, the test fails and the release is blocked.
 
 ### The code
 
+<!-- compile-checked: release_gate -->
 ```rust
 use einmo::{
-    confirm_signatures, compare, EinmoFile, EinmoSuite, Evaluator,
-    MatchSections, Stage, TestConfig,
+    EinmoTestRunner, Evaluator, FailurePolicy, TestConfig, ValidationLevel,
+    check_suite_integrity,
 };
-use std::path::Path;
 
 /// The release officer's Ed25519 public key (hex).
 ///
-/// This is NOT the empty-passphrase computer key. It is derived from the
-/// release officer's private passphrase, which is never stored in code.
-/// Only someone who knows the passphrase can produce a `stage:verified`
-/// stamp whose pubkey matches this constant.
-const RELEASE_OFFICER_PUBKEY: &str = "dc5f586c3a1b2e4f8a0c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a";
-
-/// The well-known computer key prefix (first 8 hex chars of the
-/// empty-passphrase key). Used to detect AI bypass.
-const COMPUTER_KEY_PREFIX: &str = "a4c2e6b0";
+/// It is derived from the officer's private passphrase, which is never
+/// stored. Only someone who knows that passphrase can produce a
+/// `stage:verified` stamp carrying this key.
+const RELEASE_OFFICER_PUBKEY: &str =
+    "dc5f586c3a1b2e4f8a0c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a";
 
 #[test]
 fn iron_grid_release_attestation() {
-    let suite_dir = Path::new("release_suite");
+    let config = TestConfig::new("release_suite", ValidationLevel::Output)
+        .with_reviewer_key_prefix(RELEASE_OFFICER_PUBKEY);
 
-    // --- Phase 1: generate output/ ---
+    // --- Generate ---
     //
-    // Every input is evaluated. The suite writes signed .einmo files to
-    // output/. If any file fails to write or self-verify, the gate fails
-    // immediately.
-    let config = TestConfig::new(suite_dir);
-    let suite = EinmoSuite::new(config);
-    let results = suite
+    // Every input is evaluated into generated/. If any file fails to write
+    // or self-verify, nothing downstream can be trusted.
+    let results = EinmoTestRunner::new(config.clone())
         .evaluate_all(&ProductionEvaluator)
         .expect("evaluation must not fail at the filesystem level");
-
     assert!(
         !results.files.is_empty(),
         "release suite must contain at least one test"
@@ -1471,99 +1542,33 @@ fn iron_grid_release_attestation() {
         );
     }
 
-    // --- Phase 2: every output must have a non-empty verified counterpart ---
+    // --- All three gates ---
     //
-    // The verified/ directory must contain a file for every input. The file
-    // must be non-empty (a zero-byte file means someone created the path
-    // but never actually promoted and signed it).
-    let inputs = einmo::verify(&TestConfig::new(suite_dir), Some(Stage::Output))
-        .expect("verify output stage");
-    for file_verif in &inputs.files {
-        let verified_path = suite_dir
-            .join("verified")
-            .join(&file_verif.rel_path);
-
+    // The levels do not escalate, so each is asserted. Together they say:
+    // the code produces the baseline, the baseline is what was reviewed, and
+    // what was reviewed is what the release officer attested.
+    for level in [
+        ValidationLevel::Output,
+        ValidationLevel::Checked,
+        ValidationLevel::Verified,
+    ] {
+        let integrity = check_suite_integrity(
+            &config.clone().with_validation_level(level),
+            FailurePolicy::FailAtEnd,
+        )
+        .expect("the suite must be readable");
         assert!(
-            verified_path.exists(),
-            "RELEASE BLOCKED: no verified file for {}",
-            file_verif.rel_path.display()
-        );
-
-        let metadata = std::fs::metadata(&verified_path)
-            .expect("verified file must be stat-able");
-        assert!(
-            metadata.len() > 0,
-            "RELEASE BLOCKED: verified file for {} is empty (was it actually promoted?)",
-            file_verif.rel_path.display()
+            integrity.is_clean(),
+            "RELEASE BLOCKED at the {level} gate:\n{}",
+            integrity.report()
         );
     }
-
-    // --- Phase 3: every verified file must carry the release officer's key ---
-    //
-    // confirm_signatures walks verified/ and reports which files carry a
-    // stamp whose pubkey starts with RELEASE_OFFICER_PUBKEY. If any file
-    // lacks the officer's signature, the gate fails.
-    let sig_report = confirm_signatures(
-        &suite_dir.join("verified"),
-        RELEASE_OFFICER_PUBKEY,
-    )
-    .expect("confirm-signatures must not fail at the filesystem level");
-
-    assert!(
-        sig_report.all_matched(),
-        "RELEASE BLOCKED: {} verified file(s) lack the release officer's signature ({:#x}): {:?}",
-        sig_report.unmatched.len(),
-        RELEASE_OFFICER_PUBKEY,
-        sig_report.unmatched,
-    );
-
-    // --- Phase 4: no verified file may carry the computer key ---
-    //
-    // An AI that ran `einmo promote checked to verified --passphrase ""` would
-    // produce a stage:verified stamp under the well-known empty-passphrase
-    // key. This is post-hoc detectable: confirm_signatures with the computer
-    // key prefix should match ZERO files.
-    let computer_report = confirm_signatures(
-        &suite_dir.join("verified"),
-        COMPUTER_KEY_PREFIX,
-    )
-    .expect("computer-key scan must not fail");
-
-    assert!(
-        computer_report.matched.is_empty(),
-        "RELEASE BLOCKED: {} verified file(s) were signed by the computer key (AI bypass detected): {:?}",
-        computer_report.matched.len(),
-        computer_report.matched,
-    );
-
-    // --- Phase 5: output and verified must be byte-identical in content ---
-    //
-    // The INPUT and OUTPUT sections of every file in output/ must match its
-    // counterpart in verified/. This catches unreviewed drift: if someone
-    // changed the code after the last verification, output/ will differ from
-    // verified/ and the gate fails.
-    let cmp = compare(
-        &TestConfig::new(suite_dir),
-        Stage::Output,
-        Stage::Verified,
-        MatchSections::InputOutput,
-    )
-    .expect("compare must not fail at the filesystem level");
-
-    assert!(
-        cmp.is_clean(),
-        "RELEASE BLOCKED: output does not match verified \
-         ({} differing, {} only-in-output, {} only-in-verified, {} tampered)",
-        cmp.differing.len(),
-        cmp.only_in_a.len(),
-        cmp.only_in_b.len(),
-        cmp.tampered.len(),
-    );
 }
 
 // --- The evaluator (application-specific) ---
 
 struct ProductionEvaluator;
+
 impl Evaluator for ProductionEvaluator {
     fn evaluate(&self, source: &str) -> Result<Vec<String>, String> {
         // ... your production evaluator logic ...
@@ -1574,59 +1579,70 @@ impl Evaluator for ProductionEvaluator {
 
 ### How to set up the release officer's key
 
-The `RELEASE_OFFICER_PUBKEY` constant is the hex-encoded Ed25519 verifying
-key derived from the officer's passphrase. To obtain it:
+The `RELEASE_OFFICER_PUBKEY` constant is the hex-encoded Ed25519 public key
+derived from the officer's passphrase. To obtain it, the officer attests one
+case and reads the key back from the stamp:
 
 ```bash
-# The officer runs this once and pastes the output into the test code:
-echo -n "my-secret-release-passphrase" | einmo derive-pubkey
-# (hypothetical subcommand; or use a small Rust script calling
-#  einmo::signature::derive_keypair -- note: derive_keypair is pub(crate),
-#  so in practice you'd derive it via the einmo CLI or a helper crate.)
+# The officer promotes interactively, typing their passphrase at the prompt:
+einmo promote checked to verified release_suite/ first_case.einmo --interactive
+
+# The stage:verified stamp now carries their public key:
+einmo show release_suite/verified/first_case.einmo --json
 ```
 
-The passphrase itself is never stored in the repository. Only the public key
-is embedded in the test. An attacker who steals the repository cannot produce
-a valid `stage:verified` stamp without the passphrase.
+Copy the `pubkey` of the `stage:verified` entry into the test. The passphrase
+itself is never stored in the repository; only the public key is. Someone who
+obtains the repository cannot produce a `stage:verified` stamp under that key
+without the passphrase.
+
+This establishes that the holder of the officer's passphrase attested. It is
+einmo's strongest current claim about a person, and it is exactly as strong
+as that passphrase is private -- see
+[Current integrity claims and boundaries](#current-integrity-claims-and-boundaries).
 
 ### Why this is draconian
 
 | Gate | What it catches |
 |---|---|
-| Phase 1 (written + verified) | Evaluator crash, signing failure, filesystem error |
-| Phase 2 (non-empty verified) | Someone forgot to promote a test to verified/ |
-| Phase 3 (officer key present) | Verified by the wrong person, or not verified at all |
-| Phase 4 (no computer key) | An AI bypassed the human gate with `--passphrase ""` |
-| Phase 5 (output == verified) | Code changed after the last verification (drift) |
+| Generate | Evaluator crash, signing failure, filesystem error |
+| Output | The code no longer produces the committed baseline |
+| Checked | The baseline moved after it was reviewed, or a case was never reviewed |
+| Verified | A case was never attested; attested content differs from what was reviewed; a file sits in `verified/` with no `stage:verified` stamp; any stamp is the computer key; the officer's key is absent |
 
-If all five phases pass, every test output has been generated, human-reviewed,
-signed by the release officer, and has not drifted since. The release may
-ship.
+If all of it passes, every test output is reproduced by the current code,
+matches its reviewed baseline, and carries the release officer's attestation
+with no machine-key attestation beside it. The release may ship.
 
 ---
 
 ## Appendix: Development Compliance Test
 
 This is the everyday test a coding agent runs during development. It is
-lightweight: it generates `output/`, then checks that `output` matches the
-committed `checked/` baseline. No human passphrase, no verified stage, no
+lightweight: it generates into `generated/`, then checks that the code still
+produces the committed `output/` baseline and that the baseline still matches
+the reviewed `checked/` one. No reviewer passphrase, no verified stage, no
 release officer key -- just "does my code still produce the same output as
 the last reviewed baseline?"
 
-The default signing key (empty passphrase, the well-known computer key) is
-configured directly in the code. This is intentional for development: the
-test runner signs with the computer key, and the `checked/` baseline was
-promoted with the same key. A human reviews the diff before promoting, but
-the signature is the computer key -- not a human attestation. That is fine
-for development; the draconian gate (above) is what enforces human
-attestation for releases.
+The default signing key (empty passphrase, the well-known computer key) needs
+no configuration. This is intentional for development: the runner signs with
+the computer key, and the `checked/` baseline may be promoted with the same
+key. A review still happens before promoting, but the signature is the
+computer key -- not an attestation by a person. That is fine for development;
+the draconian gate (above) is what requires a reviewer's key for releases.
 
 ### The code
 
+<!-- compile-checked: dev_compliance -->
 ```rust
-use einmo::{EinmoSuite, Evaluator, Stage, TestConfig};
+use einmo::{
+    EinmoTestRunner, Evaluator, FailurePolicy, TestConfig, ValidationLevel,
+    check_suite_integrity,
+};
 
 struct DevEvaluator;
+
 impl Evaluator for DevEvaluator {
     fn evaluate(&self, source: &str) -> Result<Vec<String>, String> {
         // ... your evaluator ...
@@ -1636,17 +1652,12 @@ impl Evaluator for DevEvaluator {
 
 #[test]
 fn dev_compliance_output_matches_checked() {
-    let config = TestConfig::new("dev_suite")
-        // The default key is the empty-passphrase computer key.
-        // TestConfig::new already sets this (output/checked passphrases
-        // default to ""). This line makes it explicit for readability.
-        .require_correspondence(Stage::Output, Stage::Checked);
-
-    let suite = EinmoSuite::new(config);
-    let results = suite.evaluate_all(&DevEvaluator)
-        .expect("evaluate_all should not fail at the filesystem level");
+    let config = TestConfig::new("dev_suite", ValidationLevel::Output);
 
     // Every test must have been written and self-verified.
+    let results = EinmoTestRunner::new(config.clone())
+        .evaluate_all(&DevEvaluator)
+        .expect("evaluate_all should not fail at the filesystem level");
     for file in &results.files {
         assert!(
             file.written_and_verified,
@@ -1656,36 +1667,44 @@ fn dev_compliance_output_matches_checked() {
         );
     }
 
-    // output must match checked. If checked/ is empty (first run, or
-    // no baseline committed yet), this will report only-in-output for
-    // every file -- which is the signal to review and promote.
-    assert!(
-        results.all_output_written_and_verified(),
-        "output does not match checked baseline:\n  {}",
-        results.correspondence_failures.join("\n  ")
-    );
+    // The code must still produce the baseline, and the baseline must still
+    // be what was reviewed. On a first run, with nothing committed yet, the
+    // output gate reports every case -- which is the signal to look at
+    // generated/ and promote.
+    for level in [ValidationLevel::Output, ValidationLevel::Checked] {
+        let integrity = check_suite_integrity(
+            &config.clone().with_validation_level(level),
+            FailurePolicy::FailAtEnd,
+        )
+        .unwrap();
+        assert!(integrity.is_clean(), "{level} gate:\n{}", integrity.report());
+    }
 }
 ```
 
 ### What the coding agent does during development
 
-The agent writes code, runs the test, and inspects the diff. If `output`
-diverged from `checked/`, the agent decides: fix the code (so output matches
-checked), or promote the new output (if the change is intentional).
+The agent writes code, runs the test, and inspects the diff. If what the code
+generates diverged from `output/`, the agent decides: fix the code (so it
+reproduces the baseline), or accept and review the new results (if the change
+is intentional).
 
 ```bash
-# 1. Run the test (generates output/ and compares to checked/)
+# 1. Run the test (generates generated/, then checks both gates)
 cargo test -- dev_compliance_output_matches_checked
 
-# 2. If the test failed, see what changed:
-einmo compare output checked dev_suite/
+# 2. If the test failed, see what changed. Nothing is modified by looking:
+einmo compare generated output dev_suite/ --root-cause
 
 # Or check just the files that failed:
-einmo compare output checked dev_suite/ failing_test.einmo
+einmo compare generated output dev_suite/ failing_test.einmo
 
 # 3a. If the change is a bug -- fix the code, re-run step 1.
 
-# 3b. If the change is intentional -- review the diff, then promote:
+# 3b. If the change is intentional -- accept the new baseline (it ran, and
+#     looks reasonable), then REVIEW it, then record the review:
+einmo promote generated to output dev_suite/
+einmo compare output checked dev_suite/
 einmo promote output to checked dev_suite/                         # promote all
 einmo promote output to checked dev_suite/ fixed_test.einmo        # or just one
 echo "a.einmo\nb.einmo" | einmo promote output to checked dev_suite/ -  # or from stdin
@@ -1694,8 +1713,9 @@ echo "a.einmo\nb.einmo" | einmo promote output to checked dev_suite/ -  # or fro
 einmo verify dev_suite/ --stage checked                           # all files
 einmo verify --all dev_suite/ important_test.einmo                # just one
 
-# 5. Confirm the computer key signed everything (no human key leaked in):
-einmo confirm-signatures dev_suite/checked a4c2e6b0 --require-all
+# 5. Confirm the computer key signed everything (no personal key leaked in).
+#    5b846599 is the start of the well-known empty-passphrase public key:
+einmo confirm-signatures dev_suite/checked 5b846599 --require-all
 
 # 6. Show a specific file's stamp chain to inspect provenance:
 einmo show dev_suite/checked/important_test.einmo
@@ -1711,25 +1731,27 @@ cargo test -- dev_compliance_output_matches_checked
 
 ### Setting up a new suite from scratch
 
-When starting a new einmo suite with no `checked/` baseline, every input
-will appear as `only-in-output` on the first run. The agent reviews the
-generated output, then promotes:
+When starting a new einmo suite with no baseline, every input is missing
+from `output/` on the first run. The agent looks at what was generated,
+accepts it, reviews it, and records the review:
 
 ```bash
-# First run -- generates output/, checked/ is empty:
+# First run -- generates generated/; output/ and checked/ are empty:
 cargo test -- dev_compliance_output_matches_checked
-# Expected: failures for every file (only-in-output).
+# Expected: the output gate reports every file.
 
-# Review the generated outputs:
-einmo show dev_suite/output/first_test.einmo
-einmo show dev_suite/output/second_test.einmo
+# Look at the generated results:
+einmo body dev_suite/generated/first_test.einmo
+einmo body dev_suite/generated/second_test.einmo
 
-# Promote everything to checked/ (the computer key is used by default):
+# Accept them as the baseline, then record the review (the computer key is
+# used by default for both):
+einmo promote generated to output dev_suite/
 einmo promote output to checked dev_suite/
 
-# Commit the checked/ baseline:
-git add dev_suite/checked/
-git commit -m "Add einmo checked baseline for dev_suite"
+# Commit both baselines. generated/ stays gitignored:
+git add dev_suite/output/ dev_suite/checked/
+git commit -m "Add einmo baselines for dev_suite"
 
 # Now the test passes:
 cargo test -- dev_compliance_output_matches_checked
@@ -1775,6 +1797,25 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: EIMP-41 integration — the README now states today's integrity
+claims, checked by tests. Added §"Current integrity claims and boundaries"
+(what each gate and signature establishes, and what it does not, including
+the difference between a verified gate with and without a configured reviewer
+key). Corrected the intro (four stages; signatures identify keys, not people),
+the verified-gate section (a stamp is required, every stamp is evaluated), the
+key-model paragraph (what the passphrase score is and is not), and the
+`TestConfig` API table (`new(work_dir, level)`). Added machine-checked
+`eimp41:stage-order` and `eimp41:legal-transitions` markers. **Rewrote the
+three appendix examples**, which called an API that no longer exists
+(`TestConfig::new` with one argument, `EinmoSuite::new(config).evaluate_all`),
+described a three-stage flow, cited a `derive-pubkey` subcommand that does not
+exist, and gave a wrong computer-key prefix (`a4c2e6b0`; it is `5b846599`).
+Every Rust example is now compiled by `zweimomo/tests/readme_examples.rs`.
+Removed the claim that this repository's `zweimomo` ships a Charmer
+perspective.
 
 **Date**: 2026-12-16
 **Updated By**: Claude Code (Fable 5.2)

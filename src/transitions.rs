@@ -429,6 +429,31 @@ mod tests {
     use super::*;
     use crate::einmo_suite::ValidationLevel;
 
+    /// The README's list of legal promotions is checked against the
+    /// executable graph (`EIMP-41` §S.6), so a published lifecycle can never
+    /// drift from the one `promote` enforces.
+    #[test]
+    fn documentation_transition_list_matches_authoritative_graph() {
+        let readme = include_str!("../README.md");
+        let documented = readme
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("<!-- eimp41:legal-transitions ")
+                    .and_then(|value| value.strip_suffix(" -->"))
+            })
+            .expect("README must declare the EIMP-41 legal-transition contract");
+        let authoritative = Stage::ALL
+            .iter()
+            .flat_map(|from| Stage::ALL.iter().map(move |to| (*from, *to)))
+            .filter(|(from, to)| is_legal_transition(*from, *to))
+            .map(|(from, to)| format!("{}>{}", from.dir_name(), to.dir_name()))
+            .collect::<Vec<_>>()
+            .join(",");
+
+        assert_eq!(documented, authoritative);
+    }
+
     /// `EIMP-01` §S.3: exactly one new pair out of `generated`, and the two
     /// shortcuts past the baseline stay illegal. Asserted rather than left to
     /// review — "generated content reaches a reviewed stage only by passing

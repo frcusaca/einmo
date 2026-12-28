@@ -1,7 +1,7 @@
-//! The three-stage lifecycle and stage-directory operations (FOOP-92 §3;
-//! `EIMP-7` §S.2a narrowed this from four stages to three — `flagged/` is
-//! no longer a stage of its own, but a sink nested inside each of these
-//! three, addressed via `storage::ArtifactLocation::Flagged(Stage)`).
+//! The four-stage lifecycle and stage-directory operations (`EIMP-01` §S.1).
+//! `flagged/` is not a stage of its own, but a sink nested inside each stage,
+//! addressed via `storage::ArtifactLocation::Flagged(Stage)` (`EIMP-7`
+//! §S.2a).
 
 use std::path::{Path, PathBuf};
 
@@ -39,8 +39,10 @@ pub enum Stage {
     /// Reviewed — promoted from `output` by an AI agent or human. Adds a
     /// `stage:checked` stamp.
     Checked,
-    /// Promoted from `checked` (or `output`) by a human with a passphrase.
-    /// Adds a `stage:verified` stamp.
+    /// Attested — promoted from `checked`, the only legal source, under a
+    /// reviewer's own passphrase. Adds a `stage:verified` stamp. The stamp
+    /// records a signing key; the `Verified` gate is what rejects the
+    /// well-known empty-passphrase key and matches a configured reviewer.
     Verified,
 }
 
@@ -147,7 +149,7 @@ pub fn mirror_input_path(input_rel: &Path) -> PathBuf {
 
 /// A validated identifier for one reviewable case (EIMP-2 §0, einmo repo).
 ///
-/// Formalizes the identity [`mirror_input_path`] already computes: the
+/// Formalizes the identity `mirror_input_path` already computes: the
 /// input-relative path with its input extension preserved (so
 /// same-stem-different-extension inputs, e.g. `x.foo` and `x.js`, never
 /// collide), stored WITHOUT the trailing `.einmo` mirror suffix — e.g.
@@ -160,12 +162,12 @@ pub struct EinmoId(String);
 
 impl EinmoId {
     /// Construct from an input-relative path (e.g. one returned by
-    /// [`walk_input_tree`]).
+    /// `walk_input_tree`).
     ///
     /// # Errors
     ///
     /// Returns [`EinmoError::InvalidId`] if the path fails validation (see
-    /// [`validate_id_str`]).
+    /// `validate_id_str`).
     pub fn from_input_rel(input_rel: &Path) -> Result<Self> {
         let s = input_rel.to_string_lossy();
         validate_id_str(&s)?;
@@ -447,6 +449,29 @@ pub fn ensure_parent_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The README's stage list is checked against [`Stage::ALL`], the
+    /// authority (`EIMP-41` §S.6): adding, removing, or reordering a stage
+    /// without updating the published list fails here.
+    #[test]
+    fn documentation_stage_list_matches_stage_all() {
+        let readme = include_str!("../README.md");
+        let documented = readme
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("<!-- eimp41:stage-order ")
+                    .and_then(|value| value.strip_suffix(" -->"))
+            })
+            .expect("README must declare the EIMP-41 stage-order contract");
+        let authoritative = Stage::ALL
+            .iter()
+            .map(|stage| stage.dir_name())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        assert_eq!(documented, authoritative);
+    }
     use std::fs;
 
     #[test]

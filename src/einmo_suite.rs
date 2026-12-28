@@ -1,6 +1,6 @@
 //! The test runner: [`EinmoTestRunner`] drives an [`Evaluator`] over the
 //! `input/` tree, assembles signed `.einmo` envelopes, and writes them to
-//! `output/`.
+//! `generated/`. It never writes a committed stage (`EIMP-01` §S.2).
 //!
 //! The trait is einmo's own — `Vec<String>`, no dependency on any Foolish
 //! crate. Adapters (in zweimomo) format their interpreter's values to strings
@@ -68,40 +68,43 @@ pub struct TestResults {
     pub integrity: SuiteIntegrity,
 }
 
-/// The escalating validation levels (FOOP-64 §"The escalating validation
-/// levels").
+/// The three independent validation gates (`EIMP-01` §S.4).
 ///
 /// A **level** is not a **stage** (`crate::stage::Stage`), even though the
 /// two share variant names — `EIMP-7` §S.9 pins the distinction: a stage is
-/// a *place* an artifact lives (the output stage, the checked stage, the
-/// verified stage — three directories, no ordering implied on their own); a
-/// level is `einmo test`'s *policy* for how strict its gate is (three
-/// ordered thresholds: `Output` < `Checked` < `Verified`). `verified/` the
-/// directory exists whether or not anyone demands `ValidationLevel::Verified`
-/// of the suite, and a suite validated at level `Checked` still has a
-/// `verified/` stage directory it simply does not judge. [`Self::stage`]
-/// is the one place that bridges the two, explicitly.
+/// a *place* an artifact lives (`generated`, `output`, `checked`, or
+/// `verified`); a level selects which **one link** between adjacent stages a
+/// gate judges. `verified/` the directory exists whether or not anyone
+/// demands `ValidationLevel::Verified` of the suite, and a suite validated at
+/// level `Checked` still has a `verified/` stage directory it simply does not
+/// judge. [`Self::stage`] is the one place that bridges the two, explicitly.
 ///
-/// The levels **escalate — they do not replace**: each performs everything the
-/// level below it requires, plus its own. `Verified ⊃ Checked ⊃ Output`.
+/// The levels do **not** escalate: each checks exactly one link, and no level
+/// re-checks another's. Their conjunction establishes the whole chain, and a
+/// red gate names the link that broke. The derived ordering follows the
+/// lifecycle; it does not mean a later level includes an earlier one.
 ///
-/// There is **no default**: a suite states which level it produces and
-/// validates, because only the suite's author knows whether an unpopulated
-/// `verified/` means "not signed yet" (fine at the `Checked` level) or "the
-/// merge gate is incomplete" (fatal at the `Verified` level). The CLI, built on
-/// this API, may default — the library may not.
+/// There is **no default**: a suite states which level it validates, because
+/// only the suite's author knows whether an unpopulated `verified/` means
+/// "not signed yet" (fine at the `Checked` level) or "the merge gate is
+/// incomplete" (fatal at the `Verified` level). The CLI, built on this API,
+/// may default — the library may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ValidationLevel {
-    /// The suite is well-formed and evaluates: no extraneous files, non-empty,
-    /// every input evaluates to a self-verifying `output/` artifact, no
-    /// orphans there.
+    /// `generated` ↔ `output`: the suite is well-formed, every input
+    /// evaluates to a self-verifying `generated/` artifact, and those
+    /// artifacts match the committed `output/` baseline in the compared
+    /// sections. The one level that runs the evaluator.
     Output,
-    /// …plus a reviewed baseline: `output` ↔ `checked` match up exactly, their
-    /// content is identical, and `checked/`'s signatures verify.
+    /// `output` ↔ `checked`: the committed baseline matches what was
+    /// reviewed, and both sides' signatures verify. Says nothing about who
+    /// reviewed.
     Checked,
-    /// …plus human attestation: `checked` ↔ `verified` match up exactly, their
-    /// content is identical, `verified/`'s signatures verify under the
-    /// reviewer's key, and no stamp carries the computer key.
+    /// `checked` ↔ `verified`: the reviewed content matches what was
+    /// attested, both sides verify, every verified artifact carries at least
+    /// one `stage:verified` stamp, none of those stamps is the well-known
+    /// empty-passphrase key, and — when a reviewer key is configured — at
+    /// least one matches it.
     Verified,
 }
 
@@ -2948,6 +2951,141 @@ mod tests {
             .is_err(),
             "generated/ must refuse retraction"
         );
+    }
+
+    /// `EIMP-41`'s evidence contract, walked in the order the README's
+    /// "Current integrity claims and boundaries" section states it: what each
+    /// gate establishes today, and — as important — what it does not.
+    ///
+    /// Every step is asserted in isolation elsewhere; this test owns the
+    /// *sequence*, and the link between the behavior and the published
+    /// wording. If a claim here stops holding, the README is wrong.
+    #[test]
+    fn eimp41_integrity_claims_comprehensive() {
+        let (_tmp, runner) = suite();
+        let config = runner.config().clone();
+        let at = |level| config.clone().with_validation_level(level);
+        let problems =
+            |config: &TestConfig| check_suite_integrity(config, FailurePolicy::FailAtEnd).unwrap();
+        let suite = || {
+            crate::suite::EinmoSuite::scan(
+                crate::storage::EinmoDirectory::new(config.clone()),
+                None,
+            )
+            .unwrap()
+        };
+
+        // ---- generated: a self-verifying result of running the evaluator.
+        std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
+        runner.evaluate_all(&Echo).unwrap();
+        EinmoFile::from_file(&config.stage_dir(Stage::Generated).join("a.foo.einmo"))
+            .expect("a generated artifact verifies on inspection");
+
+        // ---- output: accepting a baseline. The computer key may do it, and
+        // the gate is green — acceptance is not review.
+        promote_generated_to_output(&config);
+        assert!(problems(&at(ValidationLevel::Output)).is_clean());
+
+        // ---- checked: a review claim, but NOT an identity claim. A checked
+        // stamp from the well-known computer key satisfies the gate.
+        promote_with(&config, Stage::Output, Stage::Checked, "");
+        assert!(
+            problems(&at(ValidationLevel::Checked)).is_clean(),
+            "the checked gate does not judge who signed"
+        );
+
+        // ---- verified, computer key: the promotion is permitted and reported,
+        // and the GATE is what refuses it.
+        let computer = suite()
+            .promote(
+                Stage::Checked,
+                Stage::Verified,
+                &crate::config::KeySource::from_passphrase(""),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(computer.promoted[0].non_human);
+        assert!(
+            problems(&at(ValidationLevel::Verified))
+                .problems
+                .iter()
+                .any(|problem| matches!(problem, Problem::KeyDerivedFromEmptyPassphrase { .. })),
+            "the known computer key is explicit invalid reviewer evidence"
+        );
+
+        // ---- verified, any other key, NO reviewer configured: green. This is
+        // the boundary — the gate has excluded the computer key, it has not
+        // established that a particular person, or any person, signed.
+        suite().retract(Stage::Verified, None, None).unwrap();
+        let human = suite()
+            .promote(
+                Stage::Checked,
+                Stage::Verified,
+                &crate::config::KeySource::from_passphrase("a-human-reviewer-passphrase"),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(!human.promoted[0].non_human);
+        assert!(problems(&at(ValidationLevel::Verified)).is_clean());
+
+        // ---- verified, reviewer configured: now the gate names a key. A
+        // valid signature from someone else fails; the expected one passes.
+        let someone_else = at(ValidationLevel::Verified)
+            .with_reviewer_key_prefix(signer_prefix("a-different-reviewer"));
+        assert!(
+            problems(&someone_else)
+                .problems
+                .iter()
+                .any(|problem| matches!(problem, Problem::MissingExpectedReviewer { .. })),
+            "a valid stamp from an unexpected key must not satisfy a configured reviewer"
+        );
+        let expected = at(ValidationLevel::Verified)
+            .with_reviewer_key_prefix(human.promoted[0].stamp_pubkey.clone());
+        assert!(problems(&expected).is_clean());
+
+        // ---- the stage section signature is optional evidence beside the
+        // gates, not part of them: absent, the gate is green; present, the
+        // gate is unchanged.
+        let corpus_signer =
+            crate::corpus_signer::CorpusSigner::new(config.work_dir(), crate::Collation::DEFAULT);
+        assert!(
+            corpus_signer.verify(Stage::Verified).is_err(),
+            "an absent .section.sig is absent evidence, not valid evidence"
+        );
+        assert!(problems(&expected).is_clean());
+        // `corpus_signer::tests::sign_then_verify_round_trips` proves signer
+        // output verifies; repeating the costly SLH-DSA verification here adds
+        // nothing to the claim this step owns.
+        corpus_signer
+            .sign(
+                Stage::Verified,
+                &crate::config::KeySource::from_passphrase("suite-evidence-key"),
+            )
+            .unwrap();
+        assert!(config.work_dir().join("verified/.section.sig").is_file());
+        assert!(
+            problems(&expected).is_clean(),
+            "valid optional section evidence must not alter the stage gate"
+        );
+
+        // ---- and the README says so, in these words (whitespace-normalized,
+        // so re-wrapping a paragraph is not a contract change).
+        let readme = include_str!("../README.md")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for boundary in [
+            "has not established that a particular person",
+            "contains no affirmative gate outcomes",
+            "do not by themselves establish Git",
+        ] {
+            assert!(
+                readme.contains(boundary),
+                "README must preserve EIMP-41 boundary {boundary:?}"
+            );
+        }
     }
 
     /// The levels no longer escalate (EIMP-01 §S.4): each names exactly one

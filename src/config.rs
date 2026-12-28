@@ -9,14 +9,14 @@ use crate::error::{EinmoError, Result};
 use crate::format::{DEFAULT_SEPARATOR, FOOLISH_SEPARATOR};
 use crate::stage::{DEFAULT_FLAGGED_DIR_NAME, Stage, validate_stage_name};
 
-/// The names of the three stage directories under a work directory, plus
+/// The names of the four stage directories under a work directory, plus
 /// the name each stage's nested flagged sink uses (`<stage>/flagged/`,
 /// `EIMP-7` §S.2a — flagged content is no longer a stage of its own; its
 /// directory NAME is still configurable, but its PARENT is now always
 /// whichever stage it was flagged from).
 ///
-/// Defaults mirror the [`Stage`] variants (`output`/`checked`/`verified`)
-/// plus `flagged`; a suite may override them (validated `[A-Za-z0-9_-]+`).
+/// Defaults mirror the [`Stage`] variants
+/// (`generated`/`output`/`checked`/`verified`) plus `flagged`; a suite may override them (validated `[A-Za-z0-9_-]+`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageDirs {
     generated: String,
@@ -78,7 +78,7 @@ impl StageDirs {
 /// Which sections must be byte-identical for two `.einmo` files to match (§5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchSections {
-    /// INPUT + every OUTPUT[i] (and DIFF on dependents). COMMENTS excluded.
+    /// INPUT + every `OUTPUT[i]` (and DIFF on dependents). COMMENTS excluded.
     InputOutput,
     /// Also require COMMENTS to match.
     InputOutputComments,
@@ -142,7 +142,7 @@ pub struct TestConfig {
     /// [`TestConfig::collation`] accessor, matching every other unset-signing
     /// field's precedence pattern.
     collation: Option<String>,
-    /// The escalating level this suite produces and validates (FOOP-64).
+    /// The one-link validation gate this suite runs (`EIMP-01` §S.4).
     /// Required at construction: the library has no default level.
     validation_level: crate::einmo_suite::ValidationLevel,
     /// Hex prefix of the human reviewer's key, for the Verified level (V6).
@@ -188,8 +188,8 @@ impl StagePassphrases {
 impl TestConfig {
     /// A configuration for `work_dir`, validating at `level`.
     ///
-    /// **`level` is required — the library has no default** (FOOP-64 §"The
-    /// escalating validation levels"). Only the suite's author knows whether an
+    /// **`level` is required — the library has no default**
+    /// ([`crate::einmo_suite::ValidationLevel`]). Only the suite's author knows whether an
     /// unpopulated `verified/` means "not signed yet" (fine at the `Checked`
     /// level) or "the merge gate is incomplete" (fatal at `Verified`). The CLI,
     /// built on this API, may default; the library may not.
@@ -361,7 +361,7 @@ impl TestConfig {
         &self.input_dir
     }
 
-    /// The escalating level this suite validates at.
+    /// The one-link validation gate this suite runs.
     #[must_use]
     pub fn validation_level(&self) -> crate::einmo_suite::ValidationLevel {
         self.validation_level
@@ -375,11 +375,11 @@ impl TestConfig {
         self.reviewer_key_prefix.as_deref()
     }
 
-    /// Escalate (or lower) the level this suite validates at.
+    /// Select which link this suite validates.
     ///
-    /// The *initial* level is required at construction — this only refines an
-    /// already-stated choice, e.g. a merge gate escalating a suite config to
-    /// the Verified level.
+    /// The *initial* level is required at construction — this only changes an
+    /// already-stated choice, e.g. to run each of the three gates in turn over
+    /// one suite config.
     #[must_use]
     pub fn with_validation_level(mut self, level: crate::einmo_suite::ValidationLevel) -> Self {
         self.validation_level = level;
@@ -589,7 +589,7 @@ impl TestConfig {
             .unwrap_or_else(|| self.ignore_catastrophe_crumbs.clone())
     }
 
-    /// Ensure the three stage directories exist. Each stage's nested
+    /// Ensure the stage directories exist. Each stage's nested
     /// flagged sink (`EIMP-7` §S.2a) is created lazily, on first flag
     /// (via `ensure_parent_dir` at write time) — same as any other
     /// mirrored subdirectory, not eagerly here.

@@ -22,11 +22,66 @@ option 3, explicit opt-in only, one private diagnostic per suite, seven days.
 
 ## jia integration — remaining work
 
-- [ ] Establish relevant tests using [these instructions](../../README.md#running-specific-tests): existing `eimp01_comprehensive_the_whole_chain`; restore and adapt `documentation_stage_list_matches_stage_all`, `documentation_transition_list_matches_authoritative_graph`, `documentation_links_resolve`, `readme_cli_examples_parse`, and historical `eimp31_integrity_claims_comprehensive` before counting them as runnable coverage.
-- [ ] Re-audit the evidence ledger against jia, especially D7 and D11–D12 after EIMP 11 Phase 1; retain exact-byte, authorization, and final-suite non-claims.
-- [ ] Review the original branch publication diff; write/adapt consistency tests first, then update current README and Rust-facing claims to today's behavior. Do not copy obsolete first-stamp or non-adjacent graph limitations.
-- [ ] Run the focused tests, full formatting/clippy/nextest and separate doctest gates, link checks, and document the applicability of scoped mutation coverage.
+- [x] Establish relevant tests using [these instructions](../../README.md#running-specific-tests): existing `eimp01_comprehensive_the_whole_chain`; restore and adapt `documentation_stage_list_matches_stage_all`, `documentation_transition_list_matches_authoritative_graph`, `documentation_links_resolve`, `readme_cli_examples_parse`, and historical `eimp31_integrity_claims_comprehensive` before counting them as runnable coverage.
+      (2026-12-28 01:20)
+      All five restored on jia, written before the documentation they check
+      and seen to fail first (three failed on the missing README markers and
+      boundary wording; the behavioral walk passed). Adaptations: markers are
+      `eimp41:stage-order` / `eimp41:legal-transitions`; the link test covers
+      `README.md`, `zweimomo/README.md`, and both EIMP-41 documents; the CLI
+      test covers six canonical commands; the comprehensive test is
+      `eimp41_integrity_claims_comprehensive`, rewritten for today's gate —
+      it asserts the computer key at `checked` is accepted, the computer key
+      at `verified` is refused by the gate, an unconfigured reviewer passes
+      any other key, and a configured one rejects a valid stamp from the
+      wrong key. Subset:
+      `just test documentation_ readme_cli eimp41_ eimp01_comprehensive`.
+      Added beyond the named five: `zweimomo/tests/readme_examples.rs`, which
+      type-checks every README Rust example (see the next item but one).
+- [x] Re-audit the evidence ledger against jia, especially D7 and D11–D12 after EIMP 11 Phase 1; retain exact-byte, authorization, and final-suite non-claims.
+      (2026-12-28 01:20)
+      Recorded in [the ledger's jia re-audit](EIMP-41.workfile.evidence-ledger.md#jia-re-audit--2026-12-28).
+      D7 and D11 are fixed and pinned by tests; **D12 is unchanged** (the
+      reviewer is an optional key prefix, and without one any non-computer
+      key passes) and is published as the central boundary; D14 unchanged.
+      D3, D4 (general grammar), D5, and D15 were not re-audited and no
+      published claim depends on them. New findings D17–D21.
+- [x] Review the original branch publication diff; write/adapt consistency tests first, then update current README and Rust-facing claims to today's behavior. Do not copy obsolete first-stamp or non-adjacent graph limitations.
+      (2026-12-28 01:20)
+      Read `git diff b482444 origin/eimp-31-integrity -- README.md src
+      zweimomo/README.md`. Adopted its structure (a "Current integrity claims
+      and boundaries" section, the two markers, narrowed intro and verified
+      wording) and **not** its first-stamp/optional-stamp limitation or its
+      `output>verified,verified>checked` transitions, both obsolete on jia.
+      Rust-facing: crate docs, `Stage`, `ValidationLevel`, `TestConfig`,
+      `StageDirs`, `corpus_signer` module docs, and the `promote` help text.
+      Beyond the branch's scope, found by checking rather than by the diff:
+      three README appendix examples no longer compiled and were rewritten
+      (D17, D18), now enforced by `zweimomo/build.rs` +
+      `zweimomo/tests/readme_examples.rs`; seventeen broken rustdoc links
+      fixed (D20).
+- [x] Run the focused tests, full formatting/clippy/nextest and separate doctest gates, link checks, and document the applicability of scoped mutation coverage.
+      (2026-12-28 01:20)
+      `cargo fmt --check` exit 0; `cargo clippy --workspace --all-targets --
+      -D warnings` exit 0; `cargo nextest run --workspace --no-fail-fast`:
+      **463 run, 463 passed** (455 before this integration). `cargo test
+      --workspace --doc`: three crates, zero doctests each — the README
+      examples are covered by the include-based harness instead, which was
+      confirmed able to fail by reintroducing a one-argument
+      `TestConfig::new` (error E0061) and reverting. `RUSTDOCFLAGS="-D
+      warnings" cargo doc --no-deps` clean for all three crates. Links:
+      `documentation_links_resolve`. **Mutation coverage: not applicable** —
+      this integration changes documentation, doc comments, and tests only;
+      no production logic was added or altered, so there is no mutant for the
+      new tests to kill beyond the claims they already assert directly.
 - [ ] Mark EIMP 41 complete only after publication is integrated and verified; update the index and commit.
+      **Held for the maintainer (2026-12-28).** Publication is integrated and
+      the gates are green, but the new README wording states einmo's public
+      integrity claims — in particular that a verified gate without a
+      configured reviewer "has not established that a particular person, or
+      any person, signed". Gates A and B accepted the vocabulary in August;
+      this exact text has not been read by the maintainer. PTAL at README
+      §"Current integrity claims and boundaries" before this box is checked.
 
 ## Historical execution record — original branch only
 
@@ -275,6 +330,13 @@ the accepted matrix gives it evidence, an owner, and a stated non-claim.
       (2026-08-30 18:06)
 
 ## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Executed the jia integration checklist: four of five boxes
+checked with evidence (tests restored and adapted, ledger re-audited, README
+and Rust-facing claims updated to today's behavior, full gates run). The
+completion box is held for the maintainer's read of the published wording.
 
 **Date**: 2026-09-21
 **Updated By**: OpenAI Codex (GPT-6)

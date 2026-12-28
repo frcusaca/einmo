@@ -187,13 +187,25 @@ printed to stderr on every command.
 
 Two reviewers can work the same suite concurrently with different session
 ids. Each reviewer's promotions are independently signed — multiple
-`stage:verified` stamps on the same file are accumulated attestation, not
-a conflict. See `EIMP-1.md` §S.4a for the content-then-key decision
-table.
+`stage:verified` stamps on the same file accumulate; they are not a conflict.
+The verified gate evaluates **every** one of them, in any order: a single
+computer-key stamp fails the artifact however many other signers there are,
+and a configured reviewer key must be among them. Co-signatures are evidence
+that those keys signed, not proof that each signer is a person — see the root
+README's "Current integrity claims and boundaries". See `EIMP-1.md` §S.4a for
+the content-then-key decision table.
 
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: EIMP-41 integration. Multi-reviewer wording now states what the
+verified gate does today (every `stage:verified` stamp is evaluated; one
+computer-key stamp fails the artifact; a configured reviewer must be among
+the signers). This crate also gained `build.rs` and `tests/readme_examples.rs`,
+which extract and type-check every Rust example in the root `README.md`.
 
 **Date**: 2026-12-16
 **Updated By**: Claude Code (Fable 5.2)

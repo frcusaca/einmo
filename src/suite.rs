@@ -117,7 +117,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
 
     /// Promote every selected case from `from` to `to`, deriving the
     /// destination `StageKeypair` ONCE for the whole batch and lending it
-    /// to each [`EinmoCase::promote`] call (`EIMP-7` §S.10 — Argon2id is
+    /// to each `EinmoCase::promote` call (`EIMP-7` §S.10 — Argon2id is
     /// ~1.8s by design; per-case derivation made a 161-case promotion
     /// take ~5 minutes of pure CPU). This is the public entry point;
     /// `EinmoCase::promote` itself is `pub(crate)`.
@@ -125,7 +125,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
     /// A case with nothing at `from` is silently skipped, not an error —
     /// matching `transitions::promote`'s existing behavior of only ever
     /// considering cases present at the source stage. Selection follows
-    /// [`Self::select`].
+    /// `Self::select`.
     ///
     /// # Errors
     /// Returns [`EinmoError::IllegalTransition`] for a disallowed pair —
@@ -206,7 +206,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
 
     /// Flag every selected case's `stage` artifact — see
     /// [`EinmoCase::flag`]. A case with nothing at `stage` is silently
-    /// skipped. Selection follows [`Self::select`].
+    /// skipped. Selection follows `Self::select`.
     ///
     /// # Errors
     /// Propagates any [`EinmoStorage`] I/O or verify-on-inspect failure
@@ -233,7 +233,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
 
     /// Retract every selected case from `stage`, cascading forward through
     /// every stage promoted from it (`output` → `checked` → `verified`) — see [`EinmoCase::retract`]. Selection follows
-    /// [`Self::select`].
+    /// `Self::select`.
     ///
     /// # Errors
     /// Returns [`EinmoError::Config`] if `stage` is `output` — checked
@@ -280,7 +280,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
     /// has no business owning — the suite DRIVES an existing signer, it
     /// does not decide how one gets built.
     ///
-    /// Currency is checked via [`CorpusSigner::verify_via_storage`]: if
+    /// Currency is checked via `CorpusSigner::verify_via_storage`: if
     /// the CURRENT corpus state (through this suite's own storage) still
     /// satisfies whatever `.section.sig` already records, nothing is
     /// written — this is what makes routine re-signing affordable rather

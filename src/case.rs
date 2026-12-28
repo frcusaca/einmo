@@ -33,7 +33,7 @@ enum StageRead {
     Tampered,
 }
 
-/// The outcome of one [`EinmoCase::promote`] call — replaces the
+/// The outcome of one `EinmoCase::promote` call — replaces the
 /// `(String, bool)` tuple `review.rs`'s `promote_one_accumulating`
 /// returned with a named enum, per this crate's state/status/error-is-an-
 /// enum convention.

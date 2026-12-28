@@ -80,7 +80,7 @@ impl Status {
     }
 }
 
-/// A named section body (INPUT, OUTPUT[i], a perspective, COMMENTS, DIFF).
+/// A named section body (INPUT, `OUTPUT[i]`, a perspective, COMMENTS, DIFF).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     name: String,

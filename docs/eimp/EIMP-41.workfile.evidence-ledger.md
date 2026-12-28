@@ -103,7 +103,46 @@ supported or narrowed disposition.
 | D15 | A valid existing `.section.sig` is `AlreadyCurrent` regardless of the key supplied to `update_corpus_signature`; empty sections are signable. | Update does not enforce signer authorization or non-empty meaningful coverage. | Add explicit signer/coverage policy before treating update success as a suite attestation. |
 | D16 | Phase 1B originally named nonexistent human-then-computer and computer-then-human attestation tests. | The most important stamp-order policy was untested and the planned command could not prove it. | Replace the baseline with existing one-link/report/multi-session tests and record exact missing tests as required implementation coverage. |
 
+## jia re-audit — 2026-12-28
+
+Performed for [EIMP 41's integration checklist](EIMP-41.plan.md#jia-integration--remaining-work)
+against `jia` at `53b77db` plus the integration changes. Each row re-reads the
+source named and cites the test that pins the behavior today. Rows not listed
+(D1, D2, D10, D16) were about the old audit's own test names and environment.
+
+| ID | Old finding | Observed on jia today | Source and test | Disposition for publication |
+|---|---|---|---|---|
+| D3 | later stamps verify canonical reserialization of earlier stamps | not re-audited | — | no README claim depends on it; remains with EIMP 81 |
+| D4 | no stamp-chain grammar (empty/duplicate/misordered roles) | not re-audited as a whole; the verified gate now requires a `stage:verified` stamp | `src/einmo_suite.rs` `attestation_problems`; `verified_attestation_zero_verified_stamps_fails` | README claims the verified-stage requirement only; general grammar remains with EIMP 81 |
+| D5 | directory stage not bound to highest stamp; no predecessor tuple | not re-audited | — | README makes no immediate-predecessor claim; remains with EIMP 81 |
+| D6 | co-sign compares body sections and appends to the destination chain | unchanged in kind | `src/case.rs` `promote`; `execute_promote_appends_a_second_signers_stamp_when_content_matches` | README and `zweimomo/README.md` describe co-signatures as accumulated signing evidence only |
+| D7 | transition table permitted `output → verified` and `verified → checked` | **fixed.** `LEGAL_TRANSITIONS` is exactly `generated→output`, `output→checked`, `checked→verified` | `src/transitions.rs`; `documentation_transition_list_matches_authoritative_graph` | README marker `eimp41:legal-transitions` is checked against the graph; the old discrepancy note is not published |
+| D8 | compiled and empty-passphrase keys are public | unchanged, by design | `src/signature.rs` `is_computer_key` | stated in the claims table ("a valid file can be built offline") |
+| D9 | `producer` fields are generator observations | unchanged | `src/einmo_suite.rs` generation metadata | stated in the claims table |
+| D11 | verified attestation inspected only the first stamp and accepted none | **fixed.** every `stage:verified` stamp is evaluated order-independently; zero stamps is `MissingVerifiedAttestation`; each computer-key stamp is reported | `src/einmo_suite.rs` `evaluate_verified_attestation`; `verified_attestation_human_then_computer_fails`, `…_computer_then_human_fails`, `…_zero_verified_stamps_fails`, `…_reports_every_duplicate_computer_stamp` | README states the complete-set behavior; the first-stamp limitation text from the old branch is not published |
+| D12 | reviewer configuration is an optional public-key prefix; absent, any non-computer key passes | **unchanged.** `expected_reviewer_match` is `None` without a prefix and the verdict then needs only a non-computer signer; with a prefix, at least one signer must match it by `starts_with` | `evaluate_verified_attestation`; `verified_attestation_expected_reviewer_among_cosigners_passes`, `…_missing_expected_reviewer_fails`; `eimp41_integrity_claims_comprehensive` | published as the central boundary: without a configured reviewer the gate "has not established that a particular person, or any person, signed" |
+| D13 | `ValidationLevel` docs said levels escalate | **fixed in this integration.** rustdoc now states three independent one-link gates | `src/einmo_suite.rs`, `src/config.rs`; `levels_compare_against_their_immediate_predecessor_only` | published |
+| D14 | `.section.sig` covers one stage's ordered artifacts, carries no outcomes, is not consumed by validation | **unchanged.** the only non-test caller is `EinmoSuite::update_corpus_signature` | `src/corpus_signer.rs`, `src/suite.rs`; `eimp41_integrity_claims_comprehensive` (absent and present evidence leave the gate unchanged) | published as "stage section signature", explicitly not a suite verdict |
+| D15 | a valid existing `.section.sig` is `AlreadyCurrent` regardless of the supplied key | not re-audited | `update_corpus_signature_is_a_no_op_when_already_current` | README claims no signer policy for section signatures; remains with EIMP 81 |
+
+Additional findings of this re-audit, none of which were in the August ledger:
+
+| ID | Finding | Disposition |
+|---|---|---|
+| D17 | Three README appendix examples called an API that no longer exists (`TestConfig::new` with one argument; `EinmoSuite::new(config).evaluate_all`) and narrated a three-stage flow. | Rewritten; every README Rust example is now type-checked by `zweimomo/tests/readme_examples.rs`. |
+| D18 | The README cited a `derive-pubkey` subcommand marked "hypothetical", and gave `a4c2e6b0` as the computer-key prefix. The key is `5b846599…` (`einmo show --json` on any default-signed artifact). | Corrected; the release-officer key is now obtained from `einmo show --json`. |
+| D19 | The passphrase check on promotion to `verified` (`einmo-tools`) refuses a passphrase whose compression score against the verified corpus is not positive. The README called this "ensuring a minimum level of uniqueness". | Reworded to what it does: it rejects a passphrase already present in the reviewed material; it is not an entropy estimate or identity test. |
+| D20 | Seventeen rustdoc intra-doc links were broken (links to private items, `transitions::*` paths that no longer exist, unescaped `[i]`). | Fixed; `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` is clean for all three crates. |
+| D21 | A red gate prints `verified N file(s), 0 failure(s)` before listing integrity violations; `einmo list` marks every case `differ` while any stage is absent; CLI-generated envelopes record `producer: unknown` and `suite: .`. | Observed while walking the chain by hand; **not changed** here — reported to the maintainer as usability doubts. |
+
 ## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added the jia re-audit required by the integration checklist:
+D7 and D11 confirmed fixed with their tests, D12 confirmed unchanged and
+published as the central boundary, D13 fixed in this integration, D14
+unchanged; recorded new findings D17–D21.
 
 **Date**: 2026-09-21
 **Updated By**: OpenAI Codex (GPT-6)

@@ -33,7 +33,7 @@ pub enum Decision {
         to: Stage,
     },
     /// Retract (demote) from `from` (`Checked` or `Verified`); cascades
-    /// `Checked → Verified` per [`transitions::retract`].
+    /// `Checked → Verified` per `transitions::retract`.
     Retract {
         /// The stage to retract from.
         from: Stage,
@@ -387,7 +387,7 @@ pub struct Executed {
     pub detail: String,
     /// `true` if this was a promotion to `verified` signed with a
     /// well-known computer key (a non-human attestation — post-hoc
-    /// detectable, `EIMP-1` §B.4, mirroring [`transitions::Promoted`]'s
+    /// detectable, `EIMP-1` §B.4, mirroring `transitions::Promoted`'s
     /// own field of the same name). Always `false` for retract/flag
     /// actions and for promotions to any stage other than `verified`.
     pub non_human: bool,
@@ -873,8 +873,8 @@ impl EinmoReview {
     }
 
     /// Apply `plan`'s actions: sign and write promotions (via
-    /// [`transitions::promote`]), remove retractions (via
-    /// [`transitions::retract`]), move flags (via [`transitions::flag`]).
+    /// `transitions::promote`), remove retractions (via
+    /// `transitions::retract`), move flags (via `transitions::flag`).
     /// Exclusive — only one execution runs at a time.
     ///
     /// **Key hygiene.** `keys` is read only long enough to group and issue
