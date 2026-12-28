@@ -74,6 +74,9 @@ enum Command {
     /// Count who signed each stage, and under which signature suite.
     /// Read-only: it reports, and judges nothing.
     Census(CensusArgs),
+    /// Seal a stage: sign its whole contents, as they stand, with a
+    /// post-quantum SLH-DSA (FIPS 205) key. Any later change breaks the seal.
+    Seal(SealArgs),
     /// Print an envelope's signed body sections (verify-on-inspect first).
     Body(BodyArgs),
     /// Compute the SHA-256 of this binary (self-attestation).
@@ -308,6 +311,43 @@ struct ListArgs {
     json: bool,
 }
 
+#[derive(Args)]
+struct SealArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The stage to seal (normally `verified`).
+    stage: String,
+    /// The sealer's passphrase (prefer `--interactive`).
+    #[arg(long)]
+    passphrase: Option<String>,
+    /// Read the passphrase from one line of stdin.
+    #[arg(long)]
+    stdin_passphrase: bool,
+    /// Force the interactive prompt.
+    #[arg(long)]
+    interactive: bool,
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+impl std::fmt::Debug for SealArgs {
+    /// Never renders the raw passphrase.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SealArgs")
+            .field("work_dir", &self.work_dir)
+            .field("stage", &self.stage)
+            .field(
+                "passphrase",
+                &self.passphrase.as_ref().map(|_| "<redacted>"),
+            )
+            .field("stdin_passphrase", &self.stdin_passphrase)
+            .field("interactive", &self.interactive)
+            .field("json", &self.json)
+            .finish()
+    }
+}
+
 #[derive(Args, Debug)]
 struct CensusArgs {
     /// The suite work directory.
@@ -394,6 +434,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         Command::Show(a) => cmd_show(a),
         Command::List(a) => cmd_list(a),
         Command::Census(a) => cmd_census(a),
+        Command::Seal(a) => cmd_seal(a),
         Command::Body(a) => cmd_body(a),
         Command::SelfCheck(a) => cmd_self_check(a),
         Command::Generate(a) => cmd_generate(a),
@@ -1160,6 +1201,63 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn cmd_seal(args: SealArgs) -> Result<ExitCode> {
+    let stage = Stage::parse(&args.stage)?;
+    let config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    // The sealer's key comes through the same cascade as any stage key, so
+    // `verified_source = "interactive"` governs sealing `verified` too.
+    let stdin_line = if args.stdin_passphrase {
+        Some(read_stdin_line()?)
+    } else {
+        None
+    };
+    let env_pass = std::env::var("EINMO_PASSPHRASE").ok();
+    let inputs = KeyCascadeInputs {
+        cli_passphrase: args.passphrase.as_deref(),
+        stdin_passphrase: stdin_line.as_deref(),
+        interactive: args.interactive,
+        env_passphrase: env_pass.as_deref(),
+    };
+    let key = resolve_stage_key(stage, &inputs, &config, prompt_tty)?;
+    let signer = crate::CorpusSigner::for_suite(&config)?;
+    let artifacts = signer.manifest(stage)?.ids().len();
+    let sig = signer.sign(stage, &key)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "stage": stage.dir_name(),
+                "artifacts": artifacts,
+                "algorithm": "slh_dsa_sha2_256s",
+                "pubkey": sig.pubkey_hex(),
+            })
+        );
+    } else {
+        println!(
+            "sealed {stage}: {artifacts} artifact(s) under SLH-DSA-SHA2-256s (FIPS 205) by {}…",
+            &sig.pubkey_hex()[..16]
+        );
+        println!(
+            "to require this sealer, set `[signing] section_signer_prefix = \"{}\"`",
+            &sig.pubkey_hex()[..16]
+        );
+        println!("any later change to {stage}/ breaks the seal; seal last");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// One stage's seal, as the census reports it: `(state, detail)`, where
+/// state is `none`, `valid` (detail = the sealer's public key), or `invalid`
+/// (detail = why).
+fn seal_state(config: &TestConfig, stage: Stage) -> (&'static str, String) {
+    let sealed = crate::CorpusSigner::for_suite(config).and_then(|signer| signer.sealed_by(stage));
+    match sealed {
+        Ok(None) => ("none", String::new()),
+        Ok(Some(pubkey)) => ("valid", pubkey),
+        Err(error) => ("invalid", error.to_string()),
+    }
+}
+
 fn cmd_census(args: CensusArgs) -> Result<ExitCode> {
     let config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
     let census = crate::stamp_census(&config)?;
@@ -1180,8 +1278,13 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
         "reviewer_key_prefix": config.reviewer_key_prefix(),
         "stamps_by_suite": census.stamps_by_suite(),
         "post_quantum_stamps": 0,
+        "required_section_signer": config.required_section_signer(),
         "stages": census.stages.iter().map(|stage| serde_json::json!({
             "stage": stage.stage.dir_name(),
+            "seal": {
+                "state": seal_state(config, stage.stage).0,
+                "detail": seal_state(config, stage.stage).1,
+            },
             "artifacts": stage.artifacts,
             "stamps": stage.stamps,
             "anonymous_only": stage.anonymous_only,
@@ -1210,6 +1313,12 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
             out,
             "signature suite {suite}: {stamps} stamp(s), not post-quantum"
         );
+    }
+    match config.required_section_signer() {
+        Some(prefix) => {
+            let _ = writeln!(out, "verified/ must be sealed by: {prefix}");
+        }
+        None => out.push_str("no sealer required: the verified gate ignores seals\n"),
     }
     match config.reviewer_key_prefix() {
         Some(prefix) => {
@@ -1242,6 +1351,22 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
                 signer.artifacts,
                 &signer.pubkey_hex[..signer.pubkey_hex.len().min(16)],
             );
+        }
+        match seal_state(config, stage.stage) {
+            ("valid", pubkey) => {
+                let _ = writeln!(
+                    out,
+                    "  sealed, post-quantum (SLH-DSA-SHA2-256s) by {}…",
+                    &pubkey[..pubkey.len().min(16)]
+                );
+            }
+            ("invalid", why) => {
+                let _ = writeln!(
+                    out,
+                    "  seal present but NOT VALID for the stage as it stands: {why}"
+                );
+            }
+            _ => {}
         }
         if stage.anonymous_only > 0 {
             let _ = writeln!(
@@ -1443,6 +1568,25 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seal_and_census_parse_and_seal_never_debug_prints_a_passphrase() {
+        assert!(Cli::try_parse_from(["einmo", "census", "/tmp/s", "--json"]).is_ok());
+        let cli = Cli::try_parse_from([
+            "einmo",
+            "seal",
+            "/tmp/s",
+            "verified",
+            "--passphrase",
+            "hunter2",
+        ])
+        .unwrap();
+        let Command::Seal(args) = cli.command else {
+            panic!("expected seal");
+        };
+        assert_eq!(args.stage, "verified");
+        assert!(!format!("{args:?}").contains("hunter2"));
+    }
 
     /// The census describes keys. It must never say a person signed: einmo
     /// cannot know that, and `EIMP-41` pins the same boundary in the README.

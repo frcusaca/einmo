@@ -9,11 +9,13 @@
 //!
 //! **What a `.section.sig` is, and is not (`EIMP-41`).** It is stage-specific
 //! evidence: it covers one stage's ordered case identifiers and complete
-//! artifact bytes. It contains no gate outcomes, carries no expected-signer
-//! policy, and is not consumed by `einmo verify` or its reports — so it is
-//! not a suite verdict, and its absence is not a failed gate.
-//! `EinmoSuite::update_corpus_signature` is the one storage-integrated
-//! caller; nothing in the promotion flow writes it. Single-threaded
+//! artifact bytes. It contains no gate outcomes and is not a suite verdict.
+//! By default no gate reads it and its absence is not a failed gate. A suite
+//! may opt in (`TestConfig::with_required_section_signer`): the verified
+//! gate then requires `verified/` to be sealed, as it stands, by a named
+//! key ([`CorpusSigner::sealed_by`]). `einmo seal` and
+//! `EinmoSuite::update_corpus_signature` write it; nothing in the promotion
+//! flow does. Single-threaded
 //! byte-join: `EIMP-5`
 //! restructures the digest around a Merkle tree and parallelizes the read,
 //! measured against what ships here as the correctness/performance
@@ -340,6 +342,29 @@ impl CorpusSigner {
         Ok((sig, collation))
     }
 
+    /// Who sealed `stage`, if anyone: the SLH-DSA public key (hex) recorded
+    /// in its `.section.sig`, returned **only if** that signature verifies
+    /// against the stage's contents as they are now. `None` if the stage has
+    /// no `.section.sig`.
+    ///
+    /// This is the one call a gate needs: "is this stage, exactly as it
+    /// stands, covered by a valid post-quantum signature — and whose?"
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::verify`], for a `.section.sig` that is present but
+    /// malformed or does not verify.
+    pub fn sealed_by(&self, stage: Stage) -> Result<Option<String>> {
+        if !self.section_sig_exists(stage) {
+            return Ok(None);
+        }
+        let (sig, collation) = self.read_section_sig(stage)?;
+        let manifest = self.manifest_under(stage, collation)?;
+        let digest = self.digest_for(&manifest)?;
+        check_signature(stage, &sig, &digest)?;
+        Ok(Some(sig.pubkey_hex))
+    }
+
     /// Whether `stage`'s `.section.sig` exists at all — no more than a
     /// stat, used by [`crate::suite::EinmoSuite::update_corpus_signature`]
     /// to report `Created` vs `Updated` (`EIMP-7` §S.8).
@@ -395,6 +420,15 @@ fn derive_slh_keypair(
     let pk_seed = expand_seed(&master, b"pk_seed");
     let (pk, sk) = slh_dsa_sha2_256s::KG::keygen_with_seeds(&sk_seed, &sk_prf, &pk_seed);
     (sk, pk)
+}
+
+/// The SLH-DSA public key (hex) a passphrase derives — what a seal made with
+/// that passphrase records. Lets a gate recognize a seal made with a
+/// passphrase that is public (empty, or written in `einmo.toml`).
+#[must_use]
+pub(crate) fn section_pubkey_hex(passphrase: &str) -> String {
+    let (_, pk) = derive_slh_keypair(passphrase);
+    hex::encode(pk.into_bytes())
 }
 
 /// SHA-256 fan-out of the Argon2id master seed into one of the three

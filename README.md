@@ -178,14 +178,54 @@ What a green verified gate means depends on whether you configured a reviewer:
 
 Two further boundaries:
 
-- A stage's optional `.section.sig` (SLH-DSA) signs that stage's ordered case
-  identifiers and complete artifact bytes. It contains no affirmative gate
-  outcomes, has no expected-signer policy, and is not consumed by
-  `einmo verify`. Its absence means "no section signature", not a failed gate.
+- A stage's optional `.section.sig` — its **seal** — is an SLH-DSA signature
+  over that stage's ordered case identifiers and complete artifact bytes. It
+  contains no affirmative gate outcomes. **By default no gate reads it**: its
+  absence means "not sealed", not a failed gate. A suite may opt in to
+  requiring it for `verified/` — see
+  [Sealing the verified stage](#sealing-the-verified-stage-post-quantum).
 - Stage signatures and section signatures do not by themselves establish Git
   retention, a source repository or commit, a clean working tree, dependency
   or evaluator identity, CI or release approval, or crash durability. A system
   that consumes einmo's evidence states and enforces its own policy for those.
+
+### Sealing the verified stage (post-quantum)
+
+Every per-artifact stamp is an Ed25519 signature, which a sufficiently
+capable quantum computer could forge. Einmo also has a hash-based,
+post-quantum signature — SLH-DSA-SHA2-256s, standardized as FIPS 205 — and a
+suite can require it over the whole verified stage:
+
+```bash
+einmo seal my_suite verified --interactive     # after every reviewer has signed
+```
+
+```toml
+[signing]
+section_signer_prefix = "0cd971d216443c0c"     # printed by `einmo seal`
+```
+
+With `section_signer_prefix` set (or `TestConfig::with_required_section_signer`),
+`einmo verify --level verified` also fails unless `verified/` carries a seal
+that verifies against the stage **exactly as it stands**, made by a key with
+that prefix, where that key is not one anyone can derive (the empty
+passphrase, or a passphrase stored in `einmo.toml`).
+
+- **What it adds.** The seal covers every byte of every verified artifact,
+  stamps included, and which artifacts are present. Altering, adding,
+  removing, or forging a verified artifact then means forging SLH-DSA, not
+  Ed25519.
+- **Seal last.** Any later change to `verified/` breaks the seal — including
+  an honest co-signature. The gate says so, and the sealer seals again.
+- **What it does not establish.** It identifies a key, not a person. It is
+  one signature by whoever sealed the stage, not each reviewer's individual
+  attestation: a reviewer's own stamp is still Ed25519. It covers `verified/`
+  only, and no gate outcome.
+- **Cost.** One file of about 40 KB per sealed stage, and a few seconds to
+  sign.
+
+Unset, nothing changes: seals are ignored by every gate, as before. Per-stamp
+post-quantum signatures are a separate, larger proposal (`docs/eimp/EIMP-91.md`).
 
 ### Generate passes when your code ran
 
@@ -808,6 +848,7 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo retract <work_dir> <stage>` | Withdraw artifacts from `output`, `checked`, or `verified`, cascading forward through everything promoted from them. `generated` is refused — it is rebuilt every run. |
 | `einmo flag <work_dir> <stage>` | Move matching files into that stage's own nested `flagged/` sink with an unsigned advisory line. No stamp. |
 | `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. |
+| `einmo seal <work_dir> <stage>` | Sign the whole stage, as it stands, with a post-quantum SLH-DSA (FIPS 205) key, writing `<stage>/.section.sig`. Any later change to the stage breaks the seal. The key comes through the same passphrase cascade as a promotion. See [Sealing the verified stage](#sealing-the-verified-stage-post-quantum). |
 | `einmo census <work_dir>` | Read-only count of who signed each stage and under which signature suite: per stage, each signing key with a class — `anonymous` (a publicly known key, or one whose passphrase is stored in `einmo.toml`), `reviewer` (matches `reviewer_key_prefix`), or `unknown` (any other key; not evidence of a person). It reports and judges nothing; `--json` for tools. Use it before configuring a reviewer or tightening a gate. |
 | `einmo list <work_dir>` | One line per case: `same` (present in every stage, identical), `incomplete` (the stages holding it agree, but some stage does not hold it yet — the normal state of a suite awaiting its next promotion), or `differ` (two stages hold different results). `--differing` shows everything that is not `same`; `--json` carries both `differing` and `state`. |
 | `einmo verify <work_dir>` | Verify signature integrity across one stage (`--stage`) or all stages (`--all`), and judge the suite at `--level output\|checked\|verified`. `--level output` requires `--command`: it generates first, then compares. |
@@ -1148,6 +1189,8 @@ which gate an unpopulated stage should fail.
 | `new(work_dir, level)` | Create a config for the work directory, validating at the given `ValidationLevel`. |
 | `with_validation_level(level)` | Select a different gate for an existing config. |
 | `with_reviewer_key_prefix(hex)` | Name the reviewer key the verified gate requires. |
+| `with_required_section_signer(hex)` | Require `verified/` to be sealed (SLH-DSA) by this key. Unset by default. |
+| `with_verified_passphrase_interactive_only(bool)` | Accept the verified passphrase only from the prompt. A guard rail; off by default. |
 | `require_correspondence(a, b)` | Add a required stage pair checked after `evaluate_all`. |
 | `with_separator(sep)` | Set a custom section separator. |
 | `foolish_separator()` | Use `!!\n` (a Foolish line comment) as the separator. |
@@ -1863,6 +1906,13 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (6)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Sealing the verified stage (post-quantum)": the opt-in
+`section_signer_prefix` requirement and the `einmo seal` command, with what a
+seal adds and does not establish. Corrected the claims section, which said no
+gate consumes `.section.sig`: that is now the default, not the only case.
 
 **Date**: 2026-12-28 (5)
 **Updated By**: Claude Code (Fable 5.2)

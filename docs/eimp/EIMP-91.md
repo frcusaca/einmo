@@ -477,7 +477,13 @@ published format has users.
   CNSA 2.0 parameter set (not re-verified), and would also move einmo's
   classical half to Ed448. Recommendation: ML-DSA-65 + Ed25519 unless einmo
   must meet CNSA 2.0 specifically.
-- **Should the stage section signature become mandatory evidence?** Einmo
+- **(Partly answered 2026-12-28 — as an opt-in, not mandatory.)** `einmo
+  seal` and `[signing] section_signer_prefix` now let a suite require a
+  valid SLH-DSA seal over `verified/` by a named key; see README §"Sealing
+  the verified stage". It was built ahead of this EIMP because it adds no
+  format and changes no default. Whether it should become mandatory, extend
+  to other stages, or carry outcomes is still open:
+  **Should the stage section signature become mandatory evidence?** Einmo
   already has an SLH-DSA signature over a whole stage's bytes. With a signer
   policy and gate consumption (`EIMP-81` §S.7) it would give post-quantum
   integrity to an entire legacy corpus with one signature per stage — a much
@@ -534,6 +540,11 @@ published format has users.
     8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (7)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §Open Questions — recorded that an opt-in required seal over
+`verified/` now exists, and what remains undecided.
 
 **Date**: 2026-12-28 (6)
 **Updated By**: Claude Code (Fable 5.2)

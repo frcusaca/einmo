@@ -324,6 +324,23 @@ pub enum Problem {
     /// applies in any position and beside any co-signer, and needs no
     /// configured reviewer to detect. `pubkey` is the offending key.
     PubliclyKnownKeyAttested { path: PathBuf, pubkey: String },
+    /// A sealer is required ([`TestConfig::with_required_section_signer`])
+    /// and `verified/` has no `.section.sig`.
+    SectionSealMissing { path: PathBuf },
+    /// `verified/.section.sig` is present but does not verify against the
+    /// stage as it stands: an artifact was added, removed, or changed after
+    /// sealing — including by a later co-signature — or the file is damaged.
+    SectionSealInvalid { path: PathBuf, detail: String },
+    /// The seal verifies, but was not made by the required key.
+    SectionSealedByUnexpectedKey {
+        path: PathBuf,
+        expected_prefix: String,
+        found: String,
+    },
+    /// The seal verifies and matches the required prefix, but its key is one
+    /// anyone can derive: the empty passphrase, or a passphrase stored in
+    /// `einmo.toml`.
+    SectionSealedByPubliclyKnownKey { path: PathBuf, pubkey: String },
 }
 
 impl Problem {
@@ -344,6 +361,12 @@ impl Problem {
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
             Problem::KeyDerivedFromEmptyPassphrase { .. } => "key-derived-from-empty-passphrase",
             Problem::PubliclyKnownKeyAttested { .. } => "publicly-known-key-attested",
+            Problem::SectionSealMissing { .. } => "section-seal-missing",
+            Problem::SectionSealInvalid { .. } => "section-seal-invalid",
+            Problem::SectionSealedByUnexpectedKey { .. } => "section-sealed-by-unexpected-key",
+            Problem::SectionSealedByPubliclyKnownKey { .. } => {
+                "section-sealed-by-publicly-known-key"
+            }
         }
     }
 
@@ -380,7 +403,11 @@ impl Problem {
             | Problem::MissingVerifiedAttestation { .. }
             | Problem::MissingExpectedReviewer { .. }
             | Problem::KeyDerivedFromEmptyPassphrase { .. }
-            | Problem::PubliclyKnownKeyAttested { .. } => ValidationLevel::Verified,
+            | Problem::PubliclyKnownKeyAttested { .. }
+            | Problem::SectionSealMissing { .. }
+            | Problem::SectionSealInvalid { .. }
+            | Problem::SectionSealedByUnexpectedKey { .. }
+            | Problem::SectionSealedByPubliclyKnownKey { .. } => ValidationLevel::Verified,
         }
     }
 
@@ -400,7 +427,11 @@ impl Problem {
             | Problem::MissingVerifiedAttestation { path }
             | Problem::MissingExpectedReviewer { path, .. }
             | Problem::KeyDerivedFromEmptyPassphrase { path }
-            | Problem::PubliclyKnownKeyAttested { path, .. } => Some(path),
+            | Problem::PubliclyKnownKeyAttested { path, .. }
+            | Problem::SectionSealMissing { path }
+            | Problem::SectionSealInvalid { path, .. }
+            | Problem::SectionSealedByUnexpectedKey { path, .. }
+            | Problem::SectionSealedByPubliclyKnownKey { path, .. } => Some(path),
         }
     }
 
@@ -444,6 +475,20 @@ impl Problem {
                 "retract it, remove the passphrase from einmo.toml, and have a reviewer sign \
                  with a passphrase that is not written down: \
                  `einmo promote checked to verified <suite> --interactive`"
+            }
+            Problem::SectionSealMissing { .. } => {
+                "once every reviewer has signed, the sealer runs `einmo seal <suite> verified`"
+            }
+            Problem::SectionSealInvalid { .. } => {
+                "find what changed in verified/ since it was sealed (`git diff`); if the \
+                 change is intended, the sealer re-seals with `einmo seal <suite> verified`"
+            }
+            Problem::SectionSealedByUnexpectedKey { .. } => {
+                "the configured sealer must seal: `einmo seal <suite> verified --interactive`"
+            }
+            Problem::SectionSealedByPubliclyKnownKey { .. } => {
+                "seal with a passphrase that is not empty and not written in einmo.toml, and \
+                 configure that key's prefix"
             }
         }
     }
@@ -535,6 +580,32 @@ impl std::fmt::Display for Problem {
             Problem::PubliclyKnownKeyAttested { path, pubkey } => write!(
                 f,
                 "{}: stage:verified is signed by {}…, a key anyone can derive — its passphrase is stored in einmo.toml, or it is the stock build key — so the stamp does not show who attested",
+                path.display(),
+                &pubkey[..pubkey.len().min(16)]
+            ),
+            Problem::SectionSealMissing { path } => write!(
+                f,
+                "{}: verified/ is not sealed — a post-quantum section signature is required and none is present",
+                path.display()
+            ),
+            Problem::SectionSealInvalid { path, detail } => write!(
+                f,
+                "{}: the seal on verified/ does not verify against the stage as it stands ({detail})",
+                path.display()
+            ),
+            Problem::SectionSealedByUnexpectedKey {
+                path,
+                expected_prefix,
+                found,
+            } => write!(
+                f,
+                "{}: verified/ is sealed by {}…, not by the required key {expected_prefix}",
+                path.display(),
+                &found[..found.len().min(16)]
+            ),
+            Problem::SectionSealedByPubliclyKnownKey { path, pubkey } => write!(
+                f,
+                "{}: verified/ is sealed by {}…, a key anyone can derive — the empty passphrase, or one stored in einmo.toml",
                 path.display(),
                 &pubkey[..pubkey.len().min(16)]
             ),
@@ -812,6 +883,8 @@ impl EinmoTestRunner {
         // is valid (V6/V7).
         if level == ValidationLevel::Verified {
             add!(self.attestation_problems()?);
+            // Opt-in: the stage as a whole, under a post-quantum signature.
+            add!(self.section_seal_problems()?);
         }
 
         Ok(SuiteIntegrity { problems })
@@ -962,6 +1035,55 @@ impl EinmoTestRunner {
         }
         out.sort_by(|x, y| x.path().cmp(&y.path()));
         Ok(out)
+    }
+
+    /// Is `verified/` sealed by the required key? Asked only when a sealer is
+    /// configured ([`TestConfig::with_required_section_signer`]); otherwise
+    /// the gate ignores section signatures, as it always has.
+    fn section_seal_problems(&self) -> Result<Vec<Problem>> {
+        let Some(expected) = self.config.required_section_signer() else {
+            return Ok(Vec::new());
+        };
+        let path = PathBuf::from(".section.sig");
+        let signer = crate::corpus_signer::CorpusSigner::for_suite(&self.config)?;
+        let found = match signer.sealed_by(Stage::Verified) {
+            Ok(None) => return Ok(vec![Problem::SectionSealMissing { path }]),
+            Ok(Some(pubkey)) => pubkey,
+            Err(error) => {
+                return Ok(vec![Problem::SectionSealInvalid {
+                    path,
+                    detail: error.to_string(),
+                }]);
+            }
+        };
+        // An empty prefix would match every key; it names no sealer.
+        if expected.is_empty() || !found.starts_with(expected) {
+            return Ok(vec![Problem::SectionSealedByUnexpectedKey {
+                path,
+                expected_prefix: expected.to_string(),
+                found,
+            }]);
+        }
+        // The required key must not be one anyone can derive. Checked only
+        // now, for the one key that matched: each derivation costs Argon2id.
+        let mut public_passphrases = vec![""];
+        public_passphrases.extend(
+            Stage::ALL
+                .iter()
+                .filter_map(|&stage| self.config.stage_passphrase(stage)),
+        );
+        public_passphrases.sort_unstable();
+        public_passphrases.dedup();
+        if public_passphrases
+            .into_iter()
+            .any(|passphrase| crate::corpus_signer::section_pubkey_hex(passphrase) == found)
+        {
+            return Ok(vec![Problem::SectionSealedByPubliclyKnownKey {
+                path,
+                pubkey: found,
+            }]);
+        }
+        Ok(Vec::new())
     }
 
     fn is_catastrophe_crumb(&self, out_path: &Path) -> bool {
@@ -2045,6 +2167,183 @@ mod tests {
         promote_generated_to_output(&config);
         promote_with(&config, Stage::Output, Stage::Checked, "checker");
         (tmp, config)
+    }
+
+    // ---- the opt-in post-quantum seal on verified/ ----
+
+    fn seal(config: &TestConfig, passphrase: &str) -> String {
+        crate::corpus_signer::CorpusSigner::for_suite(config)
+            .unwrap()
+            .sign(
+                Stage::Verified,
+                &crate::config::KeySource::from_passphrase(passphrase),
+            )
+            .unwrap()
+            .pubkey_hex()
+            .to_string()
+    }
+
+    fn verified_case() -> (tempfile::TempDir, TestConfig) {
+        let (tmp, config) = checked_case();
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-private-reviewer",
+        );
+        (tmp, config)
+    }
+
+    fn kinds(problems: &[Problem]) -> Vec<&'static str> {
+        problems.iter().map(Problem::kind).collect()
+    }
+
+    /// Unconfigured, the gate ignores section signatures exactly as before —
+    /// absent, present, or even invalid.
+    #[test]
+    fn the_seal_is_ignored_unless_a_sealer_is_required() {
+        let (_tmp, config) = verified_case();
+        assert!(
+            verified_problems(&config).is_empty(),
+            "no seal, none required"
+        );
+        seal(&config, "the-sealer");
+        assert!(
+            verified_problems(&config).is_empty(),
+            "a seal, none required"
+        );
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-second-reviewer",
+        );
+        assert!(
+            verified_problems(&config).is_empty(),
+            "a stale seal, none required: still not a gate input"
+        );
+    }
+
+    #[test]
+    fn a_required_seal_that_is_absent_fails_the_verified_gate() {
+        let (_tmp, config) = verified_case();
+        let required = config.with_required_section_signer("abcd");
+        assert_eq!(
+            kinds(&verified_problems(&required)),
+            ["section-seal-missing"]
+        );
+    }
+
+    #[test]
+    fn a_seal_by_the_required_key_passes() {
+        let (_tmp, config) = verified_case();
+        let sealer = seal(&config, "the-sealer");
+        let required = config.with_required_section_signer(&sealer[..16]);
+        assert!(verified_problems(&required).is_empty());
+    }
+
+    #[test]
+    fn a_seal_by_another_key_fails() {
+        let (_tmp, config) = verified_case();
+        let sealer = seal(&config, "the-sealer");
+        let other = seal(&config, "someone-else");
+        assert_ne!(sealer, other);
+        let required = config.with_required_section_signer(&sealer[..16]);
+        let problems = verified_problems(&required);
+        assert_eq!(kinds(&problems), ["section-sealed-by-unexpected-key"]);
+        assert!(problems[0].to_string().contains(&sealer[..16]));
+    }
+
+    /// The seal covers the stage as it stands. Anything that changes
+    /// verified/ afterwards — here an honest co-signature — breaks it, and
+    /// the stage must be sealed again. Sealing is the last act.
+    #[test]
+    fn a_change_after_sealing_breaks_the_seal() {
+        let (_tmp, config) = verified_case();
+        let sealer = seal(&config, "the-sealer");
+        let required = config.clone().with_required_section_signer(&sealer[..16]);
+        assert!(verified_problems(&required).is_empty());
+
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-second-reviewer",
+        );
+        assert_eq!(
+            kinds(&verified_problems(&required)),
+            ["section-seal-invalid"]
+        );
+
+        seal(&config, "the-sealer");
+        assert!(verified_problems(&required).is_empty(), "re-sealed");
+    }
+
+    /// An artifact removed from verified/ after sealing is caught by the
+    /// seal even though every remaining artifact still verifies on its own.
+    #[test]
+    fn the_seal_notices_a_removed_artifact() {
+        let (_tmp, runner) = suite();
+        let config = runner
+            .config()
+            .clone()
+            .with_validation_level(ValidationLevel::Verified);
+        for name in ["a.foo", "b.foo"] {
+            std::fs::write(config.input_path().join(name), name).unwrap();
+        }
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        promote_with(&config, Stage::Output, Stage::Checked, "checker");
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-private-reviewer",
+        );
+        let sealer = seal(&config, "the-sealer");
+        let required = config.clone().with_required_section_signer(&sealer[..16]);
+        assert!(verified_problems(&required).is_empty());
+
+        std::fs::remove_file(config.stage_dir(Stage::Verified).join("b.foo.einmo")).unwrap();
+        assert!(kinds(&verified_problems(&required)).contains(&"section-seal-invalid"));
+    }
+
+    /// Naming a key anyone can derive as the sealer does not make it one.
+    #[test]
+    fn a_seal_by_a_publicly_known_key_fails_even_when_named() {
+        let (_tmp, config) = verified_case();
+        let empty = seal(&config, "");
+        let named = config.clone().with_required_section_signer(&empty[..16]);
+        assert_eq!(
+            kinds(&verified_problems(&named)),
+            ["section-sealed-by-publicly-known-key"]
+        );
+
+        let stored = seal(&config, "written-down");
+        let on_disk = with_einmo_toml(
+            &config,
+            &format!(
+                "[signing]\nchecked = \"written-down\"\nsection_signer_prefix = \"{}\"\n",
+                &stored[..16]
+            ),
+        );
+        assert_eq!(on_disk.required_section_signer(), Some(&stored[..16]));
+        assert_eq!(
+            kinds(&verified_problems(&on_disk)),
+            ["section-sealed-by-publicly-known-key"]
+        );
+    }
+
+    /// An empty prefix matches every key by `starts_with`; it must match none.
+    #[test]
+    fn an_empty_required_prefix_matches_no_sealer() {
+        let (_tmp, config) = verified_case();
+        seal(&config, "the-sealer");
+        let required = config.with_required_section_signer("");
+        assert_eq!(
+            kinds(&verified_problems(&required)),
+            ["section-sealed-by-unexpected-key"]
+        );
     }
 
     /// `config`, re-read from disk after `einmo.toml` was written.

@@ -153,6 +153,9 @@ pub struct TestConfig {
     /// An `einmo.toml` that exists but could not be read or parsed, as
     /// `"<path>: <why>"`. See [`TestConfig::ensure_readable`].
     unreadable_config: Option<String>,
+    /// Hex prefix of the SLH-DSA key that must have sealed `verified/`. See
+    /// [`TestConfig::with_required_section_signer`].
+    section_signer_prefix: Option<String>,
     /// Configurable recursion depth limit for the directory walk (Feature A).
     walk_depth_limit: usize,
     /// Per-test duration limit (`EINMO_DURATION_LIMIT`, Feature B).
@@ -211,6 +214,7 @@ impl TestConfig {
         let (toml, unreadable_config) = load_einmo_toml(&work_dir);
         TestConfig {
             unreadable_config,
+            section_signer_prefix: toml.signing.section_signer_prefix.clone(),
             work_dir,
             input_dir: "input".into(),
             stages: StageDirs::default(),
@@ -399,6 +403,44 @@ impl TestConfig {
     pub fn with_reviewer_key_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.reviewer_key_prefix = Some(prefix.into());
         self
+    }
+
+    /// Require the `verified` stage to be **sealed**: covered, exactly as it
+    /// stands, by a valid SLH-DSA (FIPS 205) section signature whose public
+    /// key starts with `prefix` (`[signing] section_signer_prefix` in
+    /// `einmo.toml`). Unset by default, and then the gate ignores section
+    /// signatures entirely, as it always has.
+    ///
+    /// When set, `--level verified` additionally fails if `verified/` has no
+    /// `.section.sig`, if that signature does not verify against the stage's
+    /// current ordered contents, if its key does not match `prefix`, or if
+    /// its key is one anyone can derive.
+    ///
+    /// # What this adds
+    ///
+    /// The per-artifact stamps are Ed25519, which a quantum adversary can
+    /// forge. The seal is a hash-based post-quantum signature over every
+    /// byte of every verified artifact — stamps included — and over which
+    /// artifacts are present. With it required, forging or altering a
+    /// verified artifact means forging SLH-DSA, not Ed25519.
+    ///
+    /// # What it does not
+    ///
+    /// It identifies a key, not a person. It attests the stage as a whole,
+    /// by whoever sealed it — not each reviewer's individual judgement. And
+    /// it covers `verified/` only: it says nothing about `checked/` or
+    /// `output/`, or about any gate's outcome.
+    #[must_use]
+    pub fn with_required_section_signer(mut self, prefix: impl Into<String>) -> Self {
+        self.section_signer_prefix = Some(prefix.into());
+        self
+    }
+
+    /// The required sealer's SLH-DSA key prefix, if one is configured. See
+    /// [`with_required_section_signer`](Self::with_required_section_signer).
+    #[must_use]
+    pub fn required_section_signer(&self) -> Option<&str> {
+        self.section_signer_prefix.as_deref()
     }
 
     /// Refuse to proceed if an `einmo.toml` that applies to this suite exists
@@ -811,6 +853,8 @@ pub struct SigningConfig {
     pub verified: Option<String>,
     /// Hex prefix of the human reviewer's key (Verified level, V6).
     pub reviewer_key_prefix: Option<String>,
+    /// Hex prefix of the SLH-DSA key that must have sealed `verified/`.
+    pub section_signer_prefix: Option<String>,
     /// `[signing] verified_source`: `Some(true)` for `"interactive"` (and for
     /// any unrecognized value — it fails closed), `Some(false)` for `"any"`,
     /// `None` when unset. See
@@ -910,6 +954,11 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .collation
                 .clone()
                 .or(crate_wide.signing.collation),
+            section_signer_prefix: per_suite
+                .signing
+                .section_signer_prefix
+                .clone()
+                .or(crate_wide.signing.section_signer_prefix),
             // Restriction wins: a suite's own file cannot relax a guard set
             // above it. Otherwise the nearer file's explicit choice stands.
             verified_interactive_only: match (
@@ -971,6 +1020,12 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
         }
         if let Some(v) = signing.get("collation").and_then(|v| v.as_str()) {
             config.signing.collation = Some(v.to_string());
+        }
+        if let Some(v) = signing
+            .get("section_signer_prefix")
+            .and_then(|v| v.as_str())
+        {
+            config.signing.section_signer_prefix = Some(v.to_string());
         }
         if let Some(v) = signing.get("verified_source") {
             // Only the exact word "any" lifts the restriction. Anything else
