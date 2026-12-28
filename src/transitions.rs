@@ -443,6 +443,89 @@ fn glob_match(text: &str, pattern: &str) -> bool {
 mod tests {
     use super::*;
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// Collecting artifacts: only `.einmo` files, through directories and
+    /// symlinks alike, skipping a dangling link, and no deeper than the
+    /// limit.
+    #[cfg(unix)]
+    #[test]
+    fn collecting_artifacts_takes_only_einmo_files_and_respects_the_depth_limit() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        for file in ["top.einmo", "top.txt", "sub/deep.einmo", "sub/deep.txt"] {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        std::fs::write(elsewhere.join("linked.einmo"), "x").unwrap();
+        std::fs::write(elsewhere.join("plain.txt"), "x").unwrap();
+        symlink(elsewhere.join("linked.einmo"), root.join("via-link.einmo")).unwrap();
+        symlink(elsewhere.join("plain.txt"), root.join("via-link.txt")).unwrap();
+        symlink(&elsewhere, root.join("linked-dir")).unwrap();
+        symlink(tmp.path().join("nowhere"), root.join("dangling.einmo")).unwrap();
+
+        let collect = |start: &Path, limit: usize| {
+            let mut found = Vec::new();
+            collect_einmo_files(start, &mut found, limit).map(|()| {
+                let mut names: Vec<String> = found
+                    .iter()
+                    .map(|p| {
+                        p.strip_prefix(&root)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect();
+                names.sort();
+                names
+            })
+        };
+        let all = [
+            "linked-dir/linked.einmo",
+            "sub/deep.einmo",
+            "top.einmo",
+            "via-link.einmo",
+        ];
+        assert_eq!(collect(&root, 8).unwrap(), all);
+        assert_eq!(
+            collect(&root, 1).unwrap(),
+            all,
+            "depth 1 is within a limit of 1"
+        );
+        let error = collect(&root, 0).unwrap_err().to_string();
+        assert!(error.contains("exceeded max depth 0"), "{error}");
+
+        // A single file, named directly.
+        assert_eq!(collect(&root.join("top.einmo"), 8).unwrap(), ["top.einmo"]);
+        assert!(collect(&root.join("top.txt"), 8).unwrap().is_empty());
+        assert!(collect(&root.join("absent"), 8).unwrap().is_empty());
+    }
+
+    /// With a filter, only the inputs it matches are looked for.
+    #[test]
+    fn a_filter_narrows_the_artifacts_looked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Output);
+        let target = tmp.path().join("target");
+        std::fs::create_dir_all(config.input_path()).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        for name in ["apple", "banana", "cherry"] {
+            std::fs::write(config.input_path().join(format!("{name}.foo")), "x").unwrap();
+        }
+        for name in ["apple", "banana"] {
+            std::fs::write(target.join(format!("{name}.foo.einmo")), "x").unwrap();
+        }
+        let found = |filter: Option<&str>| {
+            matching_mirror_paths_in(&config, &target, filter, None).unwrap()
+        };
+        assert_eq!(found(None).len(), 2, "cherry has nothing at the target");
+        assert_eq!(found(Some("apple*")), [PathBuf::from("apple.foo.einmo")]);
+        assert!(found(Some("cherry*")).is_empty());
+    }
+
     /// The spellings a shell hands over all name the same case, including
     /// an absolute path when the suite itself was named relatively.
     #[test]

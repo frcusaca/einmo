@@ -1,0 +1,770 @@
+//! The `einmo` binary, run for real against scratch suites.
+//!
+//! Every command is run as a person would run it, and what it prints and
+//! the code it exits with are checked. Unit tests cover the parts; these
+//! cover that the parts are wired to the commands (a command replaced by
+//! "do nothing, exit 0" passed every unit test before this file existed).
+
+#![cfg(unix)]
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+struct Suite {
+    dir: tempfile::TempDir,
+    journal: tempfile::TempDir,
+}
+
+impl Suite {
+    /// A suite with inputs `a.txt` ("one") and `b.txt` ("two"); the
+    /// evaluator used throughout is `cat`.
+    fn new() -> Suite {
+        let suite = Suite {
+            dir: tempfile::tempdir().unwrap(),
+            journal: tempfile::tempdir().unwrap(),
+        };
+        std::fs::create_dir_all(suite.path().join("input")).unwrap();
+        suite.write_input("a.txt", "one\n");
+        suite.write_input("b.txt", "two\n");
+        suite
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn write_input(&self, name: &str, content: &str) {
+        std::fs::write(self.path().join("input").join(name), content).unwrap();
+    }
+
+    fn run(&self, args: &[&str]) -> Ran {
+        self.run_with_stdin(args, "")
+    }
+
+    fn run_with_stdin(&self, args: &[&str], stdin: &str) -> Ran {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_einmo"))
+            .args(args)
+            .current_dir(self.path())
+            .env("EINMO_JOURNAL_DIR", self.journal.path())
+            .env_remove("EINMO_PASSPHRASE")
+            .env_remove("EINMO_PARALLEL")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        Ran {
+            code: output.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&output.stdout).into_owned(),
+            err: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// Run, and require success.
+    fn ok(&self, args: &[&str]) -> Ran {
+        let ran = self.run(args);
+        assert_eq!(ran.code, 0, "einmo {args:?}\n{}\n{}", ran.out, ran.err);
+        ran
+    }
+
+    fn generate(&self) -> Ran {
+        self.ok(&["generate", ".", "--command", "cat"])
+    }
+
+    /// Generated and accepted as the baseline.
+    fn at_output() -> Suite {
+        let suite = Suite::new();
+        suite.generate();
+        suite.ok(&[
+            "promote",
+            "generated",
+            "to",
+            "output",
+            ".",
+            "--passphrase",
+            "",
+        ]);
+        suite
+    }
+
+    /// As [`Suite::at_output`], then promoted to `checked` by the computer key.
+    fn at_checked() -> Suite {
+        let suite = Suite::at_output();
+        suite.ok(&[
+            "promote",
+            "output",
+            "to",
+            "checked",
+            ".",
+            "--passphrase",
+            "",
+        ]);
+        suite
+    }
+
+    fn exists(&self, rel: &str) -> bool {
+        self.path().join(rel).exists()
+    }
+}
+
+/// The first eight hex digits of the key that signed `stamp` in `shown`
+/// (the output of `einmo show`).
+fn key_of(shown: &str, stamp: &str) -> String {
+    let line = shown
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with(stamp))
+        .unwrap_or_else(|| panic!("no {stamp} stamp in:\n{shown}"));
+    let after = line.split("pubkey=").nth(1).unwrap();
+    after.chars().take(8).collect()
+}
+
+#[test]
+fn generate_promote_list_and_the_gates_from_an_empty_suite() {
+    let suite = Suite::new();
+    let generated = suite.generate();
+    assert!(
+        generated.out.contains("  ✓ a.txt.einmo\n"),
+        "{}",
+        generated.out
+    );
+    assert!(generated.out.contains("generated 2 file(s), 0 failure(s)"));
+    assert!(suite.exists("generated/a.txt.einmo"));
+    assert!(
+        !suite.exists("output/a.txt.einmo"),
+        "generate never writes output/"
+    );
+
+    let promoted = suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    assert!(
+        promoted
+            .out
+            .contains("promoted 2 file(s) generated to output")
+    );
+
+    let listed = suite.ok(&["list", "."]);
+    assert_eq!(
+        listed.out,
+        "a.txt.einmo\tincomplete\tgenerated:ok output:ok checked:— verified:—\n\
+         b.txt.einmo\tincomplete\tgenerated:ok output:ok checked:— verified:—\n"
+    );
+    assert!(listed.err.contains("2 test(s)"), "{}", listed.err);
+
+    let gate = suite.ok(&["verify", ".", "--level", "output", "--command", "cat"]);
+    assert!(
+        gate.out.contains("signatures: 4 of 4 file(s)"),
+        "{}",
+        gate.out
+    );
+    assert!(gate.out.contains("output gate: passed"), "{}", gate.out);
+
+    // Nothing is checked yet, so the checked gate is not satisfied.
+    let unchecked = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(unchecked.code, 1);
+    assert!(
+        unchecked.out.contains("checked gate: FAILED"),
+        "{}",
+        unchecked.out
+    );
+    assert!(
+        unchecked
+            .err
+            .contains("the checked gate found 2 problem(s)"),
+        "{}",
+        unchecked.err
+    );
+
+    suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    let checked = suite.ok(&["verify", ".", "--level", "checked"]);
+    assert!(
+        checked.out.contains("checked gate: passed"),
+        "{}",
+        checked.out
+    );
+    assert_eq!(checked.err, "", "a clean gate says nothing on stderr");
+
+    let json = suite.ok(&["verify", ".", "--level", "checked", "--json"]);
+    assert_eq!(
+        json.out,
+        "{\"failures\":0,\"files\":6,\"flagged\":0,\"gate\":\"passed\",\
+         \"integrity_violations\":[],\"level\":\"checked\"}\n"
+    );
+}
+
+#[test]
+fn list_filters_and_reports_only_what_differs() {
+    let suite = Suite::at_checked();
+    let filtered = suite.ok(&["list", ".", "--filter", "b.txt"]);
+    assert!(
+        filtered.out.starts_with("b.txt.einmo\t"),
+        "{}",
+        filtered.out
+    );
+    assert_eq!(filtered.out.lines().count(), 1);
+    assert!(filtered.err.contains("1 test(s)"));
+
+    let json = suite.ok(&["list", ".", "--json"]);
+    assert_eq!(json.out.lines().count(), 2);
+    assert!(
+        json.out.contains("\"test\":\"a.txt.einmo\""),
+        "{}",
+        json.out
+    );
+    assert_eq!(json.err, "", "--json prints no count line");
+
+    // Absent at verified, so both still count as differing.
+    let differing = suite.ok(&["list", ".", "--differing"]);
+    assert_eq!(differing.out.lines().count(), 2);
+
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "a long passphrase a person would type",
+    ]);
+    let all = suite.ok(&["list", "."]);
+    assert!(
+        all.out
+            .contains("a.txt.einmo\tsame\tgenerated:ok output:ok checked:ok verified:ok"),
+        "{}",
+        all.out
+    );
+    let differing = suite.ok(&["list", ".", "--differing"]);
+    assert_eq!(differing.out, "");
+    assert!(differing.err.contains("0 test(s)"));
+}
+
+#[test]
+fn compare_reports_differences_and_fails_only_when_asked_to() {
+    let suite = Suite::at_output();
+    let same = suite.ok(&["compare", "generated", "output", ".", "--require-match"]);
+    assert!(same.out.contains("2 matching, 0 differing"), "{}", same.out);
+
+    suite.write_input("b.txt", "TWO\n");
+    suite.generate();
+    let plain = suite.ok(&["compare", "generated", "output", "."]);
+    assert!(
+        plain.out.contains("1 matching, 1 differing"),
+        "{}",
+        plain.out
+    );
+    assert!(
+        plain
+            .out
+            .contains("  differing b.txt.einmo [INPUT, OUTPUT]"),
+        "{}",
+        plain.out
+    );
+    assert!(!plain.out.contains("+two"), "no diff unless asked");
+
+    let diff = suite.ok(&["compare", "generated", "output", ".", "--diff"]);
+    for line in [
+        "--- generated OUTPUT",
+        "+++ output OUTPUT",
+        "    -TWO",
+        "    +two",
+    ] {
+        assert!(diff.out.contains(line), "missing {line:?} in\n{}", diff.out);
+    }
+
+    let required = suite.run(&["compare", "generated", "output", ".", "--require-match"]);
+    assert_eq!(required.code, 1);
+    assert!(
+        required.err.contains("generated does not match output"),
+        "{}",
+        required.err
+    );
+
+    // The output gate sees the same difference.
+    let gate = suite.run(&["verify", ".", "--level", "output", "--command", "cat"]);
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.out.contains("output gate: FAILED: 2 problem(s)"),
+        "{}",
+        gate.out
+    );
+    assert!(
+        gate.err
+            .contains("b.txt.einmo: section OUTPUT differs between generated/ and output/"),
+        "{}",
+        gate.err
+    );
+}
+
+#[test]
+fn show_and_body_print_a_verified_artifact_and_refuse_a_changed_one() {
+    let suite = Suite::at_output();
+    let shown = suite.ok(&["show", "output/a.txt.einmo"]);
+    for line in [
+        "test:     a.txt",
+        "status:   normal",
+        "sections: INPUT, OUTPUT, COMMENTS, STAMPS",
+    ] {
+        assert!(
+            shown.out.contains(line),
+            "missing {line:?} in\n{}",
+            shown.out
+        );
+    }
+    assert!(
+        shown.out.contains("  stage:output pubkey=5b846599"),
+        "{}",
+        shown.out
+    );
+    assert!(
+        !shown.out.contains("reference:"),
+        "no reference, so no line for it"
+    );
+    assert!(!shown.out.contains("advisory"), "{}", shown.out);
+
+    let body = suite.ok(&["body", "output/a.txt.einmo"]);
+    assert!(body.out.starts_with("=== INPUT ===\none\n"), "{}", body.out);
+    assert!(body.out.contains("=== OUTPUT ===\none\n"), "{}", body.out);
+    let section = suite.ok(&["body", "output/a.txt.einmo", "--section", "output"]);
+    assert_eq!(section.out, "=== OUTPUT ===\none\n\n");
+    let bare = suite.ok(&[
+        "body",
+        "output/a.txt.einmo",
+        "--section",
+        "output",
+        "--bare",
+    ]);
+    assert!(!bare.out.contains("==="), "{}", bare.out);
+    assert!(bare.out.starts_with("one\n"), "{:?}", bare.out);
+    let missing = suite.run(&["body", "output/a.txt.einmo", "--section", "nope"]);
+    assert_eq!(missing.code, 1);
+    assert!(
+        missing.err.contains("no section \"nope\""),
+        "{}",
+        missing.err
+    );
+
+    // One byte of signed content changed by hand.
+    let path = suite.path().join("output/a.txt.einmo");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replacen("\none\n", "\nonf\n", 1)).unwrap();
+    for command in ["show", "body"] {
+        let refused = suite.run(&[command, "output/a.txt.einmo"]);
+        assert_eq!(refused.code, 1, "{command}");
+        assert_eq!(
+            refused.out, "",
+            "{command} prints nothing it could not verify"
+        );
+        assert!(
+            refused.err.contains("signature verification failed"),
+            "{}",
+            refused.err
+        );
+    }
+    let gate = suite.run(&["verify", "."]);
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.out.contains("signatures: 3 of 4 file(s)"),
+        "{}",
+        gate.out
+    );
+    assert!(gate.out.contains("  FAILED a.txt.einmo"), "{}", gate.out);
+    let json = suite.run(&["verify", ".", "--json"]);
+    assert_eq!(json.code, 1);
+    assert!(json.out.contains("\"failures\":1"), "{}", json.out);
+    assert!(json.out.contains("\"gate\":\"failed\""), "{}", json.out);
+}
+
+#[test]
+fn a_flag_moves_the_artifact_aside_fails_the_gate_and_is_announced() {
+    let suite = Suite::at_checked();
+    let flagged = suite.ok(&["flag", ".", "checked", "a.txt", "--reason", "looks odd"]);
+    assert!(
+        flagged.out.contains("flagged 1 file(s) from checked"),
+        "{}",
+        flagged.out
+    );
+    assert!(!suite.exists("checked/a.txt.einmo"));
+    assert!(suite.exists("checked/flagged/a.txt.einmo"));
+    assert!(
+        suite.exists("checked/b.txt.einmo"),
+        "only the named case is flagged"
+    );
+
+    let shown = suite.ok(&["show", "checked/flagged/a.txt.einmo"]);
+    assert!(
+        shown.out.contains(
+            "advisory (UNSIGNED: anyone can add or change this text): # flagged: looks odd"
+        ),
+        "{}",
+        shown.out
+    );
+
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(gate.code, 1);
+    assert!(gate.out.contains("1 flagged artifact(s)"), "{}", gate.out);
+    assert!(
+        gate.err.contains("warning: 1 flagged artifact(s) present:"),
+        "{}",
+        gate.err
+    );
+    assert!(
+        gate.err.contains("  a.txt.einmo (checked stage)"),
+        "{}",
+        gate.err
+    );
+
+    // A run scoped to one file checks that file's signatures and makes no
+    // claim about the suite: no gate verdict, no flag warning.
+    let scoped = suite.ok(&["verify", ".", "b.txt"]);
+    assert!(
+        scoped.out.contains("checked gate: not evaluated"),
+        "{}",
+        scoped.out
+    );
+    assert_eq!(scoped.err, "");
+
+    // The file list can come from standard input.
+    let piped = suite.run_with_stdin(
+        &["flag", ".", "output", "-", "--reason", "piped"],
+        "b.txt\n",
+    );
+    assert_eq!(piped.code, 0, "{}", piped.err);
+    assert!(
+        piped.out.contains("flagged 1 file(s) from output"),
+        "{}",
+        piped.out
+    );
+    assert!(suite.exists("output/flagged/b.txt.einmo"));
+    assert!(suite.exists("output/a.txt.einmo"));
+}
+
+#[test]
+fn a_flag_downgraded_to_a_warning_is_still_announced() {
+    let suite = Suite::at_checked();
+    suite.write_input("c.txt", "three\n");
+    suite.generate();
+    suite.ok(&["flag", ".", "generated", "c.txt", "--reason", "not ready"]);
+    let strict = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(strict.code, 1);
+    let lenient = suite.ok(&["verify", ".", "--level", "checked", "--flag-is-not-failure"]);
+    assert!(
+        lenient.out.contains("checked gate: passed"),
+        "{}",
+        lenient.out
+    );
+    assert!(
+        lenient
+            .err
+            .contains("warning: 1 flagged artifact(s) present:"),
+        "{}",
+        lenient.err
+    );
+}
+
+#[test]
+fn retract_removes_the_named_case_even_after_its_input_is_gone() {
+    let suite = Suite::at_checked();
+    std::fs::remove_file(suite.path().join("input/b.txt")).unwrap();
+    let retracted = suite.ok(&["retract", ".", "checked", "b.txt"]);
+    assert!(
+        retracted.out.contains("retracted 1 artifact(s):"),
+        "{}",
+        retracted.out
+    );
+    assert!(
+        retracted.out.contains("  checked/b.txt.einmo"),
+        "{}",
+        retracted.out
+    );
+    assert!(!suite.exists("checked/b.txt.einmo"));
+    assert!(suite.exists("checked/a.txt.einmo"));
+    assert!(
+        suite.exists("output/b.txt.einmo"),
+        "retraction cascades forward only"
+    );
+
+    let unknown = suite.run(&["retract", ".", "checked", "nothing.txt"]);
+    assert_ne!(unknown.code, 0);
+    assert!(
+        unknown.err.contains("is not a case of this suite"),
+        "{}",
+        unknown.err
+    );
+}
+
+#[test]
+fn confirm_signatures_counts_matches_and_fails_only_when_all_are_required() {
+    let suite = Suite::at_output();
+    let all = suite.ok(&["confirm-signatures", ".", "5b846599", "--require-all"]);
+    assert!(
+        all.out
+            .contains("4 file(s) match prefix \"5b846599\", 0 do not"),
+        "{}",
+        all.out
+    );
+    let none = suite.ok(&["confirm-signatures", ".", "ffff"]);
+    assert!(
+        none.out
+            .contains("0 file(s) match prefix \"ffff\", 4 do not"),
+        "{}",
+        none.out
+    );
+    let required = suite.run(&["confirm-signatures", ".", "ffff", "--require-all"]);
+    assert_eq!(required.code, 1);
+}
+
+#[test]
+fn a_passphrase_from_standard_input_derives_the_same_key_as_one_given_directly() {
+    let direct = Suite::at_output();
+    direct.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "a checker's phrase",
+    ]);
+    let piped = Suite::at_output();
+    let ran = piped.run_with_stdin(
+        &[
+            "promote",
+            "output",
+            "to",
+            "checked",
+            ".",
+            "--stdin-passphrase",
+        ],
+        "a checker's phrase\r\n",
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+
+    let key = |suite: &Suite| {
+        key_of(
+            &suite.ok(&["show", "checked/a.txt.einmo"]).out,
+            "stage:checked",
+        )
+    };
+    assert_eq!(key(&direct), key(&piped));
+    assert_ne!(key(&piped), "5b846599", "not the empty passphrase's key");
+}
+
+#[test]
+fn a_short_passphrase_is_warned_about_only_when_signing_for_a_person() {
+    let suite = Suite::at_output();
+    let checked = suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "short",
+    ]);
+    assert!(!checked.err.contains("warning"), "{}", checked.err);
+    let verified = suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "short",
+    ]);
+    assert!(
+        verified
+            .err
+            .contains("einmo: warning: this passphrase has 5 character(s)"),
+        "{}",
+        verified.err
+    );
+    let long = Suite::at_checked();
+    let verified = long.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "a long passphrase a person would type",
+    ]);
+    assert!(!verified.err.contains("warning"), "{}", verified.err);
+}
+
+#[test]
+fn seal_and_census_report_the_seal_and_who_signed() {
+    let suite = Suite::at_checked();
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "a long passphrase a person would type",
+    ]);
+    let before = suite.ok(&["census", "."]);
+    assert!(
+        before.out.contains("signature suite ed25519-argon2id-v1:"),
+        "{}",
+        before.out
+    );
+    assert!(
+        before.out.contains("verified: 2 artifact(s)"),
+        "{}",
+        before.out
+    );
+    assert!(
+        before
+            .out
+            .contains("  2 of 2 signed only by publicly known keys"),
+        "{}",
+        before.out
+    );
+    assert!(
+        !before.out.contains("0 of 2 signed only"),
+        "a stage signed by a private key gets no such line:\n{}",
+        before.out
+    );
+    assert!(
+        !before.out.contains("without a stage stamp"),
+        "{}",
+        before.out
+    );
+    assert!(
+        !before.out.contains("failing verification"),
+        "{}",
+        before.out
+    );
+    assert!(
+        !before.out.contains("sealed"),
+        "no seal yet:\n{}",
+        before.out
+    );
+    let json = suite.ok(&["census", ".", "--json"]);
+    assert!(!json.out.contains("\"state\":\"valid\""), "{}", json.out);
+    assert!(
+        json.out
+            .contains("\"seal\":{\"detail\":\"\",\"state\":\"none\"}"),
+        "{}",
+        json.out
+    );
+
+    let sealed = suite.ok(&[
+        "seal",
+        ".",
+        "verified",
+        "--passphrase",
+        "a sealing phrase of some length",
+    ]);
+    assert!(
+        sealed
+            .out
+            .contains("sealed verified: 2 artifact(s) under SLH-DSA-SHA2-256s (FIPS 205) by "),
+        "{}",
+        sealed.out
+    );
+    assert!(suite.exists("verified/.section.sig"));
+    let sealer: String = sealed
+        .out
+        .split(" by ")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take(16)
+        .collect();
+    let valid = suite.ok(&["census", "."]);
+    assert!(
+        valid.out.contains(&format!(
+            "  sealed, post-quantum (SLH-DSA-SHA2-256s) by {sealer}"
+        )),
+        "the census names the sealer {sealer}:\n{}",
+        valid.out
+    );
+    assert!(!valid.out.contains("NOT VALID"), "{}", valid.out);
+    let json = suite.ok(&["census", ".", "--json"]);
+    assert!(json.out.contains("\"state\":\"valid\""), "{}", json.out);
+    assert!(
+        json.out.contains(&format!("\"detail\":\"{sealer}")),
+        "{}",
+        json.out
+    );
+
+    // Any change to the stage after sealing breaks the seal.
+    suite.ok(&["retract", ".", "verified", "b.txt"]);
+    let broken = suite.ok(&["census", "."]);
+    assert!(
+        broken
+            .out
+            .contains("seal present but NOT VALID for the stage as it stands"),
+        "{}",
+        broken.out
+    );
+    let json = suite.ok(&["census", ".", "--json"]);
+    assert!(json.out.contains("\"state\":\"invalid\""), "{}", json.out);
+}
+
+#[test]
+fn self_check_prints_this_binarys_hash_and_compares_it() {
+    let suite = Suite::new();
+    let plain = suite.ok(&["self-check"]);
+    let hash = plain
+        .out
+        .trim()
+        .rsplit("sha256:")
+        .next()
+        .unwrap()
+        .to_string();
+    assert_eq!(hash.len(), 64, "{}", plain.out);
+    assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(
+        plain.out.starts_with(env!("CARGO_BIN_EXE_einmo")),
+        "{}",
+        plain.out
+    );
+
+    // The hash is the binary's own: every artifact it signs records it.
+    suite.generate();
+    let shown = suite.ok(&["show", "generated/a.txt.einmo"]);
+    assert!(
+        shown.out.contains(&format!("sha256:{hash}]")),
+        "{}",
+        shown.out
+    );
+
+    let quiet = suite.ok(&["self-check", "--quiet"]);
+    assert_eq!(quiet.out.trim(), hash);
+    suite.ok(&["self-check", "--expected", &hash.to_uppercase()]);
+    let wrong = suite.run(&["self-check", "--expected", &"0".repeat(64)]);
+    assert_eq!(wrong.code, 1);
+    assert!(wrong.err.contains("self-check mismatch"), "{}", wrong.err);
+}

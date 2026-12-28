@@ -1945,6 +1945,75 @@ mod tests {
         assert_eq!(plain, "generated 0 file(s), 0 failure(s)\n");
     }
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// Every case that could not be written counts as a failure.
+    #[test]
+    fn generate_counts_every_case_that_was_not_written() {
+        let failed = |name: &str| crate::einmo_suite::FileResult {
+            rel_path: PathBuf::from(name),
+            status: crate::Status::OutputError,
+            written_and_verified: false,
+            ignored: false,
+            detail: Some("could not write".into()),
+        };
+        let results = [failed("a.einmo"), failed("b.einmo"), failed("c.einmo")];
+        let (report, count) = generate_report("generated", &results, &[], false);
+        assert_eq!(count, 3);
+        assert!(
+            report.contains("  ✗ a.einmo (could not write)\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains("generated 0 file(s), 3 failure(s)"),
+            "{report}"
+        );
+    }
+
+    /// The expected hash beside the binary: the first word of
+    /// `einmo.sha256`, or nothing when the file is absent or blank.
+    #[test]
+    fn the_sidecar_hash_is_the_first_word_of_the_file_beside_the_binary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("einmo");
+        assert_eq!(read_sidecar_hash(&exe), None);
+        std::fs::write(tmp.path().join("einmo.sha256"), "  \n").unwrap();
+        assert_eq!(read_sidecar_hash(&exe), None);
+        std::fs::write(tmp.path().join("einmo.sha256"), "abc123  einmo\n").unwrap();
+        assert_eq!(read_sidecar_hash(&exe).as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn sha256_file_is_the_files_sha256() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("f");
+        std::fs::write(&path, "abc").unwrap();
+        assert_eq!(
+            sha256_file(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(sha256_file(&tmp.path().join("absent")).is_err());
+    }
+
+    /// "Only in whitespace" is said when EVERY changed line differs only
+    /// that way; otherwise the note counts the ones that do.
+    #[test]
+    fn the_whitespace_note_says_only_when_every_changed_line_is_invisible() {
+        let all = section_line_diff("x \ny \n", "x\ny\n");
+        assert!(
+            all.contains("(the difference is only in trailing whitespace"),
+            "{all}"
+        );
+        let some = section_line_diff("x \nold\n", "x\nnew\n");
+        assert!(
+            some.contains("(1 of the changed line(s) above differ only in trailing whitespace"),
+            "{some}"
+        );
+        // More lines added than removed: still not "only".
+        let grown = section_line_diff("x \n", "x\nextra\n");
+        assert!(grown.contains("(1 of the changed line(s) above"), "{grown}");
+    }
+
     // ---- compare --diff: showing the reviewer what changed ----
 
     #[test]
@@ -2028,7 +2097,11 @@ mod tests {
             panic!("expected seal");
         };
         assert_eq!(args.stage, "verified");
-        assert!(!format!("{args:?}").contains("hunter2"));
+        let shown = format!("{args:?}");
+        assert!(!shown.contains("hunter2"));
+        assert!(shown.contains("SealArgs"), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+        assert!(shown.contains("verified"), "{shown}");
     }
 
     /// The census describes keys. It must never say a person signed: einmo

@@ -918,6 +918,19 @@ just test -p einmo verify                  # only einmo crate tests matching "ve
 just test -p zweimomo evaluator            # only zweimomo tests matching "evaluator"
 ```
 
+### The end-to-end tests of the binary
+
+`tests/cli.rs` runs the real `einmo` binary against scratch suites and checks
+what each command prints and the code it exits with. Run only those with:
+
+```bash
+cargo nextest run -p einmo --test cli
+```
+
+A change to a command's output belongs there as well as in the unit tests:
+before this file existed, a command replaced by "do nothing, exit 0" failed
+no test.
+
 ### Combining filters with crate scope
 
 ```bash
@@ -2148,6 +2161,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (29)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Running specific tests" — the end-to-end tests of the binary
+(`tests/cli.rs`) and how to run them.
 
 **Date**: 2026-12-28 (28)
 **Updated By**: Claude Code (Fable 5.2)
