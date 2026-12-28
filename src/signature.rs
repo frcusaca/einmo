@@ -358,10 +358,23 @@ impl Stamp {
         let wire: StampWire = serde_json::from_str(line)
             .map_err(|e| EinmoError::Stamp(format!("bad stamp JSON: {e}")))?;
         validate_stamp_key(&wire.key)?;
+        let signs = StampRole::from_field(&wire.signs)?;
+        // A stamp's name and what it signs go together: a stage stamp signs
+        // the bytes before it, a certification stamp signs a public key.
+        // Crossed, a line named `stage:verified` could carry a signature
+        // over nothing but a key — genuine, and bound to no content at all.
+        let stage_key = wire.key.starts_with("stage:");
+        if stage_key != matches!(signs, StampRole::PriorBytes) {
+            return Err(EinmoError::Stamp(format!(
+                "stamp {:?} cannot sign {:?}: a stage stamp signs \"prior-bytes\", and only \
+                 `compiled` and `configured` sign a public key",
+                wire.key, wire.signs
+            )));
+        }
         Ok(Stamp {
             key: wire.key,
             pubkey_hex: wire.pubkey,
-            signs: StampRole::from_field(&wire.signs)?,
+            signs,
             signature_b64: wire.signature,
             produced_by: wire.produced_by,
             timestamp: wire.timestamp,
@@ -754,6 +767,107 @@ impl Stamps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// What a stamp says about itself is what was put in it.
+    #[test]
+    fn a_stamp_reports_its_own_stage_time_and_producer() {
+        let (configured, _) = derive_keypair("cfg");
+        let (signer, _) = derive_keypair("someone");
+        let stamps = Stamps::generate_for_stage(b"prior", &configured, "stage:checked", &signer);
+        let entries = stamps.entries();
+        let stage = entries.last().unwrap();
+        assert!(stage.is_stage());
+        assert_eq!(stage.stage_name(), Some("checked"));
+        assert_eq!(stage.produced_by(), produced_by());
+        // Certification stamps are not stage stamps, and name no stage.
+        for certification in &entries[..entries.len() - 1] {
+            assert!(!certification.is_stage(), "{}", certification.key());
+            assert_eq!(certification.stage_name(), None);
+        }
+        // So the "highest stage stamp" is the stage stamp, whatever follows.
+        assert_eq!(stamps.highest_stage_stamp().unwrap().key(), "stage:checked");
+
+        // The timestamp is a real, current, second-resolution UTC time.
+        let stamped = stage.timestamp();
+        assert!(
+            stamped.starts_with("20") && stamped.ends_with('Z'),
+            "{stamped}"
+        );
+        assert!(stamped.contains('T') && stamped.len() >= 20, "{stamped}");
+    }
+
+    /// `produced_by` names this einmo's version and the SHA-256 of the
+    /// running binary — 64 lowercase hex characters, not a placeholder.
+    #[test]
+    fn produced_by_names_the_version_and_the_binarys_hash() {
+        let hash = self_binary_hash().expect("the test binary is readable");
+        assert_eq!(hash.len(), 64);
+        assert!(
+            hash.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(
+            produced_by(),
+            format!("einmo {} sha256:{hash}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    /// A stamp named for a stage must sign the content before it. The same
+    /// line re-labelled to sign only a public key — or a certification
+    /// stamp re-labelled to sign content — is refused when read.
+    #[test]
+    fn a_stamp_whose_name_and_role_are_crossed_is_refused() {
+        let (configured, _) = derive_keypair("cfg");
+        let (signer, _) = derive_keypair("someone");
+        let stamps = Stamps::generate_for_stage(b"prior", &configured, "stage:verified", &signer);
+        let lines: Vec<String> = stamps.entries().iter().map(Stamp::to_json_line).collect();
+        for line in &lines {
+            assert!(Stamp::from_json_line(line).is_ok(), "{line}");
+        }
+        let stage_line = lines.last().unwrap();
+        let crossed = stage_line.replace(
+            "\"signs\":\"prior-bytes\"",
+            "\"signs\":\"pubkey:configured\"",
+        );
+        assert_ne!(&crossed, stage_line);
+        let error = Stamp::from_json_line(&crossed).unwrap_err().to_string();
+        assert!(error.contains("cannot sign"), "{error}");
+
+        let certification = lines
+            .iter()
+            .find(|line| line.contains("\"key\":\"configured\""))
+            .unwrap();
+        let crossed = certification.replace(
+            "\"signs\":\"pubkey:stage:verified\"",
+            "\"signs\":\"prior-bytes\"",
+        );
+        assert_ne!(&crossed, certification);
+        assert!(Stamp::from_json_line(&crossed).is_err());
+    }
+
+    /// The debug form of a key shows which key it is and never the secret.
+    #[test]
+    fn a_keypairs_debug_form_names_the_public_key_only() {
+        let keypair = StageKeypair::derive("a passphrase");
+        let shown = format!("{keypair:?}");
+        assert!(shown.contains(&keypair.pubkey_hex()), "{shown}");
+        assert!(shown.contains("<sealed>"), "{shown}");
+        assert!(!shown.contains("a passphrase"));
+    }
+
+    /// A stage name may contain `_` and `-`, and nothing outside
+    /// `[A-Za-z0-9_-]`.
+    #[test]
+    fn a_stamp_key_allows_underscore_and_hyphen_in_a_stage_name() {
+        for good in ["compiled", "configured", "stage:output", "stage:my_stage-2"] {
+            assert!(validate_stamp_key(good).is_ok(), "{good}");
+        }
+        for bad in ["stage:", "stage:a b", "stage:a/b", "stage:é", "other"] {
+            assert!(validate_stamp_key(bad).is_err(), "{bad}");
+        }
+    }
 
     // ---- Golden vectors ----
     //

@@ -255,6 +255,13 @@ a signature. So:
 - `einmo show` labels the block `UNSIGNED`;
 - promotion never carries the block into the destination.
 
+### A stamp's name and what it signs
+
+A stage stamp (`stage:output`, `stage:checked`, `stage:verified`, …) signs
+the bytes before it; only `compiled` and `configured` sign a public key. A
+stamp line that crosses the two is refused when the artifact is read, so a
+line named `stage:verified` cannot carry a signature that covers no content.
+
 ### What promotion refuses to sign
 
 `einmo promote` reads every artifact it is about to sign **before signing
@@ -2141,6 +2148,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (27)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"A stamp's name and what it signs".
 
 **Date**: 2026-12-28 (26)
 **Updated By**: Claude Code (Fable 5.2)

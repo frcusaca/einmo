@@ -322,6 +322,67 @@ mod tests {
         file
     }
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// The report's two summaries are what `einmo verify` turns into its
+    /// verdict and exit code. One bad file must show in both.
+    #[test]
+    fn a_report_with_one_bad_file_is_not_all_ok_and_counts_it() {
+        let file = |ok: bool| FileVerification {
+            rel_path: std::path::PathBuf::from("x.einmo"),
+            ok,
+            detail: None,
+        };
+        let clean = VerificationReport {
+            files: vec![file(true), file(true)],
+        };
+        assert!(clean.all_ok());
+        assert_eq!(clean.failures(), 0);
+        let mixed = VerificationReport {
+            files: vec![file(true), file(false), file(false)],
+        };
+        assert!(!mixed.all_ok());
+        assert_eq!(mixed.failures(), 2);
+        assert!(VerificationReport { files: vec![] }.all_ok());
+    }
+
+    /// The free function reports every stamp of the file it is given.
+    #[test]
+    fn verify_all_reports_each_stamp() {
+        let file = build_valid_file();
+        let checks = verify_all(&file);
+        assert_eq!(checks.len(), file.stamps().entries().len());
+        assert!(!checks.is_empty() && checks.iter().all(|c| c.ok));
+    }
+
+    /// The header line spells the separator out, so it CONTAINS the
+    /// separator whenever that has no newline in it. The signed prefix must
+    /// be found after the header, not inside it.
+    #[test]
+    fn a_separator_that_also_appears_in_the_header_still_verifies() {
+        let template = build_valid_file();
+        // One character: the header then ENDS with the separator, so a
+        // search that starts even one byte early finds it there.
+        let mut file = EinmoFile::new(
+            "utf-8",
+            "@",
+            template.metadata().clone(),
+            template.sections().to_vec(),
+            Stamps::new(),
+        );
+        let (configured, _) = derive_keypair("cfg");
+        let (stage, _) = derive_keypair("");
+        file.set_stamps(Stamps::generate(&file.signed_prefix(), &configured, &stage));
+        let bytes = file.serialize().unwrap();
+        let header = bytes.split(|&b| b == b'\n').next().unwrap();
+        assert!(header.ends_with(b"@"), "the header names the separator");
+        assert!(verify_bytes(&bytes).is_ok());
+        assert_eq!(
+            raw_signed_prefix(&bytes, &file).unwrap(),
+            file.signed_prefix().as_slice()
+        );
+    }
+
     #[test]
     fn valid_file_verifies() {
         let file = build_valid_file();
