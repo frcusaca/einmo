@@ -200,6 +200,10 @@ struct CompareArgs {
     /// Report the deepest differing descendants (root-cause diagnostic).
     #[arg(long)]
     root_cause: bool,
+    /// Show what differs: a line diff of each differing section, stage A
+    /// (`-`) against stage B (`+`).
+    #[arg(long)]
+    diff: bool,
     /// Override the directory-walk depth limit (tier 1).
     #[arg(long)]
     walk_depth_limit: Option<usize>,
@@ -706,6 +710,9 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
                 entry.rel_path.display(),
                 entry.sections.join(", ")
             );
+            if args.diff {
+                print!("{}", differing_sections_diff(&config, a, b, entry));
+            }
         }
         if args.root_cause {
             for root in crate::compare::root_causes(&result) {
@@ -722,6 +729,91 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The line diff of every section `entry` says differs, stage `a` (`-`)
+/// against stage `b` (`+`), indented under the entry's own line.
+///
+/// A file that cannot be read is said to be unreadable rather than shown as
+/// empty: an empty side would read as "everything was removed".
+fn differing_sections_diff(
+    config: &TestConfig,
+    a: Stage,
+    b: Stage,
+    entry: &crate::compare::DiffEntry,
+) -> String {
+    use std::fmt::Write as _;
+    let read =
+        |stage: Stage| crate::EinmoFile::from_file(&config.stage_dir(stage).join(&entry.rel_path));
+    let (file_a, file_b) = match (read(a), read(b)) {
+        (Ok(file_a), Ok(file_b)) => (file_a, file_b),
+        (left, right) => {
+            let mut out = String::new();
+            for (stage, result) in [(a, left), (b, right)] {
+                if let Err(error) = result {
+                    let _ = writeln!(out, "    cannot show {stage}: {error}");
+                }
+            }
+            return out;
+        }
+    };
+    let mut out = String::new();
+    for name in &entry.sections {
+        let body =
+            |file: &crate::EinmoFile| file.section(name).map(|section| section.body().to_string());
+        let _ = writeln!(out, "    --- {a} {name}");
+        let _ = writeln!(out, "    +++ {b} {name}");
+        match (body(&file_a), body(&file_b)) {
+            (Some(left), Some(right)) => out.push_str(&section_line_diff(&left, &right)),
+            (None, Some(right)) => {
+                let _ = writeln!(out, "    (no {name} section in {a})");
+                out.push_str(&section_line_diff("", &right));
+            }
+            (Some(left), None) => {
+                let _ = writeln!(out, "    (no {name} section in {b})");
+                out.push_str(&section_line_diff(&left, ""));
+            }
+            (None, None) => {}
+        }
+    }
+    out
+}
+
+/// A unified line diff of two section bodies, each line indented four
+/// spaces and marked `-` (only in the first), `+` (only in the second), or
+/// a space. A difference that is only in line endings or trailing
+/// whitespace is called out, because it is otherwise invisible.
+fn section_line_diff(left: &str, right: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let diff = similar::TextDiff::from_lines(left, right);
+    for hunk in diff.unified_diff().context_radius(3).iter_hunks() {
+        let _ = writeln!(out, "    {}", hunk.header());
+        for change in hunk.iter_changes() {
+            let mark = match change.tag() {
+                similar::ChangeTag::Delete => '-',
+                similar::ChangeTag::Insert => '+',
+                similar::ChangeTag::Equal => ' ',
+            };
+            let line = change.value();
+            let _ = writeln!(out, "    {mark}{}", line.trim_end_matches(['\n', '\r']));
+            if !line.ends_with('\n') {
+                out.push_str("     (no newline at end)\n");
+            }
+        }
+    }
+    let visible = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.trim_end().to_string())
+            .collect()
+    };
+    if left != right && visible(left) == visible(right) {
+        out.push_str(
+            "    (the difference is only in trailing whitespace or line endings, \
+             which the lines above cannot show)\n",
+        );
+    }
+    out
 }
 
 fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
@@ -1569,6 +1661,65 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- compare --diff: showing the reviewer what changed ----
+
+    #[test]
+    fn section_diff_marks_removed_added_and_context_lines() {
+        let diff = section_line_diff("one\ntwo\nthree\n", "one\n2\nthree\n");
+        let lines: Vec<&str> = diff.lines().collect();
+        assert!(lines[0].trim_start().starts_with("@@"), "{diff}");
+        assert_eq!(
+            &lines[1..],
+            ["     one", "    -two", "    +2", "     three"]
+        );
+    }
+
+    #[test]
+    fn identical_sections_have_an_empty_diff() {
+        assert_eq!(section_line_diff("same\n", "same\n"), "");
+    }
+
+    /// The reviewer attests bytes. A change they cannot see in the diff —
+    /// trailing spaces, CRLF — must be announced, not silently shown as two
+    /// identical-looking lines.
+    #[test]
+    fn an_invisible_difference_is_announced() {
+        for (left, right) in [("value\n", "value \n"), ("value\n", "value\r\n")] {
+            let diff = section_line_diff(left, right);
+            assert!(diff.contains("-value"), "{diff}");
+            assert!(diff.contains("+value"), "{diff}");
+            assert!(
+                diff.contains("only in trailing whitespace or line endings"),
+                "{diff}"
+            );
+        }
+        // A visible change is not given the note.
+        assert!(!section_line_diff("a\n", "b\n").contains("trailing whitespace"));
+    }
+
+    #[test]
+    fn a_missing_final_newline_is_shown() {
+        let diff = section_line_diff("5\n", "5");
+        assert!(diff.contains("(no newline at end)"), "{diff}");
+    }
+
+    #[test]
+    fn compare_accepts_the_diff_flag() {
+        let cli = Cli::try_parse_from([
+            "einmo",
+            "compare",
+            "generated",
+            "output",
+            "/tmp/s",
+            "--diff",
+        ])
+        .unwrap();
+        let Command::Compare(args) = cli.command else {
+            panic!("expected compare");
+        };
+        assert!(args.diff);
+    }
 
     #[test]
     fn seal_and_census_parse_and_seal_never_debug_prints_a_passphrase() {

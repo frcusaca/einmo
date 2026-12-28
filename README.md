@@ -847,7 +847,7 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo promote <from> to <to> <work_dir>` | Append the destination stage's stamp to every matching file. `* to flagged` delegates to `flag`. Legal promotions are exactly `generated to output`, `output to checked`, and `checked to verified`; stages cannot be skipped. |
 | `einmo retract <work_dir> <stage>` | Withdraw artifacts from `output`, `checked`, or `verified`, cascading forward through everything promoted from them. `generated` is refused — it is rebuilt every run. |
 | `einmo flag <work_dir> <stage>` | Move matching files into that stage's own nested `flagged/` sink with an unsigned advisory line. No stamp. |
-| `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. |
+| `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. `--diff` shows what differs: a line diff of each differing section, stage A (`-`) against stage B (`+`), so `einmo compare output generated <suite> --diff` reads old-to-new. A difference only in trailing whitespace or line endings is announced, since the lines alone cannot show it. |
 | `einmo seal <work_dir> <stage>` | Sign the whole stage, as it stands, with a post-quantum SLH-DSA (FIPS 205) key, writing `<stage>/.section.sig`. Any later change to the stage breaks the seal. The key comes through the same passphrase cascade as a promotion. See [Sealing the verified stage](#sealing-the-verified-stage-post-quantum). |
 | `einmo census <work_dir>` | Read-only count of who signed each stage and under which signature suite: per stage, each signing key with a class — `anonymous` (a publicly known key, or one whose passphrase is stored in `einmo.toml`), `reviewer` (matches `reviewer_key_prefix`), or `unknown` (any other key; not evidence of a person). It reports and judges nothing; `--json` for tools. Use it before configuring a reviewer or tightening a gate. |
 | `einmo list <work_dir>` | One line per case: `same` (present in every stage, identical), `incomplete` (the stages holding it agree, but some stage does not hold it yet — the normal state of a suite awaiting its next promotion), or `differ` (two stages hold different results). `--differing` shows everything that is not `same`; `--json` carries both `differing` and `state`. |
@@ -1931,6 +1931,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (8)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Documented `einmo compare --diff`, which shows the differing
+sections line by line and announces whitespace-only differences.
 
 **Date**: 2026-12-28 (7)
 **Updated By**: Claude Code (Fable 5.2)

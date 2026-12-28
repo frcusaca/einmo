@@ -393,6 +393,13 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
 
 ## Last Updated
 
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Note only — `einmo compare --diff` now exists on `jia`: the
+command line shows what changed in each differing section and announces
+differences a line diff cannot show (trailing whitespace, line endings). It is
+plain CLI output, not one of the views proposed here, and changes no status.
+
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Initial draft, written to give the maintainer a concrete reading
