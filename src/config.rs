@@ -195,6 +195,7 @@ pub struct TestConfig {
     dependent_separator: String,
     diff_limit: usize,
     suite_name: String,
+    required_suite_name: Option<String>,
     stage_passphrases: StagePassphrases,
     configured_passphrase: String,
     /// The manifest collation identifier for section-level attestation
@@ -277,9 +278,16 @@ impl TestConfig {
     #[must_use]
     pub fn new(work_dir: impl Into<PathBuf>, level: crate::einmo_suite::ValidationLevel) -> Self {
         let work_dir = work_dir.into();
-        let suite_name = work_dir.to_string_lossy().into_owned();
         let (toml, unreadable_config) = load_einmo_toml(&work_dir);
+        // Without `[suite] name`, the signed suite name is however the
+        // directory was spelled on this run — nothing a gate can hold to.
+        let suite_name = toml
+            .suite
+            .name
+            .clone()
+            .unwrap_or_else(|| work_dir.to_string_lossy().into_owned());
         TestConfig {
+            required_suite_name: toml.suite.name.clone(),
             unreadable_config,
             file_passphrases: toml.signing.stored_passphrases.clone(),
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
@@ -387,6 +395,28 @@ impl TestConfig {
     pub fn with_suite_name(mut self, name: impl Into<String>) -> Self {
         self.suite_name = name.into();
         self
+    }
+
+    /// Name the suite, write that name into every artifact generated, and
+    /// have every gate require it: an artifact signed for a suite of
+    /// another name fails. The `einmo.toml` form is `[suite] name = "…"`.
+    ///
+    /// An artifact's signatures are genuine wherever the file is put. This
+    /// is what stops a case reviewed in one suite from standing in for a
+    /// same-named case in another.
+    #[must_use]
+    pub fn with_required_suite_name(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        self.suite_name.clone_from(&name);
+        self.required_suite_name = Some(name);
+        self
+    }
+
+    /// The suite name every artifact must be signed for, if one is set
+    /// ([`Self::with_required_suite_name`]).
+    #[must_use]
+    pub fn required_suite_name(&self) -> Option<&str> {
+        self.required_suite_name.as_deref()
     }
 
     /// Set the recursion depth limit for the input-tree walk (Feature A).
@@ -1042,6 +1072,8 @@ pub struct SigningConfig {
 
 #[derive(Debug, Clone, Default)]
 pub struct SuiteConfig {
+    /// `[suite] name`: the name artifacts are signed for and gates require.
+    pub name: Option<String>,
     pub walk_depth_limit: Option<usize>,
     pub duration_limit: Option<u64>,
     pub suite_duration_limit: Option<u64>,
@@ -1203,6 +1235,7 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .or(crate_wide.signing.verified),
         },
         suite: SuiteConfig {
+            name: per_suite.suite.name.clone().or(crate_wide.suite.name),
             walk_depth_limit: per_suite
                 .suite
                 .walk_depth_limit
@@ -1294,6 +1327,21 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
     }
 
     if let Some(suite) = value.get("suite").and_then(|v| v.as_table()) {
+        // A name of the wrong type, ignored, would leave the gate holding
+        // artifacts to no suite at all.
+        if let Some(v) = suite.get("name") {
+            match v.as_str() {
+                Some(name) if !name.trim().is_empty() && !name.contains('\n') => {
+                    config.suite.name = Some(name.to_string());
+                }
+                _ => {
+                    return Err(EinmoError::Config(
+                        "[suite] name must be a non-empty one-line string in double quotes"
+                            .to_string(),
+                    ));
+                }
+            }
+        }
         if let Some(v) = suite.get("parallel").and_then(|v| v.as_integer()) {
             config.suite.parallel = Some(v.max(0) as usize);
         }
@@ -1808,6 +1856,27 @@ mod tests {
         assert_eq!(merged.output.as_deref(), Some("up"));
         assert_eq!(merged.checked.as_deref(), Some("near-c"));
         assert_eq!(merged.verified, None);
+    }
+
+    /// `[suite] name` is read, names what `generate` signs, and is what the
+    /// gates require; a value of the wrong type is an error, not "no name".
+    #[test]
+    fn a_suite_name_in_einmo_toml_is_required_and_signed() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[suite]\nname = \"acme/parser\"\n",
+        )
+        .unwrap();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Output);
+        assert_eq!(c.required_suite_name(), Some("acme/parser"));
+        assert_eq!(c.suite_name(), "acme/parser");
+
+        for bad in ["[suite]\nname = 7\n", "[suite]\nname = \"\"\n"] {
+            assert!(parse_toml_content(bad).is_err(), "{bad}");
+        }
+        let plain = TestConfig::new(tempfile::tempdir().unwrap().path(), c.validation_level());
+        assert_eq!(plain.required_suite_name(), None);
     }
 
     /// A suite's own einmo.toml cannot relax a restriction set above it.

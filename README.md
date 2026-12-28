@@ -212,6 +212,28 @@ case's artifact over an unreviewed one in every stage would pass: each pair
 of stages still matches, and every signature is genuine — for the other
 case.
 
+### `[suite] name` — naming the suite its artifacts are signed for
+
+```toml
+[suite]
+name = "acme/parser"
+```
+
+Every artifact carries a suite name in its signed metadata (`suite:`).
+Unless you set one, that name is however the suite directory was spelled on
+the command line that generated it — `.` on one run, `tests/suite` on
+another — so no gate can hold an artifact to it, and a case reviewed in one
+suite passes the gates of any other suite that has a case of the same name.
+
+With `name` set, `einmo generate` signs that name, and every gate fails with
+`signed-for-another-suite` on an artifact signed for a different one. To
+name a suite that already has reviewed artifacts, use the name they already
+carry (`einmo show <file>` prints it), or regenerate and re-review.
+
+The name is a setting in a file in the repository. It stops artifacts being
+brought in from elsewhere; it does not stop someone who can edit
+`einmo.toml` from renaming the suite to match them.
+
 ### An artifact written by a newer einmo
 
 The first line of every artifact declares its format version (`#einmo 1 …`).
@@ -2070,6 +2092,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (19)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"`[suite] name`" (opt-in; `signed-for-another-suite`).
 
 **Date**: 2026-12-28 (18)
 **Updated By**: Claude Code (Fable 5.2)

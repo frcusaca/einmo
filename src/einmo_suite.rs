@@ -351,6 +351,15 @@ pub enum Problem {
         path: PathBuf,
         signed_as: String,
     },
+    /// A suite name is required ([`TestConfig::with_required_suite_name`])
+    /// and this artifact was signed for a suite of another name: it was
+    /// brought in from elsewhere, or made before the suite was named.
+    SignedForAnotherSuite {
+        stage: Stage,
+        path: PathBuf,
+        signed_for: String,
+        expected: String,
+    },
     /// A configured key prefix is too weak to name a key
     /// ([`crate::config::key_prefix_weakness`]): anyone can generate keys
     /// until one matches it. The gate that relies on the setting fails.
@@ -407,6 +416,7 @@ impl Problem {
             Problem::ReviewerKeyBelowVerified { .. } => "reviewer-key-below-verified",
             Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
             Problem::FiledUnderAnotherName { .. } => "filed-under-another-name",
+            Problem::SignedForAnotherSuite { .. } => "signed-for-another-suite",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
@@ -453,7 +463,8 @@ impl Problem {
                 Stage::Checked => ValidationLevel::Checked,
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
             },
-            Problem::FiledUnderAnotherName { stage, .. } => match stage {
+            Problem::FiledUnderAnotherName { stage, .. }
+            | Problem::SignedForAnotherSuite { stage, .. } => match stage {
                 Stage::Verified => ValidationLevel::Verified,
                 Stage::Checked => ValidationLevel::Checked,
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
@@ -496,6 +507,7 @@ impl Problem {
             | Problem::MissingIdentifiedChecker { path, .. }
             | Problem::ReviewerKeyBelowVerified { path, .. }
             | Problem::FiledUnderAnotherName { path, .. }
+            | Problem::SignedForAnotherSuite { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -529,6 +541,11 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::SignedForAnotherSuite { .. } => {
+                "if it was copied in from another suite, remove it and generate and review the \
+                 case here; if the suite was only just named, regenerate and re-review, or set \
+                 `[suite] name` to the name the artifacts already carry"
             }
             Problem::FiledUnderAnotherName { .. } => {
                 "this is another case's artifact: restore this case's own from version control, \
@@ -641,6 +658,17 @@ impl std::fmt::Display for Problem {
             } => write!(
                 f,
                 "{}/{}: signature invalid: {detail}",
+                stage.dir_name(),
+                path.display()
+            ),
+            Problem::SignedForAnotherSuite {
+                stage,
+                path,
+                signed_for,
+                expected,
+            } => write!(
+                f,
+                "{}/{}: signed for the suite `{signed_for}`, but this suite is `{expected}`",
                 stage.dir_name(),
                 path.display()
             ),
@@ -1189,8 +1217,18 @@ impl EinmoTestRunner {
             if spelled(signed_as) != spelled(expected) {
                 out.push(Problem::FiledUnderAnotherName {
                     stage,
-                    path: rel,
+                    path: rel.clone(),
                     signed_as: signed_as.clone(),
+                });
+            }
+            if let Some(expected) = self.config.required_suite_name()
+                && file.metadata().suite != expected
+            {
+                out.push(Problem::SignedForAnotherSuite {
+                    stage,
+                    path: rel,
+                    signed_for: file.metadata().suite.clone(),
+                    expected: expected.to_string(),
                 });
             }
         }
@@ -2630,6 +2668,23 @@ mod tests {
             "{}",
             problems[0]
         );
+    }
+
+    /// Signatures are genuine wherever a file is put. With the suite named,
+    /// artifacts reviewed under another suite's name do not pass here; with
+    /// their own name required, they do.
+    #[test]
+    fn artifacts_signed_for_another_suite_fail_when_a_suite_name_is_required() {
+        let (_tmp, config) = one_attested_one_not();
+        let signed_for = config.suite_name().to_string();
+        let here = config.clone().with_required_suite_name("acme/other");
+        let problems = verified_problems(&here);
+        assert!(
+            kinds(&problems).contains(&"signed-for-another-suite"),
+            "{problems:?}"
+        );
+        let same = config.with_required_suite_name(signed_for);
+        assert!(!kinds(&verified_problems(&same)).contains(&"signed-for-another-suite"),);
     }
 
     /// And simply leaving the case out of verified/ is a failure, not a pass.
