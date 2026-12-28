@@ -298,6 +298,11 @@ control character — a newline, tab or carriage return — because the name is
 written on one line of the artifact's signed metadata; einmo stops and
 names the file. Nor may it be absolute or contain a `..` component.
 
+On Linux and macOS a name may not contain a backslash either. It is a
+legal file-name character there, but einmo writes a case's name with `/`
+so that it means the same case on Windows; the file would be generated
+under one name and looked for under another.
+
 ### A setting einmo does not know is an error
 
 `einmo.toml` has two sections, `[signing]` and `[suite]`. A section or key
@@ -2278,6 +2283,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (46)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"What a case may be named" — backslashes.
 
 **Date**: 2026-12-28 (45)
 **Updated By**: Claude Code (Fable 5.2)

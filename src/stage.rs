@@ -287,6 +287,17 @@ fn validate_id_str(s: &str) -> Result<()> {
     if s.starts_with('/') || s.starts_with('\\') {
         return Err(EinmoError::InvalidId(s.to_string()));
     }
+    // Where `\` is not the path separator it is an ordinary character of a
+    // file name — but a case's id is written with `/` so that it means the
+    // same case everywhere. `a\b.txt` would be generated under that name
+    // and then looked for as `a/b.txt`: never found, never promoted, and
+    // absent from every gate without a word.
+    if std::path::MAIN_SEPARATOR != '\\' && s.contains('\\') {
+        return Err(EinmoError::InvalidId(format!(
+            "{s} (a case name cannot contain a backslash: it separates directories on \
+             Windows, so the name would mean a different case there. Rename the file)"
+        )));
+    }
     for component in s.split(['/', '\\']) {
         if component.is_empty() || component == ".." {
             return Err(EinmoError::InvalidId(s.to_string()));
@@ -555,8 +566,18 @@ mod tests {
     /// empty or `..` component, whichever slash is used.
     #[test]
     fn a_case_id_cannot_climb_out_or_be_absolute() {
-        for good in ["a.foo", "sub/a.foo", "a..b.foo", "sub\\a.foo", "..a"] {
+        for good in ["a.foo", "sub/a.foo", "a..b.foo", "..a"] {
             assert!(EinmoId::from_input_rel(Path::new(good)).is_ok(), "{good}");
+        }
+        // A backslash separates directories only where the system says so.
+        // Elsewhere it is a character of the file name, and the case would
+        // be generated under one name and looked for under another.
+        let with_backslash = EinmoId::from_input_rel(Path::new("sub\\a.foo"));
+        if std::path::MAIN_SEPARATOR == '\\' {
+            assert_eq!(with_backslash.unwrap().as_str(), "sub/a.foo");
+        } else {
+            let error = with_backslash.unwrap_err().to_string();
+            assert!(error.contains("cannot contain a backslash"), "{error}");
         }
         for bad in [
             "new\nline.foo",
