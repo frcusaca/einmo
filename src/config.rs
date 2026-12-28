@@ -647,7 +647,7 @@ impl TestConfig {
                 })
                 .map(|parent| {
                     format!(
-                        " It is a directory inside the suite at `{}`: give that one",
+                        " It is a directory inside the suite at `{}`: give that one.",
                         parent.display()
                     )
                 })
