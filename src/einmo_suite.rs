@@ -5203,6 +5203,53 @@ mod tests {
         }
     }
 
+    /// Promotion into `verified` — and only there, and only for a key a
+    /// person holds — runs the passphrase effectiveness check: it reports
+    /// the score, and refuses a passphrase the check rejects before
+    /// signing anything.
+    #[test]
+    fn promotion_to_verified_scores_the_passphrase_and_refuses_a_rejected_one() {
+        let (tmp, config) = checked_case();
+        let promote_as = |from: Stage, to: Stage, passphrase: &str| {
+            crate::suite::EinmoSuite::scan(
+                crate::storage::EinmoDirectory::new(config.clone()),
+                None,
+            )
+            .unwrap()
+            .promote(
+                from,
+                to,
+                &crate::config::KeySource::from_passphrase(passphrase),
+                None,
+                Some(&[crate::stage::EinmoId::from_input_rel(Path::new("a.foo")).unwrap()]),
+            )
+        };
+
+        let below = promote_as(Stage::Output, Stage::Checked, "a second checker").unwrap();
+        assert_eq!(below.promoted[0].passphrase_score, None);
+
+        let line = "{\"key\":\"stage:verified\",\"pubkey\":\"5b846599aa\"}\n";
+        let corpus = line.repeat(50);
+        let score = einmo_tools::calculate_passphrase_score(corpus.as_bytes(), line).unwrap();
+        assert!(
+            score <= 0.0,
+            "this test needs a rejected passphrase: {score}"
+        );
+        let junk = tmp.path().join("verified").join("zz.foo.einmo");
+        std::fs::write(&junk, &corpus).unwrap();
+        let error = promote_as(Stage::Checked, Stage::Verified, line)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("effectiveness"), "{error}");
+        assert!(!tmp.path().join("verified").join("a.foo.einmo").exists());
+        std::fs::remove_file(&junk).unwrap();
+
+        let human = promote_as(Stage::Checked, Stage::Verified, "a human phrase").unwrap();
+        assert!(human.promoted[0].passphrase_score.unwrap() > 0.0);
+        let computer = promote_as(Stage::Checked, Stage::Verified, "").unwrap();
+        assert_eq!(computer.promoted[0].passphrase_score, None);
+    }
+
     #[test]
     fn a_problem_names_the_path_it_is_about() {
         let path = PathBuf::from("a.foo.einmo");

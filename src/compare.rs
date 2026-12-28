@@ -242,6 +242,40 @@ fn subtree_dir(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    #[test]
+    fn which_sections_must_match() {
+        use MatchSections::{InputOutput, InputOutputComments};
+        for name in ["INPUT", "DIFF", "OUTPUT", "OUTPUT[0]", "OUTPUT[12]"] {
+            assert!(is_required_section(name, InputOutput), "{name}");
+        }
+        for name in ["OUTPUT[0", "NOTES]", "OUTPUTS", "PERSPECTIVE", "COMMENTS"] {
+            assert!(!is_required_section(name, InputOutput), "{name}");
+        }
+        assert!(is_required_section("COMMENTS", InputOutputComments));
+        assert!(!is_required_section("NOTES]", InputOutputComments));
+    }
+
+    #[test]
+    fn a_descendant_is_inside_the_subtree_and_strictly_deeper() {
+        assert_eq!(
+            subtree_dir(Path::new("ops/division.foo.einmo")),
+            Some(PathBuf::from("ops/division"))
+        );
+        assert_eq!(
+            subtree_dir(Path::new("top.foo.einmo")),
+            Some(PathBuf::from("top"))
+        );
+        let ancestor = Path::new("ops/division.foo.einmo");
+        let descends = |p: &str| is_strict_descendant(Path::new(p), ancestor);
+        assert!(descends("ops/division/by_zero.foo.einmo"));
+        assert!(!descends("ops/other.foo.einmo"), "a sibling");
+        assert!(!descends("ops/division.foo.einmo"), "itself");
+        assert!(!descends("ops/other/deep/x.foo.einmo"), "deeper, elsewhere");
+        assert!(!descends("a.foo.einmo"), "shallower");
+    }
     use crate::einmo_suite::ValidationLevel;
     use crate::format::{DEFAULT_SEPARATOR, Metadata, Section, Status};
     use crate::signature::{Stamps, derive_keypair};

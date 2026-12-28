@@ -2088,6 +2088,154 @@ mod tests {
         );
     }
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// Text that repeats in the verified corpus adds nothing to it; used as
+    /// a passphrase, it is what the effectiveness check exists to refuse.
+    const REPEATED_LINE: &str =
+        "{\"key\":\"stage:verified\",\"pubkey\":\"5b846599aa\",\"signs\":\"prior-bytes\"}\n";
+
+    /// A review session refuses to sign into `verified` with a passphrase
+    /// the effectiveness check rejects, and signs nothing.
+    #[test]
+    fn execute_refuses_a_verified_passphrase_that_adds_nothing_to_the_corpus() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let id = id_of("a.foo");
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        review
+            .execute(
+                &review.plan(),
+                &SignerSet {
+                    to_checked: KeySource::from_passphrase(""),
+                    to_verified: None,
+                },
+            )
+            .unwrap();
+
+        let corpus = REPEATED_LINE.repeat(50);
+        let score =
+            einmo_tools::calculate_passphrase_score(corpus.as_bytes(), REPEATED_LINE).unwrap();
+        assert!(
+            score <= 0.0,
+            "this test needs a passphrase the check rejects; got score {score}"
+        );
+        std::fs::create_dir_all(tmp.path().join("verified")).unwrap();
+        std::fs::write(tmp.path().join("verified/zz.foo.einmo"), &corpus).unwrap();
+
+        review.decide(
+            id,
+            Decision::Promote {
+                to: Stage::Verified,
+            },
+        );
+        let error = review
+            .execute(
+                &review.plan(),
+                &SignerSet {
+                    to_checked: KeySource::from_passphrase(""),
+                    to_verified: Some(KeySource::from_passphrase(REPEATED_LINE)),
+                },
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("effectiveness"), "{error}");
+        assert!(!tmp.path().join("verified/a.foo.einmo").exists());
+    }
+
+    /// The default worklist is in scan order, every time; only `Random`
+    /// shuffles.
+    #[test]
+    fn the_default_worklist_is_in_scan_order() {
+        let ctx = test_context();
+        let names: Vec<String> = (0..12).map(|i| format!("case{i:02}.foo")).collect();
+        for name in &names {
+            write_input(ctx.path(), name, "{1;}");
+        }
+        generate_and_accept(ctx.path());
+        let review = EinmoReview::open(ctx.path());
+        for _ in 0..3 {
+            let listed: Vec<String> = review
+                .items()
+                .unwrap()
+                .iter()
+                .map(|item| item.id.as_str().to_string())
+                .collect();
+            assert_eq!(listed, names);
+        }
+    }
+
+    /// A shuffle keeps every item, and is a fair one: with two items it
+    /// sometimes swaps them and sometimes does not.
+    #[test]
+    fn shuffle_permutes_and_can_leave_items_in_place() {
+        let mut many: Vec<u32> = (0..64).collect();
+        shuffle(&mut many);
+        assert_ne!(
+            many,
+            (0..64).collect::<Vec<u32>>(),
+            "64 items left in order"
+        );
+        many.sort_unstable();
+        assert_eq!(many, (0..64).collect::<Vec<u32>>());
+
+        let (mut kept, mut swapped) = (0, 0);
+        for _ in 0..64 {
+            let mut pair = [1, 2];
+            shuffle(&mut pair);
+            if pair == [1, 2] {
+                kept += 1;
+            } else {
+                swapped += 1;
+            }
+        }
+        assert!(kept > 0 && swapped > 0, "kept {kept}, swapped {swapped}");
+    }
+
+    #[test]
+    fn the_default_claim_lasts_five_minutes() {
+        assert_eq!(
+            EinmoReview::DEFAULT_CLAIM_TTL,
+            std::time::Duration::from_secs(300)
+        );
+    }
+
+    /// Claiming drops the claims that have expired and keeps the live ones.
+    #[test]
+    fn claiming_prunes_expired_claims_and_keeps_live_ones() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let minute = std::time::Duration::from_secs(60);
+        review.claim_for(&id_of("live.foo"), minute);
+        review.claim_for(&id_of("stale.foo"), std::time::Duration::from_millis(1));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        review.claim_for(&id_of("new.foo"), minute);
+        let mut held: Vec<String> = review
+            .claims
+            .read()
+            .unwrap()
+            .keys()
+            .map(|id| id.as_str().to_string())
+            .collect();
+        held.sort();
+        assert_eq!(held, ["live.foo", "new.foo"]);
+    }
+
+    /// Ending a session — however it ends — writes its close to the journal.
+    #[test]
+    fn dropping_a_session_journals_its_close() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let journal = review.journal_path();
+        let session = review.session_id().to_string();
+        drop(review);
+        let lines = crate::journal::Journal::replay(&journal);
+        assert!(lines.iter().any(|l| matches!(
+            &l.event,
+            crate::journal::JournalEvent::SessionClose { session: closed } if *closed == session
+        )));
+    }
+
     // EIMP-1 S.6: the journal.
 
     #[test]

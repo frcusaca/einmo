@@ -123,6 +123,7 @@ number given.
 | 13 | Sign-off on `EIMP-1` and `EIMP-01` | — | `EIMP-4` (publication), `EIMP-22` |
 | 14 | `einmo-tools`: a third published crate, or folded into `einmo`; and `0.0.6` or `0.0.7` as the first published version | Fold in unless something else will depend on it; publish as `0.0.7` after decision 3 | `EIMP-4` |
 | 15 | Add CI (none exists): fmt, clippy, tests, `cargo audit` | Yes | Regressions like D39(b) caught before push |
+| 16 | **The "passphrase score" printed on promotion to `verified`** (D48). It measures how many bytes the passphrase adds to the compressed verified corpus, per character — so the one-letter passphrase `a` scores `1.0000`, the highest possible, on the line after the warning that it is too short; the check refuses only a passphrase that repeats text already repeating in the corpus | Remove the score, or replace it with a real strength estimate; as printed it tells a reviewer their weakest passphrase is their best | Pillar 1 (a signal reviewers can trust) |
 
 ## The jia-sprint (current)
 
@@ -238,6 +239,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (7)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Decision 16 added: the passphrase score printed on promotion to
+`verified` rates a one-letter passphrase highest (D48). No status changed.
 
 **Date**: 2026-12-28 (6)
 **Updated By**: Claude Code (Fable 5.2)
