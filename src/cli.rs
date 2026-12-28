@@ -1939,12 +1939,17 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
     fn evaluate(&self, source: &str) -> std::result::Result<Vec<String>, String> {
         use std::io::Write;
         use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-        let mut child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(&self.command)
-            // Its own process group, so that a time limit can end the
-            // shell and whatever the shell started together.
-            .process_group(0)
+        let mut command = std::process::Command::new("sh");
+        command.arg("-c").arg(&self.command);
+        if self.limit.is_some() {
+            // Its own process group, so that the time limit can end the
+            // shell and whatever the shell started together. Only when
+            // there is a limit: a process in its own group is not reached
+            // by Ctrl-C at the terminal, and without a limit nothing else
+            // would ever stop it.
+            command.process_group(0);
+        }
+        let mut child = command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
