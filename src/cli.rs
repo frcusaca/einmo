@@ -957,7 +957,7 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
 /// "0 failure(s)" directly above the problems that failed it.
 fn signature_line(files: usize, invalid: usize) -> String {
     format!(
-        "signatures: {} of {files} file(s) valid",
+        "signatures: {} of {files} file(s) readable and correctly signed",
         files.saturating_sub(invalid)
     )
 }
@@ -1006,7 +1006,10 @@ impl GateVerdict {
             reasons.push(format!("{} problem(s)", self.problems));
         }
         if self.invalid_signatures > 0 {
-            reasons.push(format!("{} invalid signature(s)", self.invalid_signatures));
+            reasons.push(format!(
+                "{} file(s) unreadable or incorrectly signed",
+                self.invalid_signatures
+            ));
         }
         if self.failing_flags > 0 {
             reasons.push(format!("{} flagged artifact(s)", self.failing_flags));
@@ -1805,7 +1808,10 @@ mod tests {
         assert!(!v.passed());
         assert_eq!(v.line(), "output gate: FAILED: 2 problem(s)");
         assert_eq!(v.word(), "failed");
-        assert_eq!(signature_line(24, 0), "signatures: 24 of 24 file(s) valid");
+        assert_eq!(
+            signature_line(24, 0),
+            "signatures: 24 of 24 file(s) readable and correctly signed"
+        );
     }
 
     #[test]
@@ -1833,7 +1839,7 @@ mod tests {
     fn every_reason_a_gate_failed_is_named() {
         assert_eq!(
             verdict(true, 1, 2, 3).line(),
-            "output gate: FAILED: 2 problem(s), 1 invalid signature(s), 3 flagged artifact(s)"
+            "output gate: FAILED: 2 problem(s), 1 file(s) unreadable or incorrectly signed, 3 flagged artifact(s)"
         );
         assert_eq!(
             verdict(true, 0, 0, 1).line(),
@@ -1846,7 +1852,7 @@ mod tests {
     #[test]
     fn the_signature_line_uses_no_stage_name() {
         let line = signature_line(8, 1);
-        assert_eq!(line, "signatures: 7 of 8 file(s) valid");
+        assert_eq!(line, "signatures: 7 of 8 file(s) readable and correctly signed");
         for stage in Stage::ALL {
             assert!(!line.contains(stage.dir_name()), "{line}");
         }

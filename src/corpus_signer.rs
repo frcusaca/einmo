@@ -365,6 +365,24 @@ impl CorpusSigner {
         Ok(Some(sig.pubkey_hex))
     }
 
+    /// The algorithm identifier `stage`'s `.section.sig` declares, if the
+    /// file exists and parses — whether or not this build knows it. Lets a
+    /// gate tell a seal made with an algorithm from a newer einmo apart
+    /// from a seal that is broken.
+    #[must_use]
+    pub fn declared_algorithm(&self, stage: Stage) -> Option<String> {
+        let content = std::fs::read_to_string(self.section_sig_path(stage)).ok()?;
+        SectionSig::parse(content.trim())
+            .ok()
+            .map(|sig| sig.param_set)
+    }
+
+    /// Whether `algorithm` is one this build can verify a seal under.
+    #[must_use]
+    pub fn knows_algorithm(algorithm: &str) -> bool {
+        algorithm == PARAM_SET_ID
+    }
+
     /// Whether `stage`'s `.section.sig` exists at all — no more than a
     /// stat, used by [`crate::suite::EinmoSuite::update_corpus_signature`]
     /// to report `Created` vs `Updated` (`EIMP-7` §S.8).

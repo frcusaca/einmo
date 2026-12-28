@@ -347,6 +347,11 @@ pub enum Problem {
     /// stage as it stands: an artifact was added, removed, or changed after
     /// sealing — including by a later co-signature — or the file is damaged.
     SectionSealInvalid { path: PathBuf, detail: String },
+    /// `verified/.section.sig` declares a signature algorithm this einmo
+    /// does not know — one a newer einmo would. Not known to be broken: this
+    /// build cannot judge it, so the gate fails, and the remedy is to
+    /// upgrade einmo, not to re-seal under the older algorithm.
+    SectionSealAlgorithmUnknown { path: PathBuf, algorithm: String },
     /// The seal verifies, but was not made by the required key.
     SectionSealedByUnexpectedKey {
         path: PathBuf,
@@ -381,6 +386,7 @@ impl Problem {
             Problem::MissingIdentifiedChecker { .. } => "missing-identified-checker",
             Problem::SectionSealMissing { .. } => "section-seal-missing",
             Problem::SectionSealInvalid { .. } => "section-seal-invalid",
+            Problem::SectionSealAlgorithmUnknown { .. } => "section-seal-algorithm-unknown",
             Problem::SectionSealedByUnexpectedKey { .. } => "section-sealed-by-unexpected-key",
             Problem::SectionSealedByPubliclyKnownKey { .. } => {
                 "section-sealed-by-publicly-known-key"
@@ -426,6 +432,7 @@ impl Problem {
             | Problem::PubliclyKnownKeyAttested { .. }
             | Problem::SectionSealMissing { .. }
             | Problem::SectionSealInvalid { .. }
+            | Problem::SectionSealAlgorithmUnknown { .. }
             | Problem::SectionSealedByUnexpectedKey { .. }
             | Problem::SectionSealedByPubliclyKnownKey { .. } => ValidationLevel::Verified,
         }
@@ -452,6 +459,7 @@ impl Problem {
             | Problem::MissingIdentifiedChecker { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
+            | Problem::SectionSealAlgorithmUnknown { path, .. }
             | Problem::SectionSealedByUnexpectedKey { path, .. }
             | Problem::SectionSealedByPubliclyKnownKey { path, .. } => Some(path),
         }
@@ -514,6 +522,10 @@ impl Problem {
             Problem::SectionSealInvalid { .. } => {
                 "find what changed in verified/ since it was sealed (`git diff`); if the \
                  change is intended, the sealer re-seals with `einmo seal <suite> verified`"
+            }
+            Problem::SectionSealAlgorithmUnknown { .. } => {
+                "upgrade einmo, then run this gate again. Do NOT re-seal with this build \
+                 unless you mean to replace the newer seal with an older algorithm"
             }
             Problem::SectionSealedByUnexpectedKey { .. } => {
                 "the configured sealer must seal: `einmo seal <suite> verified --interactive`"
@@ -645,6 +657,11 @@ impl std::fmt::Display for Problem {
             Problem::SectionSealInvalid { path, detail } => write!(
                 f,
                 "{}: the seal on verified/ does not verify against the stage as it stands ({detail})",
+                path.display()
+            ),
+            Problem::SectionSealAlgorithmUnknown { path, algorithm } => write!(
+                f,
+                "{}: verified/ is sealed with {algorithm:?}, an algorithm this einmo does not know — it cannot be checked by this build",
                 path.display()
             ),
             Problem::SectionSealedByUnexpectedKey {
@@ -1160,6 +1177,15 @@ impl EinmoTestRunner {
             Ok(None) => return Ok(vec![Problem::SectionSealMissing { path }]),
             Ok(Some(pubkey)) => pubkey,
             Err(error) => {
+                if let Some(algorithm) = signer
+                    .declared_algorithm(Stage::Verified)
+                    .filter(|a| !crate::corpus_signer::CorpusSigner::knows_algorithm(a))
+                {
+                    return Ok(vec![Problem::SectionSealAlgorithmUnknown {
+                        path,
+                        algorithm,
+                    }]);
+                }
                 return Ok(vec![Problem::SectionSealInvalid {
                     path,
                     detail: error.to_string(),
@@ -2634,6 +2660,26 @@ mod tests {
             kinds(&verified_problems(&on_disk)),
             ["section-sealed-by-publicly-known-key"]
         );
+    }
+
+    /// A seal made under an algorithm a newer einmo knows is not a broken
+    /// seal, and the advice must not be to re-seal over it.
+    #[test]
+    fn a_seal_under_an_unknown_algorithm_is_named_as_such_not_as_broken() {
+        let (_tmp, config) = verified_case();
+        let sealer = seal(&config, "the-sealer");
+        let path = config.stage_dir(Stage::Verified).join(".section.sig");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("slh_dsa_sha2_256s"), "{text}");
+        std::fs::write(&path, text.replace("slh_dsa_sha2_256s", "ml_dsa_87")).unwrap();
+
+        let required = config.with_required_section_signer(&sealer[..16]);
+        let problems = verified_problems(&required);
+        assert_eq!(kinds(&problems), ["section-seal-algorithm-unknown"]);
+        let text = format!("{} {}", problems[0], problems[0].remedy());
+        assert!(text.contains("ml_dsa_87"), "{text}");
+        assert!(text.contains("upgrade einmo"), "{text}");
+        assert!(text.contains("Do NOT re-seal"), "{text}");
     }
 
     /// An empty prefix matches every key by `starts_with`; it must match none.

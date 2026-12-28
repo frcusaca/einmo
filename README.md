@@ -202,6 +202,10 @@ einmo reads (version 1) — it cannot be checked by this build
     → upgrade einmo, then run this gate again. Do NOT regenerate or re-promote
 ```
 
+The same holds for a seal: a `.section.sig` made under a signature
+algorithm this einmo does not know is reported as such, with the advice not
+to re-seal over it.
+
 `einmo list` shows the stage as `NEWER-FORMAT`. This matters for any future
 change of signature algorithm: a team upgrades its einmo binaries one machine
 at a time, and an older binary must never advise replacing an artifact that a
@@ -956,7 +960,7 @@ prompt, skipping all other tiers. An explicit empty string is "set to empty"
 always agrees with the exit code:
 
 ```text
-signatures: 24 of 24 file(s) valid
+signatures: 24 of 24 file(s) readable and correctly signed
 einmo: the output gate found 2 problem(s):
   [output] data_structures.js.einmo: section OUTPUT differs between generated/ and output/
       → review the diff: repair the code, or promote after review
@@ -1965,6 +1969,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (11)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `einmo verify` now says "N of M file(s) readable and correctly
+signed" (a newer-format file is unreadable, not wrongly signed). Noted that a
+seal under an unknown algorithm is reported as unknown, not broken.
 
 **Date**: 2026-12-28 (10)
 **Updated By**: Claude Code (Fable 5.2)
