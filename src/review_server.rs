@@ -947,7 +947,7 @@ async fn tcp_guard(
             v.strip_prefix("Bearer ")
                 .is_some_and(|presented| presented == guard.token)
         });
-    if !authorized {
+    if !authorized && !is_review_page(&req) {
         return unauthorized_response();
     }
     if guard.allow_insecure_verified_passphrase
@@ -956,6 +956,22 @@ async fn tcp_guard(
         return next.run(req).await;
     }
     guard_execute_passphrase(req, next).await
+}
+
+/// Whether `req` asks only for the review page itself. The page is the
+/// same fixed text for everyone and holds nothing of any suite, and a
+/// browser cannot attach a bearer token to the address a person opens — so
+/// requiring the token for it made the page unreachable from any ordinary
+/// browser. Everything the page then asks for still needs the token, which
+/// the page takes from the address's `#token=` fragment (never sent to the
+/// server, never logged by it).
+fn is_review_page(req: &axum::extract::Request) -> bool {
+    let path = req.uri().path();
+    req.method() == axum::http::Method::GET
+        && (path == "/"
+            || path
+                .strip_prefix("/review/")
+                .is_some_and(|session| !session.is_empty() && !session.contains('/')))
 }
 
 fn unauthorized_response() -> Response {
@@ -1541,6 +1557,16 @@ mod tests {
         assert!(REVIEW_DHTML.contains("encodeURIComponent(c.id)"));
         // And an answer with no body is not parsed as JSON.
         assert!(REVIEW_DHTML.contains("await r.text()"));
+        // The token a TCP server asks for comes from the address's
+        // fragment and goes out on every request, the event stream
+        // included (which is why that is not an EventSource).
+        assert!(REVIEW_DHTML.contains("#token="));
+        assert!(REVIEW_DHTML.contains("withToken("));
+        assert!(!REVIEW_DHTML.contains("new EventSource"));
+        // The keys the buttons name exist; kick, which acts at once, has
+        // none.
+        assert!(REVIEW_DHTML.contains("addEventListener('keydown'"));
+        assert!(!REVIEW_DHTML.contains("k: kick"));
     }
 
     /// A case in a sub-directory, or whose name holds `#`, `?`, `%` or a
@@ -2507,6 +2533,48 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// A browser cannot send a bearer token with the address a person
+    /// opens, so the page itself -- fixed text, nothing of the suite -- is
+    /// served without one. Nothing else is.
+    #[tokio::test]
+    async fn router_tcp_serves_only_the_page_itself_without_a_token() {
+        let ctx = test_context();
+        write_input(ctx.path(), "a.foo", "{1+1;}");
+        generate_and_accept(ctx.path());
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(ctx.path());
+        let app = router_tcp(state, "s3cr3t-token".to_string(), false);
+        for path in ["/".to_string(), format!("/review/{session}")] {
+            let req = Request::get(&path).body(Body::empty()).unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{path}");
+        }
+        for path in [
+            format!("/einmo/{session}/cases"),
+            format!("/einmo/{session}/cases/a.foo/body/output"),
+            format!("/einmo/{session}/plan"),
+            format!("/einmo/{session}/events"),
+            format!("/review/{session}/cases"),
+        ] {
+            let req = Request::get(&path).body(Body::empty()).unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_ne!(resp.status(), StatusCode::OK, "{path}");
+        }
+        // And the page is only ever read: nothing can be sent to it.
+        let req = Request::post("/").body(Body::empty()).unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let req = Request::post("/einmo/sessions")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.oneshot(req).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]

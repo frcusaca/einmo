@@ -125,7 +125,7 @@ After the mutation campaign, einmo's binary was fed awkward and hostile
 input by hand in scratch suites, and the day's changes were then read by a
 second agent that was given the diff and not the conclusions. Each finding
 below was seen with the real binary before it was fixed; the evidence
-ledger entries are D56–D78 in `EIMP-41.workfile.evidence-ledger.md`.
+ledger entries are D56–D80 in `EIMP-41.workfile.evidence-ledger.md`.
 
 | What went wrong | Now | Ledger |
 |---|---|---|
@@ -139,6 +139,7 @@ ledger entries are D56–D78 in `EIMP-41.workfile.evidence-ledger.md`.
 | Commands reported success over nothing: a mistyped suite path, a named case not at the stage, a stage directory given as the suite | Refused | D60, D61, D64 |
 | The signed `producer` field named a commit of whichever repository einmo was run from | The suite's own checkout | D65, D66 |
 | The review page could not open any case in a sub-directory, sent `%41` in a name as a different case, and reported every successful decision as an error | Fixed; the page's script now has a check that runs it against a live server | D78 |
+| No ordinary browser could open the review page (it demanded a header a browser cannot send); its status line and toast covered the buttons; the keys its buttons name did not exist | Fixed, and re-run in headless Chromium. **The page itself is now served without the token** — see D80; the maintainer may prefer another way | D79, D80 |
 
 One of the second agent's findings was a regression made the same day: a
 change of order that could print a passphrase read from standard input. It
@@ -146,9 +147,8 @@ was fixed before any release. That is the argument for having every batch
 of changes read by someone who did not write it.
 
 What this does not show: none of it was run on Windows or macOS, the review
-page has still not been opened in a real browser (its script has been run,
-its layout and keys have not), and nobody outside this session has tried to
-break einmo.
+page has been opened in one browser only (headless Chromium, D80), and
+nobody outside this session has tried to break einmo.
 
 ### Decisions awaiting the maintainer
 
@@ -292,6 +292,10 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (12)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: D79 and D80 added to the hand-testing summary. No status changed.
 
 **Date**: 2026-12-28 (11)
 **Updated By**: Claude Code (Fable 5.2)

@@ -34,7 +34,9 @@
   header h1 { font-size: 14px; font-weight: 600; }
   header .session { font-size: 12px; color: var(--dim); font-family: var(--mono); }
   header .stats { font-size: 12px; color: var(--dim); margin-left: auto; }
-  #app { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  /* The bottom margin keeps the fixed event line (24px) from lying over
+     the action buttons, where it took their clicks. */
+  #app { flex: 1; display: flex; flex-direction: column; overflow: hidden; margin-bottom: 24px; }
 
   .case-list { flex: 0 0 200px; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); }
   .case-item { padding: 6px 12px; cursor: pointer; border-bottom: 1px solid var(--border); font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
@@ -79,10 +81,12 @@
   .plan-box .gate { margin-top: 16px; display: flex; gap: 8px; align-items: center; }
   .plan-box .gate input { flex: 1; padding: 8px; font-family: var(--mono); font-size: 14px; }
 
-  .toast { position: fixed; bottom: 16px; right: 16px; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; font-size: 13px; z-index: 200; opacity: 0; transition: opacity 0.3s; }
+  /* Shown at the top, and never taking a click: at the bottom right it lay
+     over the diff / plan / refresh buttons, even while invisible. */
+  .toast { position: fixed; top: 44px; right: 16px; pointer-events: none; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; font-size: 13px; z-index: 200; opacity: 0; transition: opacity 0.3s; }
   .toast.visible { opacity: 1; }
 
-  .event-log { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--border); padding: 4px 16px; font-size: 11px; color: var(--dim); font-family: var(--mono); max-height: 24px; overflow: hidden; }
+  .event-log { position: fixed; bottom: 0; left: 0; right: 0; height: 24px; pointer-events: none; background: var(--surface); border-top: 1px solid var(--border); padding: 4px 16px; font-size: 11px; color: var(--dim); font-family: var(--mono); max-height: 24px; overflow: hidden; }
 </style>
 </head>
 <body>
@@ -104,12 +108,12 @@
       <button onclick="decide('promote','checked')" title="promote to checked">c: checked</button>
       <button onclick="decide('promote','verified')" title="promote to verified">v: verified</button>
       <button onclick="flagCurrent()" title="flag with reason">f: flag</button>
-      <button onclick="retractCurrent()" title="retract (kick)">k: kick</button>
+      <button onclick="retractCurrent()" title="retract (kick): removes the artifact now — button only, no key">kick</button>
       <button onclick="undecide()" title="undo decision">u: undo</button>
       <button onclick="claimCurrent()" title="soft claim">claim</button>
       <span class="spacer"></span>
-      <button onclick="toggleDiff()" title="toggle diff view">diff</button>
-      <button onclick="showPlan()" class="primary" title="review and execute plan">plan</button>
+      <button onclick="toggleDiff()" title="toggle diff view">d: diff</button>
+      <button onclick="showPlan()" class="primary" title="review and execute plan">p: plan</button>
       <button onclick="refreshCases()" title="refresh worklist">refresh</button>
     </div>
   </div>
@@ -139,8 +143,30 @@ let cases = [];
 let currentIdx = -1;
 let diffMode = false;
 
+// The token a TCP server asks for. It arrives in the address's fragment
+// (`#token=…`), which the browser does not send to the server; it is taken
+// out of the address bar at once and kept for this tab only, so a reload
+// still works and nothing is left in the history. A server reached over
+// its own socket asks for none.
+let token = null;
+function takeToken() {
+  const m = location.hash.match(/^#token=(.*)$/);
+  if (m) {
+    try { token = decodeURIComponent(m[1]); } catch { token = m[1]; }
+    try { sessionStorage.setItem('einmo-token', token); } catch { /* kept in memory only */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  } else {
+    try { token = sessionStorage.getItem('einmo-token'); } catch { token = null; }
+  }
+}
+
+function withToken(headers) {
+  if (token) headers['authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
 async function api(method, path, body) {
-  const opts = { method, headers: { 'content-type': 'application/json' } };
+  const opts = { method, headers: withToken({ 'content-type': 'application/json' }) };
   if (body !== undefined) opts.body = JSON.stringify(body);
   const r = await fetch(`${BASE}${path}`, opts);
   // Several calls answer 200 with no body (decide, flag, retract, claim).
@@ -150,6 +176,9 @@ async function api(method, path, body) {
   let j = null;
   if (text) {
     try { j = JSON.parse(text); } catch { j = { error: text }; }
+  }
+  if (r.status === 401) {
+    throw new Error('this server needs its token: open the address it printed when it started (it ends in #token=…)');
   }
   if (!r.ok) throw new Error((j && j.error) || r.statusText);
   return j;
@@ -163,6 +192,18 @@ function toast(msg, ms = 2000) {
 }
 
 async function init() {
+  takeToken();
+  try {
+    await start();
+  } catch (e) {
+    // Say why nothing is listed, rather than showing an empty page.
+    document.getElementById('stats').textContent = '';
+    document.getElementById('pane-output').textContent = `cannot start the review: ${e.message}`;
+    document.getElementById('event-log').textContent = 'not connected';
+  }
+}
+
+async function start() {
   const path = location.pathname;
   const m = path.match(/\/review\/([0-9a-f]+)/);
   if (m) {
@@ -205,25 +246,44 @@ function renderCaseList() {
   });
 }
 
+// Whether the case has an artifact at `stage`, by the list's own account.
+function isAt(c, stage) {
+  return !c.stages || c.stages.some(s => s[0] === stage && s[1]);
+}
+
 async function selectCase(idx) {
   currentIdx = idx;
+  diffMode = false;
   renderCaseList();
   const c = cases[idx];
   if (!c) return;
 
+  const inputPane = document.getElementById('pane-input');
+  inputPane.textContent = '(the input appears here once the case has a result)';
   for (const stage of ['output', 'checked', 'verified']) {
     const pane = document.getElementById(`pane-${stage}`);
+    // Say plainly that a stage is empty, rather than asking for a file
+    // that is not there and showing the error.
+    if (!isAt(c, stage)) { pane.textContent = `(nothing at ${stage} yet)`; continue; }
     pane.textContent = 'loading…';
+    let text;
+    let input = null;
     try {
       const body = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/body/${stage}`);
-      pane.textContent = body.sections.map(s => `=== ${s[0]} ===\n${visible(s[1])}`).join('\n\n');
+      // The input is shown once, in its own pane, and left out of the
+      // stage panes, so what differs between stages is what is read.
+      const found = body.sections.find(s => s[0] === 'INPUT');
+      if (found) input = visible(found[1]);
+      text = body.sections.filter(s => s[0] !== 'INPUT')
+        .map(s => `=== ${s[0]} ===\n${visible(s[1])}`).join('\n\n');
     } catch (e) {
-      pane.textContent = `(${stage}: ${e.message})`;
+      text = `(${stage}: ${e.message})`;
     }
+    // Another case may have been chosen while this one was loading.
+    if (currentIdx !== idx || cases[idx] !== c) return;
+    pane.textContent = text;
+    if (input !== null && stage === 'output') inputPane.textContent = input;
   }
-
-  document.getElementById('pane-input').textContent =
-    `(input for ${c.id} — see output pane for evaluated content)`;
 }
 
 async function decide(kind, to) {
@@ -295,8 +355,13 @@ async function toggleDiff() {
   if (currentIdx < 0) return;
   diffMode = !diffMode;
   if (!diffMode) { await selectCase(currentIdx); return; }
+  // selectCase clears the mode; this is the one place that sets it.
   const c = cases[currentIdx];
   const pane = document.getElementById('pane-output');
+  if (!isAt(c, 'checked')) {
+    pane.textContent = '(nothing at checked yet to compare the output with)';
+    return;
+  }
   pane.textContent = 'loading diff…';
   try {
     const hunks = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/diff/output/checked`);
@@ -384,26 +449,67 @@ async function executePlan() {
   }
 }
 
-function connectSSE() {
-  const es = new EventSource(`${BASE}/einmo/${sessionId}/events`);
-  const log = document.getElementById('event-log');
-  // The server sends every event with an explicit SSE `event:` name
-  // (decision-made / item-changed / executed, `ReviewEvent::name()` in
-  // review_server.rs) -- per the SSE spec, `onmessage` only fires for
-  // unnamed ("message") events, so it never received these. Register a
-  // listener per name instead.
-  const onEvent = (e) => {
-    try {
-      const data = JSON.parse(e.data);
-      log.textContent = JSON.stringify(data);
-      refreshCases();
-      if (currentIdx >= 0) selectCase(currentIdx);
-    } catch { log.textContent = e.data; }
+// The keys the buttons name. Nothing here executes anything: `c` and `v`
+// record a decision the plan still has to confirm, and `f` asks for a
+// reason first. Kick removes an artifact at once, so it has no key.
+function onKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const planOpen = document.getElementById('plan-overlay').classList.contains('visible');
+  if (e.key === 'Escape') { if (planOpen) closePlan(); return; }
+  const tag = (e.target && e.target.tagName) || '';
+  if (planOpen || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  const move = (by) => {
+    if (cases.length === 0) return;
+    const next = currentIdx < 0 ? 0 : Math.min(cases.length - 1, Math.max(0, currentIdx + by));
+    if (next !== currentIdx) selectCase(next);
   };
-  for (const name of ['decision-made', 'item-changed', 'executed']) {
-    es.addEventListener(name, onEvent);
+  switch (e.key) {
+    case 'ArrowDown': case 'j': move(1); break;
+    case 'ArrowUp': move(-1); break;
+    case 'c': decide('promote', 'checked'); break;
+    case 'v': decide('promote', 'verified'); break;
+    case 'f': flagCurrent(); break;
+    case 'u': undecide(); break;
+    case 'd': toggleDiff(); break;
+    case 'p': showPlan(); break;
+    default: return;
   }
-  es.onerror = () => { log.textContent = 'SSE disconnected'; };
+  e.preventDefault();
+}
+document.addEventListener('keydown', onKey);
+
+// The server's event stream, read with fetch rather than EventSource:
+// EventSource cannot send the token a TCP server asks for.
+async function connectSSE() {
+  const log = document.getElementById('event-log');
+  const onEvent = (data) => {
+    try {
+      log.textContent = JSON.stringify(JSON.parse(data));
+      refreshCases();
+    } catch { log.textContent = data; }
+  };
+  try {
+    const r = await fetch(`${BASE}/einmo/${sessionId}/events`, { headers: withToken({ accept: 'text/event-stream' }) });
+    if (!r.ok || !r.body) throw new Error(String(r.status));
+    log.textContent = 'connected';
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+      let end;
+      // One event is the lines up to a blank line; its `data:` lines joined.
+      while ((end = pending.indexOf('\n\n')) >= 0) {
+        const lines = pending.slice(0, end).split('\n');
+        pending = pending.slice(end + 2);
+        const data = lines.filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n');
+        if (data) onEvent(data);
+      }
+    }
+  } catch { /* reported below */ }
+  log.textContent = 'event stream disconnected — use refresh';
 }
 
 // Show, rather than render, every character that would change what the

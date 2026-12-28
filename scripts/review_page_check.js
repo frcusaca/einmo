@@ -26,7 +26,7 @@ class El {
 const els = {}; const requests = [];
 const document = { getElementById: id => els[id] || (els[id]=new El(id)), createElement: t => new El(null),
   addEventListener: (n,f) => { document['_'+n]=f; } };
-const location = { origin: 'http://page', pathname: `/review/${session}`, search: '' };
+const location = { origin: 'http://page', pathname: `/review/${session}`, search: '', hash: '' };
 function fetch(url, opts={}) {
   const u = new URL(url);                    // what a browser would do with the string
   requests.push(`${opts.method||'GET'} ${u.pathname}${u.search}${u.hash?'  [dropped fragment '+u.hash+']':''}`);
@@ -39,7 +39,7 @@ function fetch(url, opts={}) {
   });
 }
 const toasts = [];
-const ctx = { document, location, fetch, history:{replaceState(){}}, URLSearchParams, console, setTimeout,
+const ctx = { document, location, fetch, history:{replaceState(){}}, sessionStorage:{getItem(){return null},setItem(){}}, TextDecoder, URLSearchParams, console, setTimeout,
   EventSource: class { addEventListener(){} }, prompt: () => 'flag reason from the page', JSON, Math, Error, String };
 vm.createContext(ctx);
 vm.runInContext(script + `

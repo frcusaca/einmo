@@ -371,6 +371,13 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
                     " (bearer token required; verified-promotion passphrases refused over this listener)"
                 }
             );
+            // The address a person opens. The token rides in the fragment,
+            // which a browser keeps to itself: it is not sent to the
+            // server, and the page removes it from the address bar.
+            eprintln!(
+                "einmo-review-server: open http://{addr}/review/{session}#token={}",
+                fragment_encoded(&token)
+            );
             let tcp_app =
                 einmo::router_tcp(state, token, args.allow_insecure_tcp_verified_passphrase);
             let mut rx = shutdown_tx.subscribe();
@@ -590,6 +597,20 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
         eprintln!("{} test(s)", items.len());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `text` as it may appear in the fragment of an address: every byte that
+/// is not a letter, digit or one of `-._~` percent-encoded.
+fn fragment_encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Parse `decide`'s trailing decision tokens into a [`Decision`]. Kept

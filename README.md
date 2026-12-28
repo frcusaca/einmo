@@ -356,6 +356,27 @@ signed.
 
 The browser review page does the same for the bodies and diffs it shows.
 
+**Opening the page in a browser.** Start the server with a TCP listener
+and a token; it prints the address to open:
+
+```text
+$ einmo-review-server serve --tcp 127.0.0.1:38471 --token <token> <suite>
+einmo-review-server: open http://127.0.0.1:38471/review/<session>#token=<token>
+```
+
+The token rides in the address's fragment, which a browser does not send to
+the server; the page takes it from there, removes it from the address bar,
+keeps it for that tab only, and sends it with every request. The page
+itself is the one thing served without the token — it is fixed text and
+holds nothing of the suite — and without a token it says what is missing.
+Keys: `c` checked, `v` verified, `f` flag, `u` undo, `d` diff, `p` plan,
+arrows or `j` to move, `Esc` to close the plan. None of them executes
+anything; kick, which removes an artifact at once, is a button only.
+
+The same review can be re-run in a real headless browser with
+`scripts/review_page_browser_check.js` (needs `playwright-core`, which is
+not a dependency of this repository).
+
 The page's own script can be run against a live server without a browser:
 `node scripts/review_page_check.js src/dhtml/review.html <socket> <session>`
 opens every case, decides, shows the plan and executes it, and fails if the
@@ -2297,6 +2318,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (50)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: How to open the review page in a browser; its keys;
+`scripts/review_page_browser_check.js`.
 
 **Date**: 2026-12-28 (49)
 **Updated By**: Claude Code (Fable 5.2)
