@@ -1856,8 +1856,8 @@ impl EinmoTestRunner {
         let metadata = Metadata {
             test: input_rel.to_string_lossy().into_owned(),
             suite: self.config.suite_name().to_string(),
-            producer: git_commit_sha(),
-            producer_diff: git_diff_sha(),
+            producer: git_commit_sha(self.config.work_dir()),
+            producer_diff: git_diff_sha(self.config.work_dir()),
             generated: crate::signature::now_iso8601(),
             status: Status::OutputError,
             status_detail: "TEST IN PROGRESS — if you see this file, the test harness crashed during evaluation. Escalate to human or other agents for support.".into(),
@@ -2073,8 +2073,8 @@ impl EinmoTestRunner {
         let metadata = Metadata {
             test: input_rel.to_string_lossy().into_owned(),
             suite: self.config.suite_name().to_string(),
-            producer: git_commit_sha(),
-            producer_diff: git_diff_sha(),
+            producer: git_commit_sha(self.config.work_dir()),
+            producer_diff: git_diff_sha(self.config.work_dir()),
             generated: crate::signature::now_iso8601(),
             status,
             status_detail,
@@ -2399,14 +2399,31 @@ fn separator_depth(path: &Path, sep: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// The current git commit SHA (short), or `"unknown"` if unavailable.
-pub(crate) fn git_commit_sha() -> String {
-    run_git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_string())
+/// The short commit SHA of the checkout that holds the suite at
+/// `work_dir`, or `"unknown"` if it is in none. The suite's checkout, not
+/// the one einmo happens to be run from: an artifact generated for a suite
+/// elsewhere would otherwise name a commit of an unrelated repository.
+pub(crate) fn git_commit_sha(work_dir: &Path) -> String {
+    run_git_in(work_dir, &["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_string())
 }
 
-/// The SHA-256 of the current `git diff`, or empty when the tree is clean.
-pub(crate) fn git_diff_sha() -> String {
-    diff_sha(run_git(&["diff"]).as_deref())
+/// The SHA-256 of `git diff` in the suite's checkout, or empty when its
+/// tree is clean or it is in no checkout.
+pub(crate) fn git_diff_sha(work_dir: &Path) -> String {
+    diff_sha(run_git_in(work_dir, &["diff"]).as_deref())
+}
+
+/// [`run_git`] in the checkout holding `dir`.
+fn run_git_in(dir: &Path, args: &[&str]) -> Option<String> {
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let dir = dir.to_string_lossy();
+    let mut all = vec!["-C", dir.as_ref()];
+    all.extend_from_slice(args);
+    run_git(&all)
 }
 
 /// `sha256:<hex>` of a diff's text; empty when there is no diff.
@@ -5645,7 +5662,45 @@ mod tests {
             diff_sha(Some("abc")),
             "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        assert_eq!(git_diff_sha(), diff_sha(run_git(&["diff"]).as_deref()));
+        assert_eq!(
+            git_diff_sha(Path::new(".")),
+            diff_sha(run_git(&["diff"]).as_deref())
+        );
+    }
+
+    /// The producer describes the checkout the SUITE is in, wherever einmo
+    /// is run from: a suite in another repository records that
+    /// repository's commit and its uncommitted changes, not this one's.
+    #[test]
+    fn the_producer_is_the_suites_checkout_not_the_current_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(tmp.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git on this machine
+        }
+        std::fs::write(tmp.path().join("tracked.txt"), "one\n").unwrap();
+        git(&["add", "tracked.txt"]).unwrap();
+        git(&["commit", "-q", "-m", "first"]).unwrap();
+        let head = git(&["rev-parse", "--short", "HEAD"]).unwrap();
+
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir(&suite).unwrap();
+        assert_eq!(git_commit_sha(&suite), head);
+        assert_ne!(git_commit_sha(&suite), git_commit_sha(Path::new(".")));
+        assert_eq!(git_diff_sha(&suite), "", "a clean tree has no diff");
+
+        std::fs::write(tmp.path().join("tracked.txt"), "two\n").unwrap();
+        assert!(git_diff_sha(&suite).starts_with("sha256:"));
     }
 
     #[test]
@@ -5667,7 +5722,7 @@ mod tests {
     /// the word `unknown` outside a repository — never empty.
     #[test]
     fn the_producer_is_the_current_commit_or_unknown() {
-        let sha = git_commit_sha();
+        let sha = git_commit_sha(Path::new("."));
         match run_git(&["rev-parse", "--short", "HEAD"]) {
             Some(expected) => {
                 assert_eq!(sha, expected);

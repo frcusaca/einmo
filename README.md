@@ -159,7 +159,7 @@ part of the claim as the first.
 | Evidence | What it establishes | What it does not establish |
 |---|---|---|
 | A `.einmo` file that verifies | The recorded public keys signed the byte ranges the format defines. Any change to the metadata or body breaks the chain. | Who holds those keys. The compiled key and the empty-passphrase key are public, so a valid file can be built offline. |
-| A `generated/` artifact | `einmo generate` ran the evaluator on this input and wrote a self-verifying result. | That the result is committed, reasonable, or reviewed. The `producer` fields are the generator's own report of the checkout, not independent proof of it. |
+| A `generated/` artifact | `einmo generate` ran the evaluator on this input and wrote a self-verifying result. | That the result is committed, reasonable, or reviewed. The `producer` fields are the generator's own report of the checkout the suite is in (not the directory einmo was run from), not independent proof of it. |
 | Green `--level output` | Running the code *now* reproduces the committed baseline: `generated` ↔ `output` agree in the compared sections, and both verify. | Semantic or stylistic correctness. Promotion to `output` accepts a *reasonable* baseline; it is not a review. |
 | Green `--level checked` | The baseline is what was reviewed: `output` ↔ `checked` agree, and both verify. | Who reviewed. A `stage:checked` stamp from any key — including the computer key — satisfies this gate. |
 | Green `--level verified` | `checked` ↔ `verified` agree and verify; **every** verified artifact carries at least one `stage:verified` stamp; **none** of those stamps, in any position, is the well-known empty-passphrase key; and, when a reviewer key is configured, at least one of them matches it. | See below. |
@@ -2257,6 +2257,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (41)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `producer` describes the suite's checkout, not the directory
+einmo was run from.
 
 **Date**: 2026-12-28 (40)
 **Updated By**: Claude Code (Fable 5.2)

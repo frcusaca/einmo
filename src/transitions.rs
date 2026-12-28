@@ -183,8 +183,8 @@ pub fn promote_flag_to_note(
         let metadata = Metadata {
             test: rel.to_string_lossy().into_owned(),
             suite: config.suite_name().to_string(),
-            producer: git_commit_sha(),
-            producer_diff: git_diff_sha(),
+            producer: git_commit_sha(config.work_dir()),
+            producer_diff: git_diff_sha(config.work_dir()),
             generated: now_iso8601(),
             status: Status::Normal,
             status_detail: String::new(),
