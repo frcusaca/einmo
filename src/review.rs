@@ -100,6 +100,15 @@ impl DecisionBook {
     }
 }
 
+/// The case a planned action is about.
+fn planned_id(action: &PlannedAction) -> &EinmoId {
+    match action {
+        PlannedAction::Promote { id, .. }
+        | PlannedAction::Retract { id, .. }
+        | PlannedAction::Flag { id, .. } => id,
+    }
+}
+
 /// A verified envelope's body sections (everything but STAMPS), cached by
 /// content fingerprint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1092,6 +1101,10 @@ impl EinmoReview {
                 Decision::Skip => {}
             }
         }
+        // In id order: the decisions are kept in a hash map, and a plan
+        // that lists (and executes) in a different order each time cannot
+        // be read twice or checked against a list.
+        actions.sort_by(|a, b| planned_id(a).as_str().cmp(planned_id(b).as_str()));
         ExecutionPlan {
             actions,
             claims: self.active_claims(),
@@ -2750,6 +2763,35 @@ mod tests {
     }
 
     // EIMP-1 S.4a: content-then-key decision table for execute's promote.
+
+    /// The plan lists its actions in id order, whatever order they were
+    /// decided in.
+    #[test]
+    fn the_plan_is_in_id_order() {
+        let ctx = test_context();
+        let names = [
+            "m.foo", "c.foo", "z.foo", "a.foo", "k.foo", "b.foo", "y.foo",
+        ];
+        for name in names {
+            write_input(ctx.path(), name, "{1+1;}");
+        }
+        generate_and_accept(ctx.path());
+        let review = EinmoReview::open(ctx.path());
+        for name in names {
+            let id = EinmoId::from_input_rel(std::path::Path::new(name)).unwrap();
+            review.decide(id, Decision::Promote { to: Stage::Checked });
+        }
+        let planned: Vec<String> = review
+            .plan()
+            .actions
+            .iter()
+            .map(|action| planned_id(action).as_str().to_string())
+            .collect();
+        let mut sorted = planned.clone();
+        sorted.sort();
+        assert_eq!(planned, sorted);
+        assert_eq!(planned.len(), names.len());
+    }
 
     /// The plan can say, for each pending promotion, whether it adds,
     /// replaces or re-signs -- by the promotion's own rule.

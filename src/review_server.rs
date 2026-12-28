@@ -1055,7 +1055,7 @@ async fn tcp_guard(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| {
             v.strip_prefix("Bearer ")
-                .is_some_and(|presented| presented == guard.token)
+                .is_some_and(|presented| same_token(presented, &guard.token))
         });
     if !authorized && !is_review_page(&req) {
         return unauthorized_response();
@@ -1066,6 +1066,14 @@ async fn tcp_guard(
         return next.run(req).await;
     }
     guard_execute_passphrase(req, next).await
+}
+
+/// Whether `presented` is the token, compared by digest: comparing the
+/// strings themselves stops at the first differing byte, which tells
+/// whoever is timing the answers how much of a guess was right.
+fn same_token(presented: &str, token: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(presented.as_bytes()) == Sha256::digest(token.as_bytes())
 }
 
 /// Whether `req` asks only for the review page itself. The page is the
