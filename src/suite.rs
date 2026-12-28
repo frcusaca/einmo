@@ -115,6 +115,49 @@ impl<S: EinmoStorage> EinmoSuite<S> {
         }
     }
 
+    /// What [`Self::promote`] would sign from `from` to `to`, case by case,
+    /// in id order — nothing is signed or written. A reviewer is shown
+    /// this before being asked for a passphrase: a signature given without
+    /// knowing what it covers attests to nothing.
+    ///
+    /// # Errors
+    /// Propagates any [`EinmoStorage`] I/O or verify-on-inspect failure
+    /// reading a selected case's `from` artifact.
+    pub fn promotion_preview(
+        &self,
+        from: Stage,
+        to: Stage,
+        filter: Option<&str>,
+        ids: Option<&[EinmoId]>,
+    ) -> Result<Vec<(EinmoId, PromotionEffect)>> {
+        let mut preview = Vec::new();
+        for case in self.select(filter, ids) {
+            let Some(source) = case.read(ArtifactLocation::Stage(from))? else {
+                continue;
+            };
+            let effect = match case.read(ArtifactLocation::Stage(to)) {
+                Ok(None) => PromotionEffect::New,
+                // The sections alone: the destination's copy carries one
+                // more stamp than its source by construction.
+                Ok(Some(existing))
+                    if existing.sections().len() == source.sections().len()
+                        && existing
+                            .sections()
+                            .iter()
+                            .zip(source.sections())
+                            .all(|(e, s)| e.name() == s.name() && e.body() == s.body()) =>
+                {
+                    PromotionEffect::SameContent
+                }
+                // Different, or present but unreadable: either way what
+                // is there now is replaced.
+                _ => PromotionEffect::Replaces,
+            };
+            preview.push((case.id().clone(), effect));
+        }
+        Ok(preview)
+    }
+
     /// Promote every selected case from `from` to `to`, deriving the
     /// destination `StageKeypair` ONCE for the whole batch and lending it
     /// to each `EinmoCase::promote` call (`EIMP-7` §S.10 — Argon2id is
@@ -378,6 +421,20 @@ pub struct DirectoryNode<'a, S: EinmoStorage> {
     pub children: BTreeMap<&'a str, DirectoryNode<'a, S>>,
 }
 
+/// What promoting one case would do at the destination stage
+/// ([`EinmoSuite::promotion_preview`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromotionEffect {
+    /// The destination holds nothing for this case yet.
+    New,
+    /// The destination holds a result with different content, which the
+    /// promotion replaces.
+    Replaces,
+    /// The destination already holds the same content; the promotion adds
+    /// a signature to it or changes nothing.
+    SameContent,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,6 +527,69 @@ mod tests {
         // Matches the id's own (no ".einmo") form.
         let filtered = EinmoSuite::scan(storage, Some("sorting")).unwrap();
         assert_eq!(filtered.ids(), &[id("algorithms/sorting/quick.foo")]);
+    }
+
+    /// The preview names exactly the cases a promotion would sign and says
+    /// what each does at the destination — and writes nothing.
+    #[test]
+    fn promotion_preview_lists_what_would_be_signed_without_signing() {
+        let storage = InMemoryStorage::new();
+        let at = |stage| ArtifactLocation::Stage(stage);
+        let checked =
+            |rel: &str, output: &str| also_signed_at(Stage::Checked, &signed_bytes(rel, output));
+        // a: new at verified. b: verified holds something else. c: verified
+        // holds the same. d: not at checked at all.
+        storage
+            .write(&id("a.foo"), at(Stage::Checked), &checked("a.foo", "1"))
+            .unwrap();
+        storage
+            .write(&id("b.foo"), at(Stage::Checked), &checked("b.foo", "2"))
+            .unwrap();
+        storage
+            .write(
+                &id("b.foo"),
+                at(Stage::Verified),
+                &also_signed_at(Stage::Verified, &checked("b.foo", "old")),
+            )
+            .unwrap();
+        storage
+            .write(&id("c.foo"), at(Stage::Checked), &checked("c.foo", "3"))
+            .unwrap();
+        storage
+            .write(
+                &id("c.foo"),
+                at(Stage::Verified),
+                &also_signed_at(Stage::Verified, &checked("c.foo", "3")),
+            )
+            .unwrap();
+        storage
+            .write(&id("d.foo"), at(Stage::Output), &signed_bytes("d.foo", "4"))
+            .unwrap();
+
+        let suite = EinmoSuite::scan(storage, None).unwrap();
+        let preview = suite
+            .promotion_preview(Stage::Checked, Stage::Verified, None, None)
+            .unwrap();
+        assert_eq!(
+            preview,
+            vec![
+                (id("a.foo"), PromotionEffect::New),
+                (id("b.foo"), PromotionEffect::Replaces),
+                (id("c.foo"), PromotionEffect::SameContent),
+            ]
+        );
+        let only_b = suite
+            .promotion_preview(Stage::Checked, Stage::Verified, None, Some(&[id("b.foo")]))
+            .unwrap();
+        assert_eq!(only_b, vec![(id("b.foo"), PromotionEffect::Replaces)]);
+        assert!(
+            suite
+                .storage()
+                .read(&id("a.foo"), at(Stage::Verified))
+                .unwrap()
+                .is_none(),
+            "a preview signs nothing"
+        );
     }
 
     #[test]

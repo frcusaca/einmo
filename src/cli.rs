@@ -697,11 +697,16 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
-    let key = resolve_promotion_key(to, &args, &config)?;
     let files = resolve_files(positional_files)?;
     let ids = files_ref_to_ids(&files, &config)?;
     require_named_at(ids.as_deref(), from, &config, "promote")?;
-    let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
+    let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
+    if to == Stage::Verified {
+        // Before any passphrase is asked for: what the signature will cover.
+        let preview = suite.promotion_preview(from, to, args.filter.as_deref(), ids.as_deref())?;
+        eprint!("{}", attestation_preview(&work_dir, from, &preview));
+    }
+    let key = resolve_promotion_key(to, &args, &config)?;
     let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
 
     // Warn on any non-human verified attestation and print passphrase score if available.
@@ -726,6 +731,60 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
         println!("promoted {} file(s) {from} to {to}", report.promoted.len());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What a reviewer is told before signing for `verified`: how many cases,
+/// which, and what each signature does there.
+fn attestation_preview(
+    work_dir: &Path,
+    from: Stage,
+    preview: &[(EinmoId, crate::PromotionEffect)],
+) -> String {
+    use crate::PromotionEffect::{New, Replaces, SameContent};
+    use std::fmt::Write as _;
+    const SHOWN: usize = 20;
+    let count = |wanted| {
+        preview
+            .iter()
+            .filter(|(_, effect)| *effect == wanted)
+            .count()
+    };
+    let mut out = String::new();
+    if preview.is_empty() {
+        let _ = writeln!(
+            out,
+            "einmo: nothing at {from} to sign for verified in {}",
+            work_dir.display()
+        );
+        return out;
+    }
+    let _ = writeln!(
+        out,
+        "einmo: about to sign {} case(s) for verified in {} — {} new, {} replacing a \
+         different verified result, {} already verified with the same content:",
+        preview.len(),
+        work_dir.display(),
+        count(New),
+        count(Replaces),
+        count(SameContent),
+    );
+    for (id, effect) in preview.iter().take(SHOWN) {
+        let what = match effect {
+            New => "new",
+            Replaces => "REPLACES a different verified result",
+            SameContent => "same content",
+        };
+        let _ = writeln!(out, "  {id}  ({what})");
+    }
+    if preview.len() > SHOWN {
+        let _ = writeln!(
+            out,
+            "  … and {} more: `einmo compare {from} verified {}` lists them all",
+            preview.len() - SHOWN,
+            work_dir.display()
+        );
+    }
+    out
 }
 
 /// Resolve the destination stage's key (only `* to verified` truly needs one;
@@ -2278,6 +2337,42 @@ mod tests {
         assert!(!diff.contains('\u{1b}'), "{diff}");
         assert_eq!(body_for("a\u{1b}b", true), "a␛b");
         assert_eq!(body_for("a\u{1b}b", false), "a\u{1b}b");
+    }
+
+    /// Before signing for verified the reviewer is told what the signature
+    /// covers: the count, each case, and what it does at verified.
+    #[test]
+    fn the_attestation_preview_says_what_is_about_to_be_signed() {
+        use crate::PromotionEffect::{New, Replaces, SameContent};
+        let id = |name: &str| EinmoId::from_input_rel(Path::new(name)).unwrap();
+        let text = attestation_preview(
+            Path::new("suite"),
+            Stage::Checked,
+            &[
+                (id("a.foo"), New),
+                (id("b.foo"), Replaces),
+                (id("c.foo"), SameContent),
+            ],
+        );
+        assert!(
+            text.contains("about to sign 3 case(s) for verified in suite"),
+            "{text}"
+        );
+        assert!(text.contains("1 new, 1 replacing"), "{text}");
+        assert!(text.contains("  a.foo  (new)\n"), "{text}");
+        assert!(text.contains("  b.foo  (REPLACES a different verified result)\n"));
+        assert!(text.contains("  c.foo  (same content)\n"));
+
+        let many: Vec<_> = (0..25)
+            .map(|n| (id(&format!("n{n:02}.foo")), New))
+            .collect();
+        let text = attestation_preview(Path::new("suite"), Stage::Checked, &many);
+        assert!(text.contains("  n19.foo"), "{text}");
+        assert!(!text.contains("  n20.foo"), "{text}");
+        assert!(text.contains("… and 5 more"), "{text}");
+
+        let none = attestation_preview(Path::new("suite"), Stage::Checked, &[]);
+        assert!(none.contains("nothing at checked to sign"), "{none}");
     }
 
     // ---- compare --diff: showing the reviewer what changed ----

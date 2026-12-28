@@ -882,6 +882,86 @@ fn a_path_that_is_not_a_suite_is_refused() {
     assert!(ran.err.contains("is a file"), "{}", ran.err);
 }
 
+/// Before signing for `verified`, the reviewer is told what the signature
+/// will cover — and what each case does to what is verified already.
+#[test]
+fn a_verified_promotion_first_says_what_it_will_sign() {
+    let suite = Suite::at_checked();
+    let phrase = "a long phrase only the reviewer knows";
+    let first = suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "a.txt",
+        "--passphrase",
+        phrase,
+    ]);
+    assert!(
+        first.err.contains("about to sign 1 case(s) for verified"),
+        "{}",
+        first.err
+    );
+    assert!(first.err.contains("  a.txt  (new)"), "{}", first.err);
+
+    // Change b's input, carry it through, and sign everything.
+    suite.write_input("a.txt", "one, changed\n");
+    suite.generate();
+    suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    let second = suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        phrase,
+    ]);
+    assert!(
+        second.err.contains("about to sign 2 case(s)"),
+        "{}",
+        second.err
+    );
+    assert!(
+        second
+            .err
+            .contains("  a.txt  (REPLACES a different verified result)"),
+        "{}",
+        second.err
+    );
+    assert!(second.err.contains("  b.txt  (new)"), "{}", second.err);
+
+    // Promotions below verified say nothing of the kind.
+    let lower = suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    assert!(!lower.err.contains("about to sign"), "{}", lower.err);
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();

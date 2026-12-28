@@ -307,6 +307,20 @@ signing command, naming it and the setting it was probably meant to be.
 Ignored, a misspelt restriction would simply not apply, and the gate would
 pass without it.
 
+### Signing for `verified` says first what it will sign
+
+Before any passphrase is asked for, `einmo promote checked to verified`
+prints what the signature will cover:
+
+```text
+einmo: about to sign 2 case(s) for verified in . — 1 new, 1 replacing a different verified result, 0 already verified with the same content:
+  a.txt  (REPLACES a different verified result)
+  b.txt  (new)
+```
+
+The first 20 cases are listed. The same list is available to a program as
+`EinmoSuite::promotion_preview`, which signs nothing.
+
 ### What a reviewer is shown cannot drive the terminal
 
 A result is reviewed by reading it. `einmo compare --diff`, `einmo show`
@@ -2241,6 +2255,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (39)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Signing for `verified` says first what it will sign".
 
 **Date**: 2026-12-28 (38)
 **Updated By**: Claude Code (Fable 5.2)
