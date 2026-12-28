@@ -236,6 +236,55 @@ frontend, which is not a TUI at all, homeless.
   changes without the server changing — information this EIMP does not yet
   have.
 
+### Findings since drafting (checked 2026-12-24, on `jia` at `e14ad44`)
+
+Facts this draft predates. Each is recorded as an open question — none has
+been decided — because each changes what the plan must do before upload.
+
+- **Name availability is now verified.** `einmo`, `einmo-review-server`, and
+  `einmo-tools` all return "does not exist" from the crates.io API. This
+  answers the first question above for today; re-check at publish time.
+- **`cargo publish --dry-run -p einmo` no longer passes** (§Motivation says it
+  did on 2026-07-30). `einmo` gained a path dependency on `einmo-tools`
+  (2026-08-06, the verified-passphrase score check used by `suite.rs` and
+  `review.rs`), which is unpublished and has no `description` or `license`.
+  The dry-run fails with ``no matching package named `einmo-tools` found``.
+  **Open:** publish `einmo-tools` as a third crate (it must then go first, and
+  §S.2's "both crates" becomes three), or fold its one function into core?
+  Note its only dependency is `zstd`, which brings a C build into core either
+  way.
+- **The package would ship repository working files.** `cargo package --list
+  -p einmo` yields 177 files, of which only 25 are `src/`: 69 under `docs/`,
+  30 under `.omo/`, 27 under `mutants.out/`, plus `.claude/`, `.opencode/`,
+  `.config/`, and `mcp.log.2026-07-31`. **Open:** an `include` allow-list in
+  `[package]` (proposed: `src/**`, `README.md`, `LICENSE`, `Cargo.toml`), and
+  whether `mutants.out/` and `mcp.log.*` should be tracked in git at all.
+- **Target version disagrees.** This EIMP says `0.0.6`; `docs/eimp/INDEX.md`
+  §"The jia-sprint" says the sprint "targets `0.0.7` directly" and publishes
+  both crates at `0.0.7`. **Update 2026-12-28:** the maintainer directed a
+  version bump and `Cargo.toml` now reads `0.0.6`, matching §S.2. Nothing is
+  published at that number. **Still open:** `INDEX.md`'s `0.0.7` narrative
+  was left as written — whether the first *published* version is this
+  `0.0.6` or a later `0.0.7` is the maintainer's to say.
+- **The stage model changed under §S.1.** `EIMP-01` added the `generated`
+  stage and `regenerate-output` (named in §S.1's table) was retired. The crate
+  boundary itself is unaffected, but the table's CLI row is stale.
+- **The first STOP is close.** `EIMP-1`'s plan has no open implementation
+  work: its remaining unchecked boxes are one item deferred by maintainer
+  direction (the `\d` server-diff binding in `einmo_review_client.sh`), the
+  two status updates, and post-EIMP follow-ups. `EIMP-01` is likewise waiting
+  only on its human review STOP. The maintainer's performance verification
+  of the review loop is recorded as **done 2026-07-31** in
+  `docs/eimp/INDEX.md` §"Completed sprint milestones", so what remains of
+  this gate is marking `EIMP-1` `complete`.
+- **The consumer could not be re-inspected.** `/yolo/src` does not exist on
+  the machine this was checked from, so the five-symbol import in
+  `foolish-ubca` was not re-read. All five names are still exported from
+  `src/lib.rs`.
+- **Test gate.** The suite must be run with `cargo nextest run --workspace`
+  (see `rust_instructions.md`), not the `cargo test --workspace` §S.3 item 2
+  names; as of this check it is 455 tests, all passing.
+
 ## References
 
 - `EIMP-1` (`docs/eimp/EIMP-1.md`) — must reach `complete` before this
@@ -253,3 +302,21 @@ frontend, which is not a TUI at all, homeless.
   copy this EIMP deletes).
 - Code: root `Cargo.toml` (`[workspace] members`), `src/lib.rs` (the export
   surface that becomes core's published API).
+
+## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: "Findings since drafting" — recorded the maintainer-directed
+bump of `Cargo.toml` to `0.0.6` (the `INDEX.md` `0.0.7` narrative left open),
+and corrected the first-STOP finding: the performance verification is already
+recorded as done 2026-07-31 in `INDEX.md`.
+
+**Date**: 2026-12-24
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §Open Questions "Findings since drafting": crate names
+verified available; the `einmo` dry-run now fails on the unpublished
+`einmo-tools` path dependency; the package would ship 150+ non-source files;
+target version disagrees with `INDEX.md` (`0.0.6` vs `0.0.7`); §S.1's CLI row
+predates `EIMP-01`; `EIMP-1` has no open implementation work; the foolish
+consumer could not be re-inspected. No decisions made — all recorded as open.

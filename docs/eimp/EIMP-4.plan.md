@@ -1,7 +1,8 @@
 # EIMP-4.plan — split into einmo + einmo-review-server, publish both at 0.0.6
 
 Read `docs/eimp/EIMP-4.md` before acting on any task below. Tasks run top to
-bottom. Work happens directly on `main` (`EIMP-0` §8).
+bottom. Work happens directly on `jia` (`AGENTS.md`; this line said `main`
+until 2026-12-24).
 
 **This plan does not begin until `EIMP-1` is `complete`.** The first STOP
 below enforces that. Publishing is irreversible (a version can be yanked,
@@ -84,6 +85,19 @@ alter what any existing test asserts.
       drive the client
 - [ ] Verify both crates' publish metadata is complete per `EIMP-4.md`
       §S.3 item 5
+- [ ] Resolve `einmo-tools` (`EIMP-4.md` §Open Questions, "Findings since
+      drafting"): either give it full publish metadata and publish it FIRST,
+      or fold `check_verified_passphrase` into core. Until one is done
+      `cargo publish --dry-run -p einmo` cannot pass. Needs the maintainer's
+      decision before execution
+- [ ] Add an `include` allow-list to core's `[package]` so the upload carries
+      source, `README.md`, and `LICENSE` only; assert it with
+      `cargo package --list -p einmo` (today: 177 files, 25 of them `src/`)
+- [ ] Reconcile the target version with `docs/eimp/INDEX.md` (`0.0.6` here,
+      `0.0.7` there) before the "Set both crates' version" task above is
+      trusted. **Note 2026-12-28:** core's `Cargo.toml` was bumped to `0.0.6`
+      ahead of this plan beginning, by maintainer direction; `INDEX.md`'s
+      `0.0.7` text is still unreconciled, so this box stays open
 
 ## Phase D — the irreversible part (EIMP-4.md §S.3)
 
@@ -136,3 +150,17 @@ migration is tracked to completion rather than assumed.
       --all-targets -- -D warnings`, `cargo fmt --check`
 - [ ] Update `EIMP-4.md` frontmatter to `status: complete`
 - [ ] Update `docs/eimp/INDEX.md` to reflect EIMP-4's completed status
+
+## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Noted on the version-reconciliation task that core was bumped to
+`0.0.6` ahead of the plan beginning; the task stays open.
+
+**Date**: 2026-12-24
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Corrected the working branch (`main` → `jia`). Added three Phase C
+tasks for facts found after drafting — the unpublished `einmo-tools` path
+dependency, the missing `include` allow-list, and the `0.0.6`/`0.0.7` version
+disagreement. Nothing executed; the plan has not begun.
