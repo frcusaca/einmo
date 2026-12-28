@@ -56,7 +56,23 @@ not from intent.
 | **3. Mediate between a responsible, cryptographically identified agent and the human reviewer** | Every agent signs with one well-known public key, so an agent's stamp identifies no agent and anyone can produce it. The justification an agent owes for `output to checked` ("statement by statement") has no signed home. | **`EIMP-12`** (Draft — per-agent keys accepted only under a principal's signed delegation, a structured review claim including what was *not* checked, and the reviewer's attestation or flag bound to it); `EIMP-81` §S.4 (immediate-predecessor evidence) | None beyond `EIMP-12`'s open questions. Its stated limit stands: a key identifies a credential someone answers for, not which model ran. |
 | **4. Post-quantum secure, tracking national standards, with an upgrade path** | Stamps are Ed25519 and do not name their algorithm. The optional stage section signature is SLH-DSA (FIPS 205) but no gate consumes it. | **`EIMP-91`** (Draft — suite identifiers, a hybrid Ed25519 + ML-DSA suite, re-attestation, deprecation schedule); `EIMP-81` §S.3 (versioned grammar it extends); `EIMP-5` (Merkle section signing) | None beyond `EIMP-91`'s open questions (KDF standard alignment, trusted timestamps). |
 
-Every pillar now has an owning Draft. None is implemented, and all four are
+**State at the end of 2026-12-28.** The "Stands today" column above was
+written that morning. Since then, without any Draft changing status, these
+landed on `jia` — each opt-in or a correction, none changing the signed
+format (details in `README.md` and
+`EIMP-41.workfile.evidence-ledger.md` D21–D33):
+
+| Pillar | Landed | Known weakness still open |
+|---|---|---|
+| 1 | Verified gate rejects every publicly derivable key, including a passphrase stored in any `einmo.toml`; key prefixes must be at least 32 hex characters; `verified_source = "interactive"`; the reviewer's key is refused below `verified`; an unreadable or wrongly typed config is an error; non-lowercase key spellings no longer verify | **A stamp does not sign its own stage name, timestamp or producer** (D31): a reviewer's `checked` signature can be re-labelled `verified`. **A reviewer's passphrase can be guessed offline** because the key-derivation salt is fixed (D29). With no reviewer configured, any private key passes. All three need a format or default change. |
+| 2 | `verify` verdict line; `list` states; `compare --diff` with invisible-difference notes; the review plan names promotions for cases never opened | Coverage view, prediction prompts, rendered perspectives and the signed review record are unbuilt (`EIMP-22`). |
+| 3 | `checker_key_prefixes` (named, non-public checker keys at the checked gate); `einmo census` | Identity by configuration only; no signed delegation and no signed review claim (`EIMP-12`). |
+| 4 | `einmo seal` and `section_signer_prefix` (required SLH-DSA seal over `verified/`); a newer format version or unknown seal algorithm is reported as *newer*, not tampered; both candidate ML-DSA libraries pass NIST's sample vectors and the composite vector | Per-stamp signatures are still Ed25519 with no algorithm field; no suite registry (`EIMP-91`). |
+
+Also that day: the first dependency advisory audit (D26) and a fix for
+artifact writes following symbolic links out of the suite (D32).
+
+Every pillar has an owning Draft. None of the Drafts is implemented, and all four are
 the maintainer's to accept, amend, or reject. `EIMP-22` differs from the
 others in kind: the cryptographic drafts propose mechanisms for goals that
 are clear, while `EIMP-22` proposes a *meaning* for "comprehensively check
@@ -196,6 +212,12 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (5)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"North star" — added the state at the end of 2026-12-28: what
+landed per pillar without any Draft changing status, and the weaknesses still
+open (unsigned stage name D31, offline passphrase guessing D29).
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)
