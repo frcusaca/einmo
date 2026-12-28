@@ -1733,11 +1733,21 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
     // time (below, for `--filter`) cannot produce it.
     if args.filter.is_none() {
         let results = suite.evaluate_all(&evaluator)?;
+        // An artifact that records an evaluator error was still generated —
+        // it may even be the expected baseline — but a tick beside it would
+        // read as "this case ran fine".
+        let mut errored = 0usize;
         for result in results.files.iter().filter(|r| !r.ignored) {
             if result.written_and_verified {
                 written += 1;
-                if !args.json {
+                let ran = result.status == crate::format::Status::Normal;
+                if !ran {
+                    errored += 1;
+                }
+                if !args.json && ran {
                     println!("  ✓ {}", result.rel_path.display());
+                } else if !args.json {
+                    println!("  ! {} ({})", result.rel_path.display(), result.status);
                 }
             } else {
                 failed += 1;
@@ -1751,9 +1761,14 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
             }
         }
         if args.json {
-            println!("{{\"{verb}\":{written},\"failed\":{failed}}}");
-        } else {
+            println!("{{\"{verb}\":{written},\"failed\":{failed},\"errored\":{errored}}}");
+        } else if errored == 0 {
             println!("{verb} {written} file(s), {failed} failure(s)");
+        } else {
+            println!(
+                "{verb} {written} file(s), {failed} failure(s); {errored} of them record an \
+                 evaluator error (marked `!`): `einmo body generated/<file>` shows it"
+            );
         }
         return Ok(if failed == 0 {
             ExitCode::SUCCESS
@@ -1826,6 +1841,7 @@ mod tests {
         assert_eq!(code, ExitCode::SUCCESS);
         let dependent =
             EinmoFile::from_file(&tmp.path().join("generated").join("a++b.foo.einmo")).unwrap();
+        assert_eq!(dependent.metadata().status, crate::format::Status::Normal);
         assert!(dependent.section("DIFF").is_some());
 
         // And the gate agrees with it: accept, then regenerate and compare.

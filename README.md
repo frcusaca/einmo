@@ -667,7 +667,10 @@ than saying "something in the chain."
 Einmo does not need to be embedded in a Rust crate. `--command` is the entire
 interface to the system under test: einmo runs it once per input file, feeds
 the file's contents on **stdin**, and records **stdout** as the OUTPUT
-section. A non-zero exit fails that case, with stderr as the detail.
+section. A non-zero exit is recorded in that case's artifact as an
+`input-error`, with stderr as the detail; `einmo generate` marks such a case
+`!` instead of `✓` and counts it in its last line. The artifact is still
+written — an error can be the behaviour you mean to baseline.
 
 ```bash
 mkdir -p demo/input
@@ -2138,6 +2141,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (26)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Testing any program from the command line" — what a failing
+evaluator looks like in `einmo generate`'s output (`!`, counted).
 
 **Date**: 2026-12-28 (25)
 **Updated By**: Claude Code (Fable 5.2)
