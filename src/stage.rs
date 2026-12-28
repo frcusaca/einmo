@@ -446,9 +446,189 @@ pub fn ensure_parent_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Write `bytes` to the artifact at `path`, which lies under the suite
+/// directory `suite_root` — and nowhere else.
+///
+/// A suite is a directory someone else may have prepared: a branch can
+/// commit a symlink where an artifact belongs, or a symlinked directory
+/// inside a stage. A plain write would follow it, so `einmo promote` or
+/// `einmo generate` would create or overwrite a file anywhere the user can
+/// write, with content the suite's author partly chooses. This refuses
+/// instead:
+///
+/// - no component of `path` **below the stage directory** may be a symlink
+///   (the stage directory itself may be: pointing `generated/` at a scratch
+///   disk is the user's own choice);
+/// - the bytes are written to a temporary file beside the destination and
+///   renamed over it, so a symlink swapped in after the check is replaced,
+///   not followed, and a reader never sees a half-written artifact.
+///
+/// Creates missing parent directories.
+///
+/// # Errors
+///
+/// Returns [`EinmoError::Io`] if a component is a symlink, or on any
+/// filesystem failure.
+pub fn write_artifact(suite_root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    refuse_symlinked_path(suite_root, path)?;
+    ensure_parent_dir(path)?;
+    // The directories just created are real ones, but an existing symlinked
+    // directory might only now be reachable; look again before writing.
+    refuse_symlinked_path(suite_root, path)?;
+
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(EinmoError::io(
+            path,
+            std::io::Error::other("not a file path"),
+        ));
+    };
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    let tmp = parent.join(tmp_name);
+    // `create_new` never follows a symlink and never reuses a planted file.
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| {
+            use std::io::Write as _;
+            file.write_all(bytes)
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        EinmoError::io(path, e)
+    })
+}
+
+/// Error if any component of `path` below the stage directory (the first
+/// component under `suite_root`) is a symlink. Components that do not exist
+/// yet are fine. A `path` outside `suite_root` is checked in its final
+/// component only.
+fn refuse_symlinked_path(suite_root: &Path, path: &Path) -> Result<()> {
+    let is_symlink = |p: &Path| {
+        p.symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    };
+    let refused = |p: &Path| {
+        EinmoError::io(
+            p,
+            std::io::Error::other(
+                "is a symbolic link; einmo will not write an artifact through one, \
+                 because it could lead outside the suite. Remove the link",
+            ),
+        )
+    };
+    let Ok(rel) = path.strip_prefix(suite_root) else {
+        return if is_symlink(path) {
+            Err(refused(path))
+        } else {
+            Ok(())
+        };
+    };
+    let mut current = suite_root.to_path_buf();
+    for (depth, component) in rel.components().enumerate() {
+        current.push(component);
+        // depth 0 is the stage directory itself.
+        if depth > 0 && is_symlink(&current) {
+            return Err(refused(&current));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- writing an artifact never leaves the suite ----
+
+    #[cfg(unix)]
+    fn symlink(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[test]
+    fn write_artifact_writes_and_replaces_atomically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("output").join("sub").join("a.einmo");
+        write_artifact(tmp.path(), &path, b"one").unwrap();
+        write_artifact(tmp.path(), &path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        let left_behind: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left_behind, ["a.einmo"], "no temporary file remains");
+    }
+
+    /// A dangling symlink at the destination would otherwise CREATE its
+    /// target, anywhere the user can write.
+    #[cfg(unix)]
+    #[test]
+    fn write_artifact_refuses_a_dangling_symlink_and_creates_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside.txt");
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(suite.join("verified")).unwrap();
+        let link = suite.join("verified").join("a.einmo");
+        symlink(&outside, &link);
+        let error = write_artifact(&suite, &link, b"x").unwrap_err().to_string();
+        assert!(error.contains("symbolic link"), "{error}");
+        assert!(!outside.exists());
+    }
+
+    /// A symlink to an existing file would otherwise OVERWRITE it.
+    #[cfg(unix)]
+    #[test]
+    fn write_artifact_refuses_a_symlink_and_leaves_its_target_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("precious.txt");
+        std::fs::write(&outside, "precious").unwrap();
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(suite.join("generated")).unwrap();
+        let link = suite.join("generated").join("a.einmo");
+        symlink(&outside, &link);
+        assert!(write_artifact(&suite, &link, b"x").is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "precious");
+    }
+
+    /// A symlinked DIRECTORY inside a stage leads outside just as well.
+    #[cfg(unix)]
+    #[test]
+    fn write_artifact_refuses_a_symlinked_directory_inside_a_stage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(&outside).unwrap();
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(suite.join("output")).unwrap();
+        symlink(&outside, &suite.join("output").join("sub"));
+        let path = suite
+            .join("output")
+            .join("sub")
+            .join("deep")
+            .join("a.einmo");
+        assert!(write_artifact(&suite, &path, b"x").is_err());
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+    }
+
+    /// The stage directory itself may be a symlink: that is the user's own
+    /// arrangement (a scratch disk for `generated/`), not the suite's.
+    #[cfg(unix)]
+    #[test]
+    fn write_artifact_allows_a_symlinked_stage_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scratch = tmp.path().join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        symlink(&scratch, &suite.join("generated"));
+        let path = suite.join("generated").join("a.einmo");
+        write_artifact(&suite, &path, b"x").unwrap();
+        assert_eq!(std::fs::read(scratch.join("a.einmo")).unwrap(), b"x");
+    }
 
     /// The README's stage list is checked against [`Stage::ALL`], the
     /// authority (`EIMP-41` §S.6): adding, removing, or reordering a stage

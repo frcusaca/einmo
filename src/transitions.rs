@@ -17,7 +17,7 @@ use crate::einmo_suite::{git_commit_sha, git_diff_sha};
 use crate::error::{EinmoError, Result};
 use crate::format::{EinmoFile, Metadata, Section, Status};
 use crate::signature::{Stamps, derive_keypair, now_iso8601};
-use crate::stage::{Stage, ensure_parent_dir, mirror_input_path, walk_input_tree};
+use crate::stage::{Stage, mirror_input_path, walk_input_tree};
 use crate::verify::{ReadState, classify_optional_bytes};
 
 /// One promoted file's outcome.
@@ -216,9 +216,8 @@ pub fn promote_flag_to_note(
         if let ReadState::Invalid(invalid) = classify_optional_bytes(destination_bytes) {
             return Err(invalid.into_error(format_args!("{} note destination", dst.display())));
         }
-        ensure_parent_dir(&dst)?;
         let bytes = file.serialize()?;
-        std::fs::write(&dst, &bytes).map_err(|e| EinmoError::io(&dst, e))?;
+        crate::stage::write_artifact(config.work_dir(), &dst, &bytes)?;
         report.noted.push(rel);
     }
     Ok(report)
@@ -428,6 +427,7 @@ fn glob_match(text: &str, pattern: &str) -> bool {
 mod tests {
     use super::*;
     use crate::einmo_suite::ValidationLevel;
+    use crate::stage::ensure_parent_dir;
 
     /// The README's list of legal promotions is checked against the
     /// executable graph (`EIMP-41` §S.6), so a published lifecycle can never

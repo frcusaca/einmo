@@ -13,7 +13,7 @@ use crate::config::{PerspectiveOf, TestConfig};
 use crate::error::{EinmoError, Result};
 use crate::format::{EinmoFile, Metadata, Section, Status};
 use crate::signature::{StageKeypair, Stamps, derive_keypair};
-use crate::stage::{Stage, ensure_parent_dir, mirror_input_path};
+use crate::stage::{Stage, mirror_input_path};
 
 /// A language-agnostic evaluator: source text in, formatted output chunks out.
 ///
@@ -1724,9 +1724,8 @@ impl EinmoTestRunner {
         );
         file.set_stamps(stamps);
 
-        ensure_parent_dir(out_path)?;
         let bytes = file.serialize()?;
-        std::fs::write(out_path, &bytes).map_err(|e| EinmoError::io(out_path, e))?;
+        crate::stage::write_artifact(self.config.work_dir(), out_path, &bytes)?;
         Ok(())
     }
 
@@ -1975,8 +1974,7 @@ impl EinmoTestRunner {
 
                 if already_signed_by_me {
                     let bytes = existing.serialize()?;
-                    ensure_parent_dir(&out_path)?;
-                    std::fs::write(&out_path, &bytes).map_err(|e| EinmoError::io(&out_path, e))?;
+                    crate::stage::write_artifact(self.config.work_dir(), &out_path, &bytes)?;
                     return Ok(FileResult {
                         rel_path: rel,
                         status: existing.metadata().status,
@@ -2006,9 +2004,8 @@ impl EinmoTestRunner {
         );
         file.set_stamps(stamps);
 
-        ensure_parent_dir(&out_path)?;
         let bytes = file.serialize()?;
-        std::fs::write(&out_path, &bytes).map_err(|e| EinmoError::io(&out_path, e))?;
+        crate::stage::write_artifact(self.config.work_dir(), &out_path, &bytes)?;
 
         // Re-verify what we just wrote (verify-on-inspect on our own output).
         let written_and_verified = EinmoFile::from_file(&out_path).is_ok();
@@ -2289,6 +2286,7 @@ pub(crate) fn body_sections(file: &EinmoFile, only: Option<&str>) -> Vec<(String
 mod tests {
     use super::*;
     use crate::config::{Perspective, PerspectiveOf};
+    use crate::stage::ensure_parent_dir;
 
     /// The body view is what a reviewer reads, so it must exclude the stamp
     /// chain (and therefore the timestamp/key churn that made the legacy insta

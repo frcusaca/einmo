@@ -189,6 +189,20 @@ Two further boundaries:
   or evaluator identity, CI or release approval, or crash durability. A system
   that consumes einmo's evidence states and enforces its own policy for those.
 
+### Einmo does not write outside the suite
+
+A suite is a directory someone else may have prepared. Git can carry a
+symbolic link, so a branch could place one where an artifact belongs —
+`verified/case.einmo` pointing at a file in your home directory. Einmo
+refuses to write an artifact, or a stage's seal, through a symbolic link
+anywhere below a stage directory, and stops with an error naming the link.
+It writes each artifact to a temporary file and renames it into place, so a
+reader never sees a half-written one.
+
+A stage directory may itself be a link (pointing `generated/` at a scratch
+disk, say): that is your arrangement, not the suite's. Einmo still *reads*
+through links; what it reads must verify like anything else.
+
 ### An artifact written by a newer einmo
 
 The first line of every artifact declares its format version (`#einmo 1 …`).
@@ -2047,6 +2061,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (16)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Einmo does not write outside the suite": artifact and seal
+writes refuse symbolic links below a stage directory and are atomic.
 
 **Date**: 2026-12-28 (15)
 **Updated By**: Claude Code (Fable 5.2)

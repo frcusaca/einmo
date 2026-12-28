@@ -276,7 +276,7 @@ impl CorpusSigner {
         };
 
         let path = self.section_sig_path(stage);
-        std::fs::write(&path, sig.serialize()).map_err(|e| EinmoError::io(&path, e))?;
+        crate::stage::write_artifact(&self.suite_root, &path, sig.serialize().as_bytes())?;
         Ok(sig)
     }
 

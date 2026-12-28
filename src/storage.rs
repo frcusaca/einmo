@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::TestConfig;
 use crate::error::{EinmoError, Result};
-use crate::stage::{EinmoId, Stage, ensure_parent_dir, is_in_flagged_sink, walk_input_tree};
+use crate::stage::{EinmoId, Stage, is_in_flagged_sink, walk_input_tree};
 
 /// One place an artifact can live: the `input/` tree, a stage's own
 /// directory, or a stage's nested flagged sink (`EIMP-7` §S.2a).
@@ -117,8 +117,7 @@ impl EinmoStorage for EinmoDirectory {
 
     fn write(&self, id: &EinmoId, at: ArtifactLocation, bytes: &[u8]) -> Result<()> {
         let path = self.artifact_path(id, at);
-        ensure_parent_dir(&path)?;
-        std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))
+        crate::stage::write_artifact(self.config().work_dir(), &path, bytes)
     }
 
     fn remove(&self, id: &EinmoId, at: ArtifactLocation) -> Result<()> {
