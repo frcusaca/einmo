@@ -309,13 +309,22 @@ one:
 - There must **be** a `stage:verified` stamp. A file placed in `verified/`
   without one fails.
 - **None** of them may be the well-known empty-passphrase key.
+- **None** of them may be any other key einmo can show to be public: one
+  whose passphrase is written in an `einmo.toml` that applies to the suite
+  (under any stage), or the stock build key. A reviewer co-signing beside
+  such a stamp does not cancel it.
 - If you configured a reviewer key (`with_reviewer_key_prefix`), **at least
   one** must match it. A perfectly valid signature from the wrong key fails.
 
 The second check exists because an automated agent that pipes an empty
 passphrase produces a predictable, well-known key. Einmo derives that key
 itself and looks for it, so an agent cannot quietly stand in for the reviewer
-whose attestation the verified stage exists to record. What the gate does and
+whose attestation the verified stage exists to record. The third is the same
+reasoning one step on: a passphrase committed in a config file is available
+to everyone who can read the repository, so the key it derives says nothing
+about who signed. Einmo can only detect the passphrases it can see — one
+shared by other means (a chat message, a wiki page) derives a key einmo
+cannot tell from a private one. What the gate does and
 does not establish about that reviewer is stated in
 [Current integrity claims and boundaries](#current-integrity-claims-and-boundaries).
 
@@ -1854,6 +1863,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (5)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Verified gate — documented the new check that rejects a
+`stage:verified` stamp from any key einmo can show to be public (passphrase
+stored in `einmo.toml`, or the stock build key), and its limit.
 
 **Date**: 2026-12-28 (4)
 **Updated By**: Claude Code (Fable 5.2)

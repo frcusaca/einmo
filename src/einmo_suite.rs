@@ -313,6 +313,17 @@ pub enum Problem {
     /// AI-bypass detector — an agent piping `--passphrase ""` produces exactly
     /// this key.
     KeyDerivedFromEmptyPassphrase { path: PathBuf },
+    /// A `stage:verified` stamp's key is **publicly known** by some route
+    /// other than the empty passphrase: its passphrase is written in an
+    /// `einmo.toml` that applies to this suite (under any stage), or it is
+    /// the stock build's compiled key.
+    ///
+    /// The same failure as [`Problem::KeyDerivedFromEmptyPassphrase`], one
+    /// step removed: anyone who can read the repository can derive the key,
+    /// so the stamp attests nothing about who made it. Like that problem it
+    /// applies in any position and beside any co-signer, and needs no
+    /// configured reviewer to detect. `pubkey` is the offending key.
+    PubliclyKnownKeyAttested { path: PathBuf, pubkey: String },
 }
 
 impl Problem {
@@ -332,6 +343,7 @@ impl Problem {
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
             Problem::KeyDerivedFromEmptyPassphrase { .. } => "key-derived-from-empty-passphrase",
+            Problem::PubliclyKnownKeyAttested { .. } => "publicly-known-key-attested",
         }
     }
 
@@ -367,7 +379,8 @@ impl Problem {
             Problem::SignedByUnexpectedKey { .. }
             | Problem::MissingVerifiedAttestation { .. }
             | Problem::MissingExpectedReviewer { .. }
-            | Problem::KeyDerivedFromEmptyPassphrase { .. } => ValidationLevel::Verified,
+            | Problem::KeyDerivedFromEmptyPassphrase { .. }
+            | Problem::PubliclyKnownKeyAttested { .. } => ValidationLevel::Verified,
         }
     }
 
@@ -386,7 +399,8 @@ impl Problem {
             | Problem::SignedByUnexpectedKey { path, .. }
             | Problem::MissingVerifiedAttestation { path }
             | Problem::MissingExpectedReviewer { path, .. }
-            | Problem::KeyDerivedFromEmptyPassphrase { path } => Some(path),
+            | Problem::KeyDerivedFromEmptyPassphrase { path }
+            | Problem::PubliclyKnownKeyAttested { path, .. } => Some(path),
         }
     }
 
@@ -425,6 +439,11 @@ impl Problem {
             }
             Problem::KeyDerivedFromEmptyPassphrase { .. } => {
                 "a human must sign: `einmo promote checked to verified <suite> --interactive`"
+            }
+            Problem::PubliclyKnownKeyAttested { .. } => {
+                "retract it, remove the passphrase from einmo.toml, and have a reviewer sign \
+                 with a passphrase that is not written down: \
+                 `einmo promote checked to verified <suite> --interactive`"
             }
         }
     }
@@ -513,6 +532,12 @@ impl std::fmt::Display for Problem {
                 "{}: stage:verified is signed by the well-known key generated from the empty passphrase — an AI attested where a human was required",
                 path.display()
             ),
+            Problem::PubliclyKnownKeyAttested { path, pubkey } => write!(
+                f,
+                "{}: stage:verified is signed by {}…, a key anyone can derive — its passphrase is stored in einmo.toml, or it is the stock build key — so the stamp does not show who attested",
+                path.display(),
+                &pubkey[..pubkey.len().min(16)]
+            ),
         }
     }
 }
@@ -522,6 +547,9 @@ impl std::fmt::Display for Problem {
 struct AttestationPolicyResult {
     verified_signers: Vec<String>,
     computer_key_offenders: Vec<String>,
+    /// Verified signers that are publicly known by a route other than the
+    /// empty passphrase. Distinct keys, sorted.
+    public_key_offenders: Vec<String>,
     expected_reviewer_match: Option<bool>,
     final_verdict: bool,
 }
@@ -529,6 +557,7 @@ struct AttestationPolicyResult {
 fn evaluate_verified_attestation(
     file: &EinmoFile,
     expected_prefix: Option<&str>,
+    classifier: &crate::census::SignerClassifier,
 ) -> AttestationPolicyResult {
     let verified_signers: Vec<String> = file
         .stamps()
@@ -547,12 +576,24 @@ fn evaluate_verified_attestation(
             .iter()
             .any(|pubkey| pubkey.starts_with(prefix))
     });
+    let mut public_key_offenders = verified_signers
+        .iter()
+        .filter(|pubkey| {
+            !crate::signature::is_computer_key(pubkey)
+                && classifier.classify(pubkey) == crate::census::SignerClass::Anonymous
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    public_key_offenders.sort();
+    public_key_offenders.dedup();
     let final_verdict = !verified_signers.is_empty()
         && computer_key_offenders.is_empty()
+        && public_key_offenders.is_empty()
         && expected_reviewer_match.unwrap_or(true);
     AttestationPolicyResult {
         verified_signers,
         computer_key_offenders,
+        public_key_offenders,
         expected_reviewer_match,
         final_verdict,
     }
@@ -876,13 +917,17 @@ impl EinmoTestRunner {
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
         let expected_prefix = self.config.reviewer_key_prefix().map(str::to_string);
+        // Built once: it derives the key of every passphrase stored in
+        // einmo.toml, and each derivation is a deliberate Argon2id cost.
+        let classifier = crate::census::SignerClassifier::new(&self.config);
         let mut out = Vec::new();
         for rel in present {
             let path = dir.join(&rel);
             let Ok(file) = EinmoFile::from_file(&path) else {
                 continue; // SignatureInvalid is reported by the stage-pair check
             };
-            let policy = evaluate_verified_attestation(&file, expected_prefix.as_deref());
+            let policy =
+                evaluate_verified_attestation(&file, expected_prefix.as_deref(), &classifier);
             let mut artifact_problems = Vec::new();
             if policy.verified_signers.is_empty() {
                 artifact_problems.push(Problem::MissingVerifiedAttestation { path: rel.clone() });
@@ -893,6 +938,12 @@ impl EinmoTestRunner {
                 // leaving the boolean verdict unchanged.
                 artifact_problems
                     .push(Problem::KeyDerivedFromEmptyPassphrase { path: rel.clone() });
+            }
+            for pubkey in &policy.public_key_offenders {
+                artifact_problems.push(Problem::PubliclyKnownKeyAttested {
+                    path: rel.clone(),
+                    pubkey: pubkey.clone(),
+                });
             }
             if let (Some(false), Some(prefix)) =
                 (policy.expected_reviewer_match, expected_prefix.as_ref())
@@ -1994,6 +2045,103 @@ mod tests {
         promote_generated_to_output(&config);
         promote_with(&config, Stage::Output, Stage::Checked, "checker");
         (tmp, config)
+    }
+
+    /// `config`, re-read from disk after `einmo.toml` was written.
+    fn with_einmo_toml(config: &TestConfig, toml: &str) -> TestConfig {
+        std::fs::write(config.work_dir().join("einmo.toml"), toml).unwrap();
+        TestConfig::new(config.work_dir(), ValidationLevel::Verified)
+    }
+
+    fn publicly_known(problems: &[Problem]) -> usize {
+        problems
+            .iter()
+            .filter(|problem| matches!(problem, Problem::PubliclyKnownKeyAttested { .. }))
+            .count()
+    }
+
+    /// The gap this closes: the verified gate banned exactly one public key,
+    /// the empty-passphrase one. A passphrase written in the suite's own
+    /// einmo.toml derives a key that is just as public, and a verified stamp
+    /// made with it was accepted as a reviewer's.
+    #[test]
+    fn verified_level_rejects_a_key_whose_passphrase_is_stored_in_einmo_toml() {
+        let (_tmp, config) = checked_case();
+        promote_with(&config, Stage::Checked, Stage::Verified, "written-down");
+
+        // Not stored anywhere: an ordinary non-computer key, accepted as before.
+        assert!(verified_problems(&config).is_empty());
+
+        // Stored as the verified stage's passphrase: anyone can sign with it.
+        let stored = with_einmo_toml(&config, "[signing]\nverified = \"written-down\"\n");
+        let problems = verified_problems(&stored);
+        assert_eq!(publicly_known(&problems), 1, "{problems:?}");
+        assert_eq!(problems.len(), 1, "and nothing else: {problems:?}");
+        let text = problems[0].to_string();
+        assert!(text.contains("a.foo.einmo"), "{text}");
+        assert!(text.contains("einmo.toml"), "{text}");
+        assert!(
+            !text.contains("written-down"),
+            "never prints the passphrase: {text}"
+        );
+        assert_eq!(problems[0].kind(), "publicly-known-key-attested");
+        assert_eq!(problems[0].level(), ValidationLevel::Verified);
+    }
+
+    /// Stored under ANY stage counts. A team's shared `checked` passphrase,
+    /// reused to promote to verified, is not a reviewer's attestation.
+    #[test]
+    fn verified_level_rejects_a_stored_passphrase_from_another_stage() {
+        let (_tmp, config) = checked_case();
+        promote_with(&config, Stage::Checked, Stage::Verified, "team-dev-shared");
+        let stored = with_einmo_toml(&config, "[signing]\nchecked = \"team-dev-shared\"\n");
+        assert_eq!(publicly_known(&verified_problems(&stored)), 1);
+    }
+
+    /// Naming the stored key as the reviewer does not rescue it.
+    #[test]
+    fn verified_level_rejects_a_stored_key_even_when_named_as_reviewer() {
+        let (_tmp, config) = checked_case();
+        promote_with(&config, Stage::Checked, Stage::Verified, "written-down");
+        let prefix = signer_prefix("written-down");
+        let stored = with_einmo_toml(
+            &config,
+            &format!(
+                "[signing]\nverified = \"written-down\"\nreviewer_key_prefix = \"{prefix}\"\n"
+            ),
+        );
+        assert_eq!(publicly_known(&verified_problems(&stored)), 1);
+    }
+
+    /// A reviewer co-signing does not cancel a public key's stamp: the rule
+    /// for the computer key — any position, any company — applies here too.
+    #[test]
+    fn verified_level_rejects_a_stored_key_beside_a_real_cosigner() {
+        let (_tmp, config) = checked_case();
+        promote_with(&config, Stage::Checked, Stage::Verified, "written-down");
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-private-reviewer",
+        );
+        let stored = with_einmo_toml(&config, "[signing]\nverified = \"written-down\"\n");
+        assert_eq!(publicly_known(&verified_problems(&stored)), 1);
+    }
+
+    /// The computer key keeps its own, more specific problem; it is not
+    /// reported twice.
+    #[test]
+    fn the_computer_key_is_not_also_reported_as_publicly_known() {
+        let (_tmp, config) = checked_case();
+        promote_with(&config, Stage::Checked, Stage::Verified, "");
+        let problems = verified_problems(&config);
+        assert_eq!(publicly_known(&problems), 0);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| matches!(problem, Problem::KeyDerivedFromEmptyPassphrase { .. }))
+        );
     }
 
     fn verified_problems(config: &TestConfig) -> Vec<Problem> {

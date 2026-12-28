@@ -135,8 +135,14 @@ Additional findings of this re-audit, none of which were in the August ledger:
 | D20 | Seventeen rustdoc intra-doc links were broken (links to private items, `transitions::*` paths that no longer exist, unescaped `[i]`). | Fixed; `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` is clean for all three crates. |
 | D21 | A red gate prints `verified N file(s), 0 failure(s)` before listing integrity violations; `einmo list` marks every case `differ` while any stage is absent; CLI-generated envelopes record `producer: unknown` and `suite: .`. | Observed while walking the chain by hand. **Two fixed 2026-12-28** as plain defects in what a person reads: `verify` now ends with a verdict line that agrees with the exit code and no longer uses stage names as verbs; `list` reports `incomplete` separately from `differ` (the `differing` flag keeps its meaning). `compare --root-cause` now explains its line. **Unchanged, still the maintainer's call:** `producer: unknown` and `suite: .` in CLI-generated envelopes. |
 | D22 | An `einmo.toml` that failed to parse was discarded whole and silently: a syntax error removed `reviewer_key_prefix`, and the verified gate fell back to accepting any non-computer key. Reproduced 2026-12-28 with a duplicated `[signing]` header; the README's own `[signing]` example contained a line that is not valid TOML. | **Fixed 2026-12-28.** `TestConfig` records the unreadable file; `check_suite_integrity`, `verify`, `compare`, `evaluate_all`, and `resolve_stage_key` refuse to proceed (`TestConfig::ensure_readable`). README example corrected. Library callers that build a `KeySource` and call `promote` directly do not pass through these checks. |
+| D23 | The verified gate rejected exactly one public key, the empty-passphrase one. A `stage:verified` stamp made with a passphrase written in the suite's own `einmo.toml` (under any stage) derives a key that is just as public, and was accepted — including as the configured reviewer. Found 2026-12-28 by `einmo census` on the JavaScript demo suite, whose `checked` passphrase is committed. | **Fixed 2026-12-28.** New `Problem::PubliclyKnownKeyAttested`: the verified gate rejects any such key (and the stock build key) in any position, beside any co-signer, with or without a configured reviewer. Limit: einmo detects only passphrases it can read; one shared by other means is indistinguishable from a private one. |
 
 ## Last Updated
+**Date**: 2026-12-28 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: D23 — the verified gate accepted keys whose passphrase is stored
+in `einmo.toml`; now rejected.
+
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: D22 — a malformed `einmo.toml` silently dropped the reviewer
