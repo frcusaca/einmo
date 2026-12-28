@@ -1243,6 +1243,11 @@ is `TestConfig::with_verified_passphrase_interactive_only(true)`.
 
 #### A config file that cannot be read is an error
 
+If an `einmo.toml` that applies to a suite exists but cannot be read or
+parsed, every gate and every promotion stops with an error naming the file.
+Einmo does not carry on with defaults: the unreadable file may be the one
+that names the reviewer, and the defaults are the unrestricted ones.
+
 The same holds for a `[signing]` value of the wrong type
 (`reviewer_key_prefix = ["…"]` is an error, not "no reviewer"), and for a
 suite that has both `einmo.toml` and `.config/einmo.toml`: only one would be
@@ -1250,11 +1255,6 @@ in effect, so einmo asks you to keep one. The repository-wide `einmo.toml`
 above a suite is found wherever the command is run from. A passphrase written
 in any of these files makes its key public for this suite, including one in
 the repository-wide file that the suite's own file overrides.
-
-If an `einmo.toml` that applies to a suite exists but cannot be read or
-parsed, every gate and every promotion stops with an error naming the file.
-Einmo does not carry on with defaults: the unreadable file may be the one
-that names the reviewer, and the defaults are the unrestricted ones.
 
 ### `einmo.toml` `[suite]` section
 
