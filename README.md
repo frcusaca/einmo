@@ -340,6 +340,8 @@ Every command that takes a suite directory refuses a path that does not
 exist, is a file, or has neither `input/` nor a stage directory. Given a
 directory inside a suite — `output/`, say — it names the suite to give
 instead.
+The review server refuses the same paths, and a program can ask with
+`TestConfig::ensure_is_suite`.
 
 ### Naming a case that is not at the stage
 
@@ -2255,6 +2257,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (40)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"The path must be a suite" — the review server and
+`TestConfig::ensure_is_suite`.
 
 **Date**: 2026-12-28 (39)
 **Updated By**: Claude Code (Fable 5.2)

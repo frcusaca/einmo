@@ -602,6 +602,65 @@ impl TestConfig {
     ///
     /// [`EinmoError::Config`] naming the file and the reason.
     pub fn ensure_readable(&self) -> Result<()> {
+        self.ensure_readable_settings()
+    }
+
+    /// Refuse a work directory that is not a suite: one that does not
+    /// exist, is a file, or has neither an input directory nor any stage
+    /// directory. Over such a path every command would report an empty
+    /// success, and a review session would show an empty worklist.
+    ///
+    /// # Errors
+    ///
+    /// [`EinmoError::Config`] naming the path, and the enclosing suite when
+    /// the path is a directory inside one.
+    pub fn ensure_is_suite(&self) -> Result<()> {
+        let work_dir = self.work_dir();
+        let shown = work_dir.display();
+        if !work_dir.exists() {
+            return Err(EinmoError::Config(format!(
+                "`{shown}` does not exist: give the suite's directory. Nothing was done"
+            )));
+        }
+        if !work_dir.is_dir() {
+            return Err(EinmoError::Config(format!(
+                "`{shown}` is a file: give the suite's directory first, then any file \
+                 names. Nothing was done"
+            )));
+        }
+        let is_suite = |dir: &TestConfig| {
+            dir.input_path().is_dir()
+                || Stage::ALL
+                    .iter()
+                    .any(|&stage| dir.stage_dir(stage).is_dir())
+        };
+        if !is_suite(self) {
+            let above = work_dir
+                .canonicalize()
+                .ok()
+                .and_then(|dir| dir.parent().map(Path::to_path_buf))
+                .filter(|parent| {
+                    is_suite(&TestConfig::new(
+                        parent,
+                        crate::einmo_suite::ValidationLevel::Output,
+                    ))
+                })
+                .map(|parent| {
+                    format!(
+                        " It is a directory inside the suite at `{}`: give that one",
+                        parent.display()
+                    )
+                })
+                .unwrap_or_default();
+            return Err(EinmoError::Config(format!(
+                "`{shown}` is not an einmo suite: it has no `input/` and no stage \
+                 directory.{above} Nothing was done"
+            )));
+        }
+        Ok(())
+    }
+
+    fn ensure_readable_settings(&self) -> Result<()> {
         // Each stage keeps flagged artifacts in `<stage>/<flagged>/`. A
         // case under `input/<flagged>/` would have its artifacts written to
         // that same place, where they read as flags nobody raised (and a

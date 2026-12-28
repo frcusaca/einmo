@@ -580,42 +580,7 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
 /// `promoted 0 file(s)`) over a mistyped path.
 fn suite_config(work_dir: &Path, level: ValidationLevel) -> Result<TestConfig> {
     let config = TestConfig::new(work_dir, level);
-    let shown = work_dir.display();
-    if !work_dir.exists() {
-        return Err(EinmoError::Config(format!(
-            "`{shown}` does not exist: give the suite's directory. Nothing was done"
-        )));
-    }
-    if !work_dir.is_dir() {
-        return Err(EinmoError::Config(format!(
-            "`{shown}` is a file: give the suite's directory first, then any file \
-             names. Nothing was done"
-        )));
-    }
-    let is_suite = |dir: &TestConfig| {
-        dir.input_path().is_dir()
-            || Stage::ALL
-                .iter()
-                .any(|&stage| dir.stage_dir(stage).is_dir())
-    };
-    if !is_suite(&config) {
-        let above = work_dir
-            .canonicalize()
-            .ok()
-            .and_then(|dir| dir.parent().map(Path::to_path_buf))
-            .filter(|parent| is_suite(&TestConfig::new(parent, level)))
-            .map(|parent| {
-                format!(
-                    " It is a directory inside the suite at `{}`: give that one",
-                    parent.display()
-                )
-            })
-            .unwrap_or_default();
-        return Err(EinmoError::Config(format!(
-            "`{shown}` is not an einmo suite: it has no `input/` and no stage \
-             directory.{above} Nothing was done"
-        )));
-    }
+    config.ensure_is_suite()?;
     Ok(config)
 }
 

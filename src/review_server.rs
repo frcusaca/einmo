@@ -233,11 +233,15 @@ pub struct CreateSessionResponse {
 async fn create_session(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateSessionRequest>,
-) -> impl IntoResponse {
+) -> Result<Json<CreateSessionResponse>, ApiError> {
+    // A session over a path that is not a suite would show the reviewer an
+    // empty worklist, which reads as "nothing to review".
+    crate::config::TestConfig::new(&req.suite, crate::einmo_suite::ValidationLevel::Output)
+        .ensure_is_suite()?;
     let id = state.create_session(req.suite);
-    Json(CreateSessionResponse {
+    Ok(Json(CreateSessionResponse {
         session: id.to_string(),
-    })
+    }))
 }
 
 /// One worklist row, as returned by `GET /einmo/<session>/cases`.
@@ -1288,6 +1292,23 @@ mod tests {
         let cases: Vec<CaseSummary> = body_json(resp).await;
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].id, "a.foo");
+    }
+
+    /// A session cannot be opened over a path that is not a suite.
+    #[tokio::test]
+    async fn create_session_400s_on_a_path_that_is_not_a_suite() {
+        let tmp = seeded_suite();
+        for not_a_suite in [tmp.path().join("nosuch"), tmp.path().join("output")] {
+            let app = router(Arc::new(AppState::default()));
+            let req = Request::post("/einmo/sessions")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&serde_json::json!({ "suite": not_a_suite })).unwrap(),
+                ))
+                .unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{not_a_suite:?}");
+        }
     }
 
     #[tokio::test]

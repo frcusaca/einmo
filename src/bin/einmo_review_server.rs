@@ -318,6 +318,10 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
         args.socket.clone()
     };
 
+    if let Err(e) = TestConfig::new(&args.suite, ValidationLevel::Output).ensure_is_suite() {
+        eprintln!("einmo-review-server: {e}");
+        return ExitCode::FAILURE;
+    }
     let suite_lock = match einmo::SuiteLock::acquire(&args.suite, &socket_path) {
         Ok(lock) => lock,
         Err(e) => {
