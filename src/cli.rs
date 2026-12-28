@@ -1605,8 +1605,9 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
                 })
                 .collect();
             println!(
-                "{{\"test\":\"{}\",\"differing\":{},\"state\":\"{}\",{}}}",
-                row.rel,
+                "{{\"test\":{},\"differing\":{},\"state\":\"{}\",{}}}",
+                // Quoted as JSON: a case name may contain `"` or `\`.
+                serde_json::Value::from(row.rel.to_string()),
                 row.state != ListState::Same,
                 row.state.word(),
                 stages.join(",")

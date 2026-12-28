@@ -1021,6 +1021,25 @@ fn a_run_cut_short_by_the_suite_time_limit_is_a_failure() {
     );
 }
 
+/// `list --json` is valid JSON whatever a case is named.
+#[test]
+fn list_json_quotes_an_awkward_case_name() {
+    let suite = Suite::new();
+    suite.write_input("quo\"te.txt", "three\n");
+    suite.generate();
+    let listed = suite.ok(&["list", ".", "--json"]);
+    let names: Vec<String> = listed
+        .out
+        .lines()
+        .map(|line| {
+            let row: serde_json::Value =
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            row["test"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(names, ["a.txt.einmo", "b.txt.einmo", "quo\"te.txt.einmo"]);
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();
