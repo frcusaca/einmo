@@ -814,15 +814,34 @@ fn section_line_diff(left: &str, right: &str) -> String {
             }
         }
     }
-    let visible = |text: &str| -> Vec<String> {
-        text.lines()
-            .map(|line| line.trim_end().to_string())
-            .collect()
-    };
-    if left != right && visible(left) == visible(right) {
-        out.push_str(
-            "    (the difference is only in trailing whitespace or line endings, \
-             which the lines above cannot show)\n",
+    // A removed line and an added line that look the same differ only in
+    // what cannot be seen. Say so, whether that is the whole difference or
+    // one pair among visible changes.
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            similar::ChangeTag::Delete => removed.push(change.value()),
+            similar::ChangeTag::Insert => added.push(change.value()),
+            similar::ChangeTag::Equal => {}
+        }
+    }
+    let invisible = removed
+        .iter()
+        .filter(|old| {
+            added
+                .iter()
+                .any(|new| new != *old && new.trim_end() == old.trim_end())
+        })
+        .count();
+    if invisible > 0 {
+        let scope = if invisible == removed.len() && invisible == added.len() {
+            "the difference is only in".to_string()
+        } else {
+            format!("{invisible} of the changed line(s) above differ only in")
+        };
+        let _ = writeln!(
+            out,
+            "    ({scope} trailing whitespace or line endings, which the lines above cannot show)"
         );
     }
     out
@@ -1387,11 +1406,13 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
         "stamps_by_suite": census.stamps_by_suite(),
         "post_quantum_stamps": 0,
         "required_section_signer": config.required_section_signer(),
-        "stages": census.stages.iter().map(|stage| serde_json::json!({
+        "stages": census.stages.iter().map(|stage| {
+            let (seal, seal_detail) = seal_state(config, stage.stage);
+            serde_json::json!({
             "stage": stage.stage.dir_name(),
             "seal": {
-                "state": seal_state(config, stage.stage).0,
-                "detail": seal_state(config, stage.stage).1,
+                "state": seal,
+                "detail": seal_detail,
             },
             "artifacts": stage.artifacts,
             "stamps": stage.stamps,
@@ -1403,7 +1424,7 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
                 "class": signer.class.word(),
                 "artifacts": signer.artifacts,
             })).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
+        })}).collect::<Vec<_>>(),
     })
 }
 
@@ -1735,6 +1756,14 @@ mod tests {
         }
         // A visible change is not given the note.
         assert!(!section_line_diff("a\n", "b\n").contains("trailing whitespace"));
+
+        // Found by review: an invisible change beside a visible one was not
+        // announced at all.
+        let mixed = section_line_diff("a\nb\n", "A\nb \n");
+        assert!(
+            mixed.contains("1 of the changed line(s) above differ only in trailing whitespace"),
+            "{mixed}"
+        );
     }
 
     #[test]

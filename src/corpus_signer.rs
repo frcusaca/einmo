@@ -398,6 +398,12 @@ impl CorpusSigner {
 /// The pubkey/signature-bytes decode-and-check shared by
 /// [`CorpusSigner::verify`] and [`CorpusSigner::verify_via_storage`].
 fn check_signature(stage: Stage, sig: &SectionSig, digest: &SectionDigest) -> Result<()> {
+    // One spelling per key, as for stamps: see `signature::decode_pubkey`.
+    if sig.pubkey_hex.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err(EinmoError::CorpusSignature(
+            "section signature pubkey hex is not lowercase".to_string(),
+        ));
+    }
     let pk_bytes: [u8; PK_LEN] = hex::decode(&sig.pubkey_hex)
         .ok()
         .and_then(|v| v.try_into().ok())

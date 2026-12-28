@@ -584,6 +584,25 @@ impl EinmoReview {
     /// Returns an error if the artifact does not exist or fails
     /// verify-on-inspect.
     pub fn body(&self, id: &EinmoId, stage: Stage) -> Result<VerifiedBody> {
+        let body = self.verified_body(id, stage)?;
+        self.mark_opened(id, stage);
+        Ok(body)
+    }
+
+    /// Record that `id` at `stage`, as the file stands now, was served.
+    fn mark_opened(&self, id: &EinmoId, stage: Stage) {
+        let path = id.to_stage_path(self.config.work_dir(), stage);
+        if let Ok(fingerprint) = Fingerprint::of(&path) {
+            self.opened
+                .write()
+                .expect("opened lock poisoned")
+                .insert(fingerprint);
+        }
+    }
+
+    /// [`body`](Self::body) without recording the artifact as opened: for a
+    /// caller that may yet fail to serve anything.
+    fn verified_body(&self, id: &EinmoId, stage: Stage) -> Result<VerifiedBody> {
         let path = id.to_stage_path(self.config.work_dir(), stage);
         // `fine`-level only (EIMP-1 S.6): an unmatched VerifyStart (the
         // process crashed between these two log_at calls) identifies the
@@ -597,14 +616,6 @@ impl EinmoReview {
             },
         );
         let result = self.cache.get_or_verify(&path);
-        if result.is_ok()
-            && let Ok(fingerprint) = Fingerprint::of(&path)
-        {
-            self.opened
-                .write()
-                .expect("opened lock poisoned")
-                .insert(fingerprint);
-        }
         self.journal.log_at(
             crate::journal::JournalLevel::Fine,
             crate::journal::JournalEvent::VerifyEnd {
@@ -626,8 +637,12 @@ impl EinmoReview {
     /// Returns an error if either stage's artifact does not exist or fails
     /// verify-on-inspect.
     pub fn diff(&self, id: &EinmoId, left: Stage, right: Stage) -> Result<DiffHunks> {
-        let left_body = self.body(id, left)?;
-        let right_body = self.body(id, right)?;
+        // Neither side counts as opened unless the diff is actually served:
+        // if one side cannot be read, the reviewer was shown nothing.
+        let left_body = self.verified_body(id, left)?;
+        let right_body = self.verified_body(id, right)?;
+        self.mark_opened(id, left);
+        self.mark_opened(id, right);
 
         let mut sections = Vec::new();
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -963,6 +978,9 @@ impl EinmoReview {
     /// fails for a reason other than the source having drifted (a drifted
     /// source is reported in [`ExecutionReport::skipped`], not an error).
     pub fn execute(&self, plan: &ExecutionPlan, keys: &SignerSet) -> Result<ExecutionReport> {
+        // Never sign under settings that could not be read: a guard written
+        // in a broken einmo.toml would otherwise silently not apply here.
+        self.config.ensure_readable()?;
         let _guard = self.exec.lock().expect("exec lock poisoned");
         let mut report = ExecutionReport::default();
 
@@ -1186,6 +1204,7 @@ impl EinmoReview {
     /// `execute` would: a skip means "this needs a fresh decision," not
     /// "try again unchanged."
     pub fn execute_one(&self, id: &EinmoId, keys: &SignerSet) -> Result<Executed> {
+        self.config.ensure_readable()?;
         let decision = {
             let decisions = self.decisions.read().expect("decisions lock poisoned");
             decisions.get(id).cloned()
@@ -1428,6 +1447,51 @@ mod tests {
         review.body(&a, Stage::Generated).unwrap();
         review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
         assert_eq!(review.unopened_promotions(), [a]);
+    }
+
+    /// Found by review: a diff that fails on its second side serves
+    /// nothing, so it must not mark the first side as opened.
+    #[test]
+    fn a_diff_that_fails_opens_neither_side() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        let review = EinmoReview::open(tmp.path());
+        let a = id_of("a.foo");
+        assert!(review.diff(&a, Stage::Checked, Stage::Verified).is_err());
+        assert!(!review.was_opened(&a, Stage::Checked));
+        review.decide(
+            a.clone(),
+            Decision::Promote {
+                to: Stage::Verified,
+            },
+        );
+        assert_eq!(review.unopened_promotions(), [a]);
+    }
+
+    /// Found by review: signing must not proceed under an einmo.toml that
+    /// could not be read, on this path as on the CLI's.
+    #[test]
+    fn execute_refuses_under_an_unreadable_einmo_toml() {
+        let tmp = seeded_suite();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nverified_source = \"interactive\"\n[signing]\n",
+        )
+        .unwrap();
+        let review = EinmoReview::open(tmp.path());
+        let a = id_of("a.foo");
+        review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
+        let keys = SignerSet {
+            to_checked: KeySource::from_passphrase(""),
+            to_verified: None,
+        };
+        let error = review
+            .execute(&review.plan(), &keys)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("einmo.toml"), "{error}");
+        assert!(review.execute_one(&a, &keys).is_err());
+        assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
     }
 
     /// A diff serves both sides, so it opens both.

@@ -653,6 +653,15 @@ fn stage_stamp(
 
 /// Decode a hex pubkey into an Ed25519 verifying key.
 fn decode_pubkey(hex_str: &str) -> Result<VerifyingKey> {
+    // One spelling per key. einmo writes lowercase hex and every check that
+    // asks "is this the computer key / a listed key / a public key?" compares
+    // that spelling. Accepting uppercase here would let a stamp verify under
+    // a key those checks no longer recognize.
+    if hex_str.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err(EinmoError::Stamp(format!(
+            "pubkey hex {hex_str:?} is not lowercase"
+        )));
+    }
     let bytes: [u8; 32] = hex::decode(hex_str)
         .ok()
         .and_then(|v| v.try_into().ok())

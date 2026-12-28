@@ -94,13 +94,10 @@ impl SignerClassifier {
         ];
         // A passphrase committed in a config file is as public as the file.
         // The key it derives identifies whoever can read the repository.
-        let mut stored: Vec<&str> = Stage::ALL
-            .iter()
-            .filter_map(|&stage| config.stage_passphrase(stage))
-            .filter(|passphrase| !passphrase.is_empty())
-            .collect();
-        stored.sort_unstable();
-        stored.dedup();
+        let stored = config
+            .stored_passphrases()
+            .into_iter()
+            .filter(|passphrase| !passphrase.is_empty());
         for passphrase in stored {
             public.push(crate::signature::StageKeypair::derive(passphrase).pubkey_hex());
         }

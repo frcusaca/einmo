@@ -1258,11 +1258,7 @@ impl EinmoTestRunner {
         // The required key must not be one anyone can derive. Checked only
         // now, for the one key that matched: each derivation costs Argon2id.
         let mut public_passphrases = vec![""];
-        public_passphrases.extend(
-            Stage::ALL
-                .iter()
-                .filter_map(|&stage| self.config.stage_passphrase(stage)),
-        );
+        public_passphrases.extend(self.config.stored_passphrases());
         public_passphrases.sort_unstable();
         public_passphrases.dedup();
         if public_passphrases
@@ -2500,6 +2496,37 @@ mod tests {
         let problems = verified_problems(&config);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].to_string().contains("b.foo.einmo"));
+    }
+
+    /// Found by review: uppercase hex decodes to the same key, so a stamp
+    /// whose pubkey was re-spelled in uppercase used to verify while every
+    /// "is this the computer key?" check, comparing lowercase, missed it.
+    #[test]
+    fn a_computer_key_stamp_respelled_in_uppercase_does_not_pass_the_verified_gate() {
+        let (_tmp, config) = checked_case();
+        promote_with(&config, Stage::Checked, Stage::Verified, "");
+        assert_eq!(
+            kinds(&verified_problems(&config)),
+            ["key-derived-from-empty-passphrase"]
+        );
+
+        let path = config.stage_dir(Stage::Verified).join("a.foo.einmo");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let computer = full_key("");
+        let last = text
+            .rfind(&computer)
+            .expect("the computer key in the last stamp");
+        let respelled = format!(
+            "{}{}{}",
+            &text[..last],
+            computer.to_uppercase(),
+            &text[last + computer.len()..]
+        );
+        std::fs::write(&path, respelled).unwrap();
+
+        let problems = verified_problems(&config);
+        assert!(!problems.is_empty(), "the gate must not pass");
+        assert_eq!(kinds(&problems), ["signature-does-not-verify"]);
     }
 
     // ---- a key prefix must be too long to brute-force ----

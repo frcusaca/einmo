@@ -211,6 +211,9 @@ pub struct TestConfig {
     /// Accept the verified stage's passphrase only from the interactive
     /// prompt (`EIMP-02` §S.3). A guard rail, not evidence of presence.
     verified_interactive_only: bool,
+    /// Every stage passphrase stored in any applicable `einmo.toml`. See
+    /// [`TestConfig::stored_passphrases`].
+    file_passphrases: Vec<String>,
     /// An `einmo.toml` that exists but could not be read or parsed, as
     /// `"<path>: <why>"`. See [`TestConfig::ensure_readable`].
     unreadable_config: Option<String>,
@@ -278,6 +281,7 @@ impl TestConfig {
         let (toml, unreadable_config) = load_einmo_toml(&work_dir);
         TestConfig {
             unreadable_config,
+            file_passphrases: toml.signing.stored_passphrases.clone(),
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
             checker_key_prefixes: toml
                 .signing
@@ -730,6 +734,25 @@ impl TestConfig {
         &self.configured_passphrase
     }
 
+    /// Every passphrase that is written down rather than held by a person:
+    /// each stage's configured passphrase, and every stage passphrase in any
+    /// `einmo.toml` that applies to the suite — including a crate-wide one
+    /// that the suite's own file overrides. Sorted, without duplicates.
+    ///
+    /// The keys these derive are public: whoever can read the files can
+    /// sign with them.
+    #[must_use]
+    pub(crate) fn stored_passphrases(&self) -> Vec<&str> {
+        let mut all: Vec<&str> = Stage::ALL
+            .iter()
+            .filter_map(|&stage| self.stage_passphrase(stage))
+            .chain(self.file_passphrases.iter().map(String::as_str))
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// The per-stage passphrase configured for `stage`, if any.
     #[must_use]
     pub(crate) fn stage_passphrase(&self, stage: Stage) -> Option<&str> {
@@ -957,6 +980,11 @@ pub struct EinmoTomlConfig {
 
 #[derive(Debug, Clone, Default)]
 pub struct SigningConfig {
+    /// Every stage passphrase written in ANY `einmo.toml` that applies to
+    /// the suite — including ones a nearer file overrides. A passphrase in
+    /// a committed file is public wherever it is, so the keys these derive
+    /// are never a reviewer's or a sealer's.
+    pub stored_passphrases: Vec<String>,
     pub generated: Option<String>,
     pub output: Option<String>,
     pub checked: Option<String>,
@@ -1039,10 +1067,27 @@ fn load_einmo_toml(work_dir: &Path) -> (EinmoTomlConfig, Option<String>) {
         },
         None => crate_wide,
     };
+    if candidates.iter().all(|path| path.exists()) {
+        // Only the first is in effect, and whatever the second sets — a
+        // reviewer, a guard — would silently not apply.
+        unreadable.get_or_insert(format!(
+            "both {} and {} exist: keep one, so every setting written for this suite applies",
+            candidates[0].display(),
+            candidates[1].display()
+        ));
+    }
     (merged, unreadable)
 }
 
 fn find_crate_wise_toml(work_dir: &Path) -> Option<PathBuf> {
+    // Resolve first. `Path::parent` of a relative path stops at the current
+    // directory, so `einmo verify .` run from inside the suite would never
+    // look above it — and a restriction set in the repository's own
+    // `einmo.toml` would apply or not depending on where the command ran.
+    let work_dir = work_dir
+        .canonicalize()
+        .or_else(|_| std::path::absolute(work_dir))
+        .unwrap_or_else(|_| work_dir.to_path_buf());
     let mut dir = work_dir.parent()?;
     loop {
         let candidate = dir.join("einmo.toml");
@@ -1071,11 +1116,23 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .section_signer_prefix
                 .clone()
                 .or(crate_wide.signing.section_signer_prefix),
-            checker_key_prefixes: per_suite
+            // A suite may name its own checkers, but an empty list does not
+            // switch off a requirement set above it.
+            checker_key_prefixes: match (
+                &per_suite.signing.checker_key_prefixes,
+                crate_wide.signing.checker_key_prefixes,
+            ) {
+                (Some(near), Some(above)) if near.is_empty() => Some(above),
+                (Some(near), _) => Some(near.clone()),
+                (None, above) => above,
+            },
+            stored_passphrases: crate_wide
                 .signing
-                .checker_key_prefixes
-                .clone()
-                .or(crate_wide.signing.checker_key_prefixes),
+                .stored_passphrases
+                .iter()
+                .chain(&per_suite.signing.stored_passphrases)
+                .cloned()
+                .collect(),
             // Restriction wins: a suite's own file cannot relax a guard set
             // above it. Otherwise the nearer file's explicit choice stands.
             verified_interactive_only: match (
@@ -1119,31 +1176,44 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
         .map_err(|e| EinmoError::Config(format!("TOML parse: {e}")))?;
     let mut config = EinmoTomlConfig::default();
 
-    if let Some(signing) = value.get("signing").and_then(|v| v.as_table()) {
-        if let Some(v) = signing.get("reviewer_key_prefix").and_then(|v| v.as_str()) {
-            config.signing.reviewer_key_prefix = Some(v.to_string());
-        }
-        if let Some(v) = signing.get("generated").and_then(|v| v.as_str()) {
-            config.signing.generated = Some(v.to_string());
-        }
-        if let Some(v) = signing.get("output").and_then(|v| v.as_str()) {
-            config.signing.output = Some(v.to_string());
-        }
-        if let Some(v) = signing.get("checked").and_then(|v| v.as_str()) {
-            config.signing.checked = Some(v.to_string());
-        }
-        if let Some(v) = signing.get("verified").and_then(|v| v.as_str()) {
-            config.signing.verified = Some(v.to_string());
-        }
-        if let Some(v) = signing.get("collation").and_then(|v| v.as_str()) {
-            config.signing.collation = Some(v.to_string());
-        }
-        if let Some(v) = signing
-            .get("section_signer_prefix")
-            .and_then(|v| v.as_str())
-        {
-            config.signing.section_signer_prefix = Some(v.to_string());
-        }
+    // A `[signing]` value of the wrong type is an error, never "not set":
+    // `reviewer_key_prefix = ["…"]` silently ignored would leave the gate
+    // requiring no reviewer at all.
+    let signing_table = match value.get("signing") {
+        None => None,
+        Some(v) => Some(v.as_table().ok_or_else(|| {
+            EinmoError::Config("`signing` must be a table: write `[signing]`".to_string())
+        })?),
+    };
+    if let Some(signing) = signing_table {
+        let text = |key: &str| -> Result<Option<String>> {
+            match signing.get(key) {
+                None => Ok(None),
+                Some(v) => v.as_str().map(|s| Some(s.to_string())).ok_or_else(|| {
+                    EinmoError::Config(format!(
+                        "[signing] {key} must be a string in double quotes, found {}",
+                        v.type_str()
+                    ))
+                }),
+            }
+        };
+        config.signing.reviewer_key_prefix = text("reviewer_key_prefix")?;
+        config.signing.generated = text("generated")?;
+        config.signing.output = text("output")?;
+        config.signing.checked = text("checked")?;
+        config.signing.verified = text("verified")?;
+        config.signing.collation = text("collation")?;
+        config.signing.section_signer_prefix = text("section_signer_prefix")?;
+        config.signing.stored_passphrases = [
+            &config.signing.generated,
+            &config.signing.output,
+            &config.signing.checked,
+            &config.signing.verified,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
         if let Some(v) = signing.get("checker_key_prefixes") {
             // Present but not a list of strings: an entry that cannot be
             // read becomes an empty prefix, which matches no key — the gate
@@ -1409,6 +1479,117 @@ mod tests {
         // Counted in characters, not bytes.
         assert!(passphrase_guessability("ééééééééééééééé").is_some());
         assert!(passphrase_guessability("éééééééééééééééé").is_none());
+    }
+
+    // ---- found by review: settings that were dropped or ignored ----
+
+    /// `reviewer_key_prefix = ["…"]` used to be ignored, leaving the gate
+    /// with no reviewer requirement and no error.
+    #[test]
+    fn a_signing_setting_of_the_wrong_type_is_an_error_not_unset() {
+        for toml in [
+            "[signing]\nreviewer_key_prefix = [\"abab\"]\n",
+            "[signing]\nsection_signer_prefix = 7\n",
+            "[signing]\nverified = true\n",
+            "signing = \"reviewer_key_prefix\"\n",
+        ] {
+            let (_tmp, c) = suite_with_toml(toml);
+            let error = c.ensure_readable().unwrap_err().to_string();
+            assert!(error.contains("einmo.toml"), "{toml}: {error}");
+        }
+    }
+
+    /// A restriction in the repository's einmo.toml must apply wherever the
+    /// command is run from — including a relative path whose parent is the
+    /// current directory.
+    #[test]
+    fn a_crate_wide_file_is_found_from_a_relative_work_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::write(
+            root.join("einmo.toml"),
+            "[signing]\nreviewer_key_prefix = \"abcd\"\n",
+        )
+        .unwrap();
+        let suite = root.join("tests").join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        // A relative spelling of the same directory: `parent()` of it never
+        // reaches the root, so only resolving the path first can find the file.
+        let relative = suite.join("..").join("suite").join(".");
+        assert_eq!(
+            find_crate_wise_toml(&relative),
+            Some(root.join("einmo.toml"))
+        );
+        assert_eq!(
+            find_crate_wise_toml(Path::new(".")),
+            find_crate_wise_toml(&std::env::current_dir().unwrap())
+        );
+        let c = TestConfig::new(&relative, crate::einmo_suite::ValidationLevel::Verified);
+        assert_eq!(c.reviewer_key_prefix(), Some("abcd"));
+    }
+
+    /// A passphrase written in the crate-wide file is public even when the
+    /// suite's own file overrides it.
+    #[test]
+    fn a_passphrase_in_an_overridden_file_is_still_a_stored_passphrase() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nverified = \"written-above\"\n",
+        )
+        .unwrap();
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        std::fs::write(suite.join("einmo.toml"), "[signing]\nchecked = \"near\"\n").unwrap();
+        let c = TestConfig::new(&suite, crate::einmo_suite::ValidationLevel::Verified);
+        let stored = c.stored_passphrases();
+        assert!(stored.contains(&"written-above"), "{stored:?}");
+        assert!(stored.contains(&"near"), "{stored:?}");
+    }
+
+    /// An empty list in the suite's file does not switch off checkers
+    /// required above it; a non-empty one names the suite's own.
+    #[test]
+    fn an_empty_checker_list_does_not_lift_one_set_above() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nchecker_key_prefixes = [\"aaaa\"]\n",
+        )
+        .unwrap();
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        let load = || TestConfig::new(&suite, crate::einmo_suite::ValidationLevel::Checked);
+        std::fs::write(
+            suite.join("einmo.toml"),
+            "[signing]\nchecker_key_prefixes = []\n",
+        )
+        .unwrap();
+        assert_eq!(load().required_checker_keys(), ["aaaa"]);
+        std::fs::write(
+            suite.join("einmo.toml"),
+            "[signing]\nchecker_key_prefixes = [\"bbbb\"]\n",
+        )
+        .unwrap();
+        assert_eq!(load().required_checker_keys(), ["bbbb"]);
+    }
+
+    /// With both of a suite's candidate files present only one would apply;
+    /// that is an error, not a silent choice.
+    #[test]
+    fn two_config_files_for_one_suite_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("einmo.toml"), "[suite]\nparallel = 1\n").unwrap();
+        std::fs::create_dir_all(tmp.path().join(".config")).unwrap();
+        std::fs::write(
+            tmp.path().join(".config").join("einmo.toml"),
+            "[signing]\nreviewer_key_prefix = \"abcd\"\n",
+        )
+        .unwrap();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
+        let error = c.ensure_readable().unwrap_err().to_string();
+        assert!(error.contains("both"), "{error}");
+        assert!(error.contains("keep one"), "{error}");
     }
 
     #[test]
