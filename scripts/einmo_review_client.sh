@@ -446,6 +446,13 @@ else
         echo "   WARNING: ${unopened_count} promotion(s) are for cases never opened in this session:"
         echo "$plan_json" | jq -r '.unopened[] | "     " + .'
     fi
+    # A result that records an evaluator error can be what is meant to be
+    # signed -- but not unknowingly (the server's plan names them).
+    error_count="$(echo "$plan_json" | jq '.evaluator_errors // [] | length')"
+    if (( error_count > 0 )); then
+        echo "   WARNING: ${error_count} promotion(s) are of results that record an evaluator error, not a normal result:"
+        echo "$plan_json" | jq -r '.evaluator_errors[] | "     " + .id + " (" + .status + ")"'
+    fi
 
     needs_verified="$(echo "$plan_json" | jq '[.actions[] | select(.kind == "promote" and .to == "verified")] | length > 0')"
     passphrase=""
