@@ -1724,95 +1724,80 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
         })
         .collect();
 
-    let mut written = 0usize;
-    let mut failed = 0usize;
     // The whole suite goes through `evaluate_all` — the same path the output
     // gate regenerates by — so what `generate` writes is what the gate will
     // compare against. In particular a dependent case's DIFF section needs
     // its reference's output from the same run. Evaluating one input at a
-    // time (below, for `--filter`) cannot produce it.
+    // time (for `--filter`) cannot produce it.
+    let mut results = Vec::new();
+    let mut unevaluated: Vec<(PathBuf, String)> = Vec::new();
     if args.filter.is_none() {
-        let results = suite.evaluate_all(&evaluator)?;
-        // An artifact that records an evaluator error was still generated —
-        // it may even be the expected baseline — but a tick beside it would
-        // read as "this case ran fine".
-        let mut errored = 0usize;
-        for result in results.files.iter().filter(|r| !r.ignored) {
-            if result.written_and_verified {
-                written += 1;
-                let ran = result.status == crate::format::Status::Normal;
-                if !ran {
-                    errored += 1;
-                }
-                if !args.json && ran {
-                    println!("  ✓ {}", result.rel_path.display());
-                } else if !args.json {
-                    println!("  ! {} ({})", result.rel_path.display(), result.status);
-                }
-            } else {
-                failed += 1;
-                if !args.json {
-                    println!(
-                        "  ✗ {} ({})",
-                        result.rel_path.display(),
-                        result.detail.as_deref().unwrap_or("")
-                    );
-                }
-            }
-        }
-        if args.json {
-            println!("{{\"{verb}\":{written},\"failed\":{failed},\"errored\":{errored}}}");
-        } else if errored == 0 {
-            println!("{verb} {written} file(s), {failed} failure(s)");
-        } else {
-            println!(
-                "{verb} {written} file(s), {failed} failure(s); {errored} of them record an \
-                 evaluator error (marked `!`): `einmo body generated/<file>` shows it"
-            );
-        }
-        return Ok(if failed == 0 {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        });
-    }
-    for input_rel in &filtered {
-        match suite.evaluate(input_rel, &evaluator) {
-            Ok(result) => {
-                if result.written_and_verified {
-                    written += 1;
-                    if !args.json {
-                        println!("  ✓ {}", result.rel_path.display());
-                    }
-                } else {
-                    failed += 1;
-                    if !args.json {
-                        println!(
-                            "  ✗ {} ({})",
-                            result.rel_path.display(),
-                            result.detail.as_deref().unwrap_or("")
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                if !args.json {
-                    println!("  ✗ {} — {e}", input_rel.display());
-                }
-            }
-        }
-    }
-    if args.json {
-        println!("{{\"{verb}\":{written},\"failed\":{failed}}}");
+        results = suite.evaluate_all(&evaluator)?.files;
     } else {
-        println!("{verb} {written} file(s), {failed} failure(s)");
+        for input_rel in &filtered {
+            match suite.evaluate(input_rel, &evaluator) {
+                Ok(result) => results.push(result),
+                Err(e) => unevaluated.push((input_rel.clone(), e.to_string())),
+            }
+        }
     }
+    let (report, failed) = generate_report(verb, &results, &unevaluated, args.json);
+    print!("{report}");
     Ok(if failed == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// What `einmo generate` prints, and how many cases failed to produce an
+/// artifact. One line per case — `✓` generated, `!` generated but the
+/// artifact records an evaluator error, `✗` not generated — then a summary.
+///
+/// An artifact recording an error was still generated, and may even be the
+/// intended baseline, so it is not a failure; but a tick beside it would
+/// read as "this case ran fine".
+fn generate_report(
+    verb: &str,
+    results: &[crate::einmo_suite::FileResult],
+    unevaluated: &[(PathBuf, String)],
+    json: bool,
+) -> (String, usize) {
+    use std::fmt::Write as _;
+    let (mut written, mut failed, mut errored) = (0usize, unevaluated.len(), 0usize);
+    let mut lines = String::new();
+    for result in results.iter().filter(|r| !r.ignored) {
+        let name = result.rel_path.display();
+        if !result.written_and_verified {
+            failed += 1;
+            let detail = result.detail.as_deref().unwrap_or("");
+            let _ = writeln!(lines, "  ✗ {name} ({detail})");
+        } else if result.status == crate::format::Status::Normal {
+            written += 1;
+            let _ = writeln!(lines, "  ✓ {name}");
+        } else {
+            written += 1;
+            errored += 1;
+            let _ = writeln!(lines, "  ! {name} ({})", result.status);
+        }
+    }
+    for (input, why) in unevaluated {
+        let _ = writeln!(lines, "  ✗ {} — {why}", input.display());
+    }
+    if json {
+        let line = format!("{{\"{verb}\":{written},\"failed\":{failed},\"errored\":{errored}}}\n");
+        return (line, failed);
+    }
+    let _ = write!(lines, "{verb} {written} file(s), {failed} failure(s)");
+    if errored > 0 {
+        let _ = write!(
+            lines,
+            "; {errored} of them record an evaluator error (marked `!`): \
+             `einmo body generated/<file>` shows it"
+        );
+    }
+    lines.push('\n');
+    (lines, failed)
 }
 
 #[cfg(test)]
@@ -1915,6 +1900,49 @@ mod tests {
             assert!(error.contains("is not a case of this suite"), "{error}");
         }
         assert!(files_ref_to_ids(&[], &config).unwrap().is_none());
+    }
+
+    /// A case whose evaluator failed still gets an artifact, but not a tick.
+    #[test]
+    fn generate_marks_a_case_that_recorded_an_evaluator_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("input");
+        std::fs::create_dir_all(&input).unwrap();
+        std::fs::write(input.join("ok.txt"), "fine\n").unwrap();
+        std::fs::write(input.join("boom.txt"), "boom\n").unwrap();
+        let runner = crate::einmo_suite::EinmoTestRunner::new(TestConfig::new(
+            tmp.path(),
+            ValidationLevel::Output,
+        ));
+        // Succeeds on "fine", exits 1 on anything else.
+        let evaluator = CommandEvaluator {
+            command: "grep fine".to_string(),
+        };
+        for single in [false, true] {
+            let results = if single {
+                ["boom.txt", "ok.txt"]
+                    .iter()
+                    .map(|name| runner.evaluate(Path::new(name), &evaluator).unwrap())
+                    .collect()
+            } else {
+                runner.evaluate_all(&evaluator).unwrap().files
+            };
+            let (report, failed) = generate_report("generated", &results, &[], false);
+            assert_eq!(failed, 0, "an artifact was written for both");
+            assert!(report.contains("  ✓ ok.txt.einmo\n"), "{report}");
+            assert!(
+                report.contains("  ! boom.txt.einmo (input-error)\n"),
+                "{report}"
+            );
+            assert!(
+                report.contains("generated 2 file(s), 0 failure(s); 1 of them"),
+                "{report}"
+            );
+            let (json, _) = generate_report("generated", &results, &[], true);
+            assert_eq!(json, "{\"generated\":2,\"failed\":0,\"errored\":1}\n");
+        }
+        let (plain, _) = generate_report("generated", &[], &[], false);
+        assert_eq!(plain, "generated 0 file(s), 0 failure(s)\n");
     }
 
     // ---- compare --diff: showing the reviewer what changed ----
