@@ -448,9 +448,9 @@ published format has users.
   that einmo enforce a human in the loop cryptographically and identify the
   responsible agent. Neither is solved by a stronger signature: a
   passphrase can be handed to an agent, and every agent today signs with one
-  well-known key. These are proposed as their own EIMPs (see
-  `docs/eimp/INDEX.md` §"North star"), and the suite design here should not
-  foreclose hardware-held or per-agent keys.
+  well-known key. These are `EIMP-02` (presence) and `EIMP-12` (agent
+  identity), drafted alongside this one and sharing its gate; the suite
+  design here must not foreclose hardware-held or per-agent keys.
 
 ## References
 
@@ -477,6 +477,11 @@ published format has users.
   - RFC 9106 (Argon2); CNSA 2.0.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §Open Questions now names `EIMP-02` and `EIMP-12` as the owners
+of human presence and agent identity.
 
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)

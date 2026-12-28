@@ -35,6 +35,8 @@ ls docs/eimp | rev | sort -V | rev
 | [EIMP-71](EIMP-71.md) | Fail-closed operational reliability | Draft | 2026-08-30 | OpenAI Codex (GPT-5); reconciled by GPT-6 |
 | [EIMP-81](EIMP-81.md) | Envelope, attestation, and suite-evidence hardening | Draft | 2026-08-30 | OpenAI Codex (GPT-5); reconciled by GPT-6 |
 | [EIMP-91](EIMP-91.md) | Cryptographic agility and post-quantum stamp signatures | Draft | 2026-12-28 | Claude Code (Fable 5.2) |
+| [EIMP-02](EIMP-02.md) | Evidence of human presence at the verified stage | Draft | 2026-12-28 | Claude Code (Fable 5.2) |
+| [EIMP-12](EIMP-12.md) | Identified agents and the signed agent-to-reviewer exchange | Draft | 2026-12-28 | Claude Code (Fable 5.2) |
 
 ---
 
@@ -48,17 +50,30 @@ not from intent.
 
 | Pillar | Stands today | Owning EIMPs | Gap with no owner yet |
 |---|---|---|---|
-| **1. Enforce the human in the loop cryptographically** | The verified gate requires a `stage:verified` stamp on every artifact, rejects the well-known computer key in any position, and matches a configured reviewer key. A passphrase-derived key is the whole of the evidence: without a configured reviewer, any non-empty passphrase passes, and nothing shows a person was present. | `EIMP-81` §S.5 (reviewer authorization as an explicit allowlist policy); `EIMP-41` (stating the boundary honestly — integration done, awaiting sign-off) | **Presence.** Evidence that a human, not a process holding their passphrase, made the attestation — for example a key held in hardware that signs only on a physical action. No EIMP proposes this. |
+| **1. Enforce the human in the loop cryptographically** | The verified gate requires a `stage:verified` stamp on every artifact, rejects the well-known computer key in any position, and matches a configured reviewer key. A passphrase-derived key is the whole of the evidence: without a configured reviewer, any non-empty passphrase passes, and nothing shows a person was present. | **`EIMP-02`** (Draft — a hardware authenticator's touch-gated signature over the attested batch, device enrollment, and an interim rule restricting where the verified passphrase may come from); `EIMP-81` §S.5 (reviewer authorization as an explicit allowlist policy); `EIMP-41` (stating the boundary honestly — integration done, awaiting sign-off) | None beyond `EIMP-02`'s open questions. Its stated limit stands: a touch proves presence, not comprehension. |
 | **2. Make human verification easier — visual, sensual, comprehensive** | Review server, TUI client, and a four-pane page (`EIMP-1`, `EIMP-2`); perspectives; `compare --root-cause`. The dhtml frontend is backburnered and knowingly stale since the fourth stage. | `EIMP-1` (review loop — awaiting sign-off); `EIMP-31` (assurance stories and human-responsibility design, Draft) | **Coverage of the reviewer's attention.** Nothing records what a reviewer actually looked at before attesting, and nothing helps them check their *understanding* rather than a diff. Also: reviving the page for four stages. |
-| **3. Mediate between a responsible, cryptographically identified agent and the human reviewer** | Every agent signs with one well-known public key, so an agent's stamp identifies no agent and anyone can produce it. The justification an agent owes for `output to checked` ("statement by statement") has no signed home. | `EIMP-81` §S.4 (immediate-predecessor evidence) is adjacent | **Agent identity and the exchange itself.** Per-agent keys certified by an accountable party; a signed record of what the agent claims and why; the reviewer's response bound to it. No EIMP proposes this. |
+| **3. Mediate between a responsible, cryptographically identified agent and the human reviewer** | Every agent signs with one well-known public key, so an agent's stamp identifies no agent and anyone can produce it. The justification an agent owes for `output to checked` ("statement by statement") has no signed home. | **`EIMP-12`** (Draft — per-agent keys accepted only under a principal's signed delegation, a structured review claim including what was *not* checked, and the reviewer's attestation or flag bound to it); `EIMP-81` §S.4 (immediate-predecessor evidence) | None beyond `EIMP-12`'s open questions. Its stated limit stands: a key identifies a credential someone answers for, not which model ran. |
 | **4. Post-quantum secure, tracking national standards, with an upgrade path** | Stamps are Ed25519 and do not name their algorithm. The optional stage section signature is SLH-DSA (FIPS 205) but no gate consumes it. | **`EIMP-91`** (Draft — suite identifiers, a hybrid Ed25519 + ML-DSA suite, re-attestation, deprecation schedule); `EIMP-81` §S.3 (versioned grammar it extends); `EIMP-5` (Merkle section signing) | None beyond `EIMP-91`'s open questions (KDF standard alignment, trusted timestamps). |
 
-Two EIMPs are therefore still to be written, for pillars 1 and 3 — and they
-should be designed together with `EIMP-91`, because all three change what a
-key *is* in einmo: a suite-specific key (`EIMP-91`), a key that proves
-presence (pillar 1), and a key that names an accountable agent (pillar 3).
-One protocol gate for all of them, with `EIMP-81`, changes the signed format
-once.
+Every pillar now has an owning Draft except the second half of pillar 2 —
+recording and supporting the reviewer's *attention* — which is the one gap
+still without an EIMP. `EIMP-12` contributes its first piece (the agent's
+claim shown beside each case); the rest wants the maintainer's direction on
+what "comprehensively check their understanding" should look like before it
+is designed.
+
+`EIMP-91`, `EIMP-02`, and `EIMP-12` are designed together, because all three
+change what a key *is* in einmo: a suite-specific key, a key that proves
+presence, and a key that names an accountable agent. With `EIMP-81` they
+share **one protocol decision gate**, so the signed format changes once. Each
+also has a first phase that changes no signed byte and can proceed as soon
+as its EIMP is `Final`:
+
+| EIMP | Phase needing no format change |
+|---|---|
+| `EIMP-91` | Golden vectors (done 2026-12-28) and the internal suite registry |
+| `EIMP-02` | Restricting the verified stage's passphrase to the interactive prompt |
+| `EIMP-12` | One signer classification replacing scattered computer-key checks |
 
 Sequencing against the sprint below is unchanged: the review loop and the
 four-stage model sign off first, then publication (`EIMP-4`). What changes is
@@ -180,6 +195,14 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added `EIMP-02` (human presence) and `EIMP-12` (agent identity
+and the agent-to-reviewer exchange), both Draft. §"North star" updated: every
+pillar now has an owning Draft except reviewer-attention support under pillar
+2; recorded the shared protocol gate and each EIMP's format-neutral first
+phase.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
