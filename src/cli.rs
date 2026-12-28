@@ -1922,14 +1922,30 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| format!("evaluator command failed: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(source.as_bytes())
-                .map_err(|e| e.to_string())?;
+        // The input is written from its own thread while the output is
+        // read here. Written first and read after, an evaluator that
+        // answers as it reads (`cat`) fills its output pipe, stops reading,
+        // and einmo — still writing — waits on it forever.
+        let stdin = child.stdin.take();
+        let (output, written) = std::thread::scope(|scope| {
+            let writer = scope.spawn(move || match stdin {
+                // Dropping `stdin` at the end of this arm closes the pipe,
+                // which is what tells the evaluator its input has ended.
+                Some(mut stdin) => stdin.write_all(source.as_bytes()),
+                None => Ok(()),
+            });
+            let output = child.wait_with_output();
+            (output, writer.join())
+        });
+        let output = output.map_err(|e| format!("evaluator command failed: {e}"))?;
+        match written {
+            // An evaluator may stop reading, or never read: that is its
+            // answer to this input, not a failure to deliver it.
+            Ok(Ok(())) => {}
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Ok(Err(e)) => return Err(format!("could not write the input to the evaluator: {e}")),
+            Err(_) => return Err("could not write the input to the evaluator".to_string()),
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|e| format!("evaluator command failed: {e}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
@@ -2424,6 +2440,31 @@ mod tests {
             command: "printf 'caf\\303\\251 \\342\\234\\223\\n'".to_string(),
         };
         assert_eq!(fine.evaluate("").unwrap(), ["café ✓\n"]);
+    }
+
+    /// An input larger than a pipe holds goes through an evaluator that
+    /// answers as it reads, and through one that never reads at all. The
+    /// first used to hang forever; the second is a normal result.
+    #[test]
+    fn a_large_input_neither_hangs_nor_fails_the_evaluator() {
+        use crate::einmo_suite::Evaluator as _;
+        let large: String = (0..200_000).map(|n| format!("{n}\n")).collect();
+        assert!(large.len() > 1_000_000);
+
+        let echo = CommandEvaluator {
+            command: "cat".to_string(),
+        };
+        assert_eq!(echo.evaluate(&large).unwrap(), std::slice::from_ref(&large));
+
+        let deaf = CommandEvaluator {
+            command: "echo heard nothing".to_string(),
+        };
+        assert_eq!(deaf.evaluate(&large).unwrap(), ["heard nothing\n"]);
+
+        let early = CommandEvaluator {
+            command: "head -n 1".to_string(),
+        };
+        assert_eq!(early.evaluate(&large).unwrap(), ["0\n"]);
     }
 
     // ---- compare --diff: showing the reviewer what changed ----
