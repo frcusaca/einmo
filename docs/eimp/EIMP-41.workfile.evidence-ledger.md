@@ -133,9 +133,14 @@ Additional findings of this re-audit, none of which were in the August ledger:
 | D18 | The README cited a `derive-pubkey` subcommand marked "hypothetical", and gave `a4c2e6b0` as the computer-key prefix. The key is `5b846599…` (`einmo show --json` on any default-signed artifact). | Corrected; the release-officer key is now obtained from `einmo show --json`. |
 | D19 | The passphrase check on promotion to `verified` (`einmo-tools`) refuses a passphrase whose compression score against the verified corpus is not positive. The README called this "ensuring a minimum level of uniqueness". | Reworded to what it does: it rejects a passphrase already present in the reviewed material; it is not an entropy estimate or identity test. |
 | D20 | Seventeen rustdoc intra-doc links were broken (links to private items, `transitions::*` paths that no longer exist, unescaped `[i]`). | Fixed; `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` is clean for all three crates. |
-| D21 | A red gate prints `verified N file(s), 0 failure(s)` before listing integrity violations; `einmo list` marks every case `differ` while any stage is absent; CLI-generated envelopes record `producer: unknown` and `suite: .`. | Observed while walking the chain by hand; **not changed** here — reported to the maintainer as usability doubts. |
+| D21 | A red gate prints `verified N file(s), 0 failure(s)` before listing integrity violations; `einmo list` marks every case `differ` while any stage is absent; CLI-generated envelopes record `producer: unknown` and `suite: .`. | Observed while walking the chain by hand. **Two fixed 2026-12-28** as plain defects in what a person reads: `verify` now ends with a verdict line that agrees with the exit code and no longer uses stage names as verbs; `list` reports `incomplete` separately from `differ` (the `differing` flag keeps its meaning). `compare --root-cause` now explains its line. **Unchanged, still the maintainer's call:** `producer: unknown` and `suite: .` in CLI-generated envelopes. |
 
 ## Last Updated
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: D21 — recorded that the `verify` verdict line and the `list`
+state were fixed, and what remains open.
+
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)

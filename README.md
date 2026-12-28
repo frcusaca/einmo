@@ -799,6 +799,7 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo retract <work_dir> <stage>` | Withdraw artifacts from `output`, `checked`, or `verified`, cascading forward through everything promoted from them. `generated` is refused — it is rebuilt every run. |
 | `einmo flag <work_dir> <stage>` | Move matching files into that stage's own nested `flagged/` sink with an unsigned advisory line. No stamp. |
 | `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. |
+| `einmo list <work_dir>` | One line per case: `same` (present in every stage, identical), `incomplete` (the stages holding it agree, but some stage does not hold it yet — the normal state of a suite awaiting its next promotion), or `differ` (two stages hold different results). `--differing` shows everything that is not `same`; `--json` carries both `differing` and `state`. |
 | `einmo verify <work_dir>` | Verify signature integrity across one stage (`--stage`) or all stages (`--all`), and judge the suite at `--level output\|checked\|verified`. `--level output` requires `--command`: it generates first, then compares. |
 | `einmo confirm-signatures <path> <prefix>` | Report which files carry a stamp whose pubkey starts with the prefix. |
 | `einmo show <file>` | Print an envelope's metadata and stamp chain summary. |
@@ -877,6 +878,26 @@ Promotion key resolution follows a cascade: `--passphrase` >
 [signing]` > interactive prompt. The `--interactive` flag forces the
 prompt, skipping all other tiers. An explicit empty string is "set to empty"
 (the computer key), never "unset".
+
+## Reading a gate's result
+
+`einmo verify` ends with one line that states the outcome, and that line
+always agrees with the exit code:
+
+```text
+signatures: 24 of 24 file(s) valid
+einmo: the output gate found 2 problem(s):
+  [output] data_structures.js.einmo: section OUTPUT differs between generated/ and output/
+      → review the diff: repair the code, or promote after review
+output gate: FAILED: 2 problem(s)
+```
+
+The first line and the last answer different questions. Every signature can
+be valid while the gate fails — as here, where the code's behavior changed.
+A passing run ends `output gate: passed`. A run limited to particular files
+or to one `--stage` checks signatures only and says so: `not evaluated`,
+never `passed`. With `--json` the same outcome is the `gate` field
+(`passed`, `failed`, or `not-evaluated`).
 
 ## Review Server
 
@@ -1797,6 +1818,15 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Documented three CLI output changes made for the person reading
+them. `einmo verify` now ends with a verdict line that agrees with the exit
+code (new §"Reading a gate's result"); it previously printed "verified N
+file(s), 0 failure(s)" above the problems that failed the gate. `einmo list`
+distinguishes `incomplete` from `differ` (CLI table). `compare --root-cause`
+explains its line.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)

@@ -655,7 +655,10 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
         }
         if args.root_cause {
             for root in crate::compare::root_causes(&result) {
-                println!("  root-cause {}", root.display());
+                println!(
+                    "  root-cause candidate {} (no differing case lies below it)",
+                    root.display()
+                );
             }
         }
     }
@@ -727,12 +730,25 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
     } else {
         Vec::new()
     };
+    let verdict = GateVerdict {
+        level,
+        whole_suite: files.is_empty() && stage.is_none(),
+        invalid_signatures: report.failures(),
+        problems: integrity.problems.len(),
+        failing_flags: if flags_fail_the_gate(flagged.len(), args.flag_is_not_failure) {
+            flagged.len()
+        } else {
+            0
+        },
+    };
     if args.json {
         let violations: Vec<serde_json::Value> =
             integrity.problems.iter().map(problem_json).collect();
         println!(
             "{}",
             serde_json::json!({
+                "level": level.to_string(),
+                "gate": verdict.word(),
                 "files": report.files.len(),
                 "failures": report.failures(),
                 "integrity_violations": violations,
@@ -740,11 +756,7 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
             })
         );
     } else {
-        println!(
-            "verified {} file(s), {} failure(s)",
-            report.files.len(),
-            report.failures()
-        );
+        println!("{}", signature_line(report.files.len(), report.failures()));
         for f in report.files.iter().filter(|f| !f.ok) {
             println!(
                 "  FAILED {} ({})",
@@ -753,9 +765,15 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
             );
         }
         if !integrity.is_clean() {
-            eprintln!("einmo: suite shape is unsound:");
+            eprintln!(
+                "einmo: the {level} gate found {} problem(s):",
+                integrity.problems.len()
+            );
             eprint!("{}", integrity.report());
         }
+        // The verdict goes last, so it is the line a person reads last and
+        // the one left on screen: it must agree with the exit code.
+        println!("{}", verdict.line());
     }
     // A flag ALWAYS produces stderr output announcing its presence, in
     // EITHER json or text mode -- `--flag-is-not-failure` only changes the
@@ -770,16 +788,85 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
             eprintln!("  {} ({} stage)", f.rel_path.display(), f.stage);
         }
     }
-    Ok(
-        if report.all_ok()
+    debug_assert_eq!(
+        verdict.passed(),
+        report.all_ok()
             && integrity.is_clean()
-            && !flags_fail_the_gate(flagged.len(), args.flag_is_not_failure)
-        {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        },
+            && !flags_fail_the_gate(flagged.len(), args.flag_is_not_failure),
+        "the printed verdict and the exit code must be one decision"
+    );
+    Ok(if verdict.passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// How many of the files `einmo verify` read carry valid signatures.
+///
+/// Deliberately avoids the words "verified" and "checked": both are stage
+/// names, and "verified 24 file(s)" reads as a statement about the verified
+/// stage. It also avoids "failure(s)" for a count that is only ever invalid
+/// signatures — a gate that failed on a content difference used to print
+/// "0 failure(s)" directly above the problems that failed it.
+fn signature_line(files: usize, invalid: usize) -> String {
+    format!(
+        "signatures: {} of {files} file(s) valid",
+        files.saturating_sub(invalid)
     )
+}
+
+/// The one decision `einmo verify` makes, in a form that can be both printed
+/// and turned into the exit code — so the two cannot disagree.
+struct GateVerdict {
+    level: ValidationLevel,
+    /// A file- or stage-scoped run checks signatures only; it evaluates no gate.
+    whole_suite: bool,
+    invalid_signatures: usize,
+    /// Gate problems: differences, missing artifacts, attestation failures.
+    problems: usize,
+    /// Flagged artifacts, counted only when flags fail the gate.
+    failing_flags: usize,
+}
+
+impl GateVerdict {
+    fn passed(&self) -> bool {
+        self.invalid_signatures == 0 && self.problems == 0 && self.failing_flags == 0
+    }
+
+    /// `passed`, `failed`, or `not-evaluated` (the `--json` form).
+    fn word(&self) -> &'static str {
+        match (self.whole_suite, self.passed()) {
+            (true, true) => "passed",
+            (false, true) => "not-evaluated",
+            (_, false) => "failed",
+        }
+    }
+
+    /// The closing line of the text report.
+    fn line(&self) -> String {
+        let level = self.level;
+        if self.passed() {
+            return if self.whole_suite {
+                format!("{level} gate: passed")
+            } else {
+                format!(
+                    "{level} gate: not evaluated (a file- or stage-scoped run checks signatures only)"
+                )
+            };
+        }
+        let mut reasons = Vec::new();
+        if self.problems > 0 {
+            reasons.push(format!("{} problem(s)", self.problems));
+        }
+        if self.invalid_signatures > 0 {
+            reasons.push(format!("{} invalid signature(s)", self.invalid_signatures));
+        }
+        if self.failing_flags > 0 {
+            reasons.push(format!("{} flagged artifact(s)", self.failing_flags));
+        }
+        format!("{level} gate: FAILED: {}", reasons.join(", "))
+    }
 }
 
 fn problem_json(problem: &Problem) -> serde_json::Value {
@@ -923,8 +1010,8 @@ fn cmd_body(args: BodyArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `einmo list`'s own notion of "differing": ALL non-STAMPS sections must
-/// be identical across ALL THREE stages, not `MatchSections`-policy-scoped
+/// `einmo list`'s own notion of "differing" (anything but [`ListState::Same`]):
+/// ALL non-STAMPS sections must be identical across ALL stages, not `MatchSections`-policy-scoped
 /// — a general suite-shape overview for a human, distinct from
 /// `ReviewMode::NewOrBroken`'s narrower output-vs-checked promise
 /// (`EIMP-7` §S.6 fixed THAT one; this one was never overloaded the same
@@ -932,7 +1019,48 @@ fn cmd_body(args: BodyArgs) -> Result<ExitCode> {
 /// A tampered stage counts as absent, matching `scan_tests`'s prior
 /// behavior (verify-on-inspect failure is reported via `stages()`'s own
 /// `"TAMPERED"` status, but folds into `differing` the same as missing).
-fn list_differing<S: crate::storage::EinmoStorage>(case: &crate::case::EinmoCase<'_, S>) -> bool {
+/// What `einmo list` says about one case across its stages.
+///
+/// `--differing` and the JSON `differing` field keep their documented
+/// meaning — anything that is not [`ListState::Same`]. The state exists
+/// because that one bit cannot tell a reader the thing they most want to
+/// know: a suite that is merely waiting for its next promotion has every
+/// case "differing", and the one case whose results actually disagree is
+/// lost among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListState {
+    /// Present in every stage, with identical bodies.
+    Same,
+    /// The stages that hold it agree, but some stage does not hold it yet
+    /// (or holds a copy that does not verify).
+    Incomplete,
+    /// Two stages hold it with different bodies.
+    Differ,
+}
+
+impl ListState {
+    fn word(self) -> &'static str {
+        match self {
+            ListState::Same => "same",
+            ListState::Incomplete => "incomplete",
+            ListState::Differ => "differ",
+        }
+    }
+
+    /// Classify from one optional body per stage, in stage order.
+    fn of<T: PartialEq>(bodies: &[Option<T>]) -> Self {
+        let present: Vec<&T> = bodies.iter().flatten().collect();
+        if present.windows(2).any(|w| w[0] != w[1]) {
+            ListState::Differ
+        } else if present.len() < bodies.len() {
+            ListState::Incomplete
+        } else {
+            ListState::Same
+        }
+    }
+}
+
+fn list_state<S: crate::storage::EinmoStorage>(case: &crate::case::EinmoCase<'_, S>) -> ListState {
     let bodies: Vec<Option<Vec<(String, String)>>> = Stage::ALL
         .iter()
         .map(
@@ -942,7 +1070,7 @@ fn list_differing<S: crate::storage::EinmoStorage>(case: &crate::case::EinmoCase
             },
         )
         .collect();
-    bodies.iter().any(Option::is_none) || bodies.windows(2).any(|w| w[0] != w[1])
+    ListState::of(&bodies)
 }
 
 fn cmd_list(args: ListArgs) -> Result<ExitCode> {
@@ -956,7 +1084,7 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
 
     struct Row {
         rel: String,
-        differing: bool,
+        state: ListState,
         stages: Vec<(Stage, Option<String>)>,
     }
     let mut rows = Vec::new();
@@ -969,16 +1097,12 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
         {
             continue;
         }
-        let differing = list_differing(&case);
-        if args.differing && !differing {
+        let state = list_state(&case);
+        if args.differing && state == ListState::Same {
             continue;
         }
         let stages = case.stages()?;
-        rows.push(Row {
-            rel,
-            differing,
-            stages,
-        });
+        rows.push(Row { rel, state, stages });
     }
 
     for row in &rows {
@@ -996,9 +1120,10 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
                 })
                 .collect();
             println!(
-                "{{\"test\":\"{}\",\"differing\":{},{}}}",
+                "{{\"test\":\"{}\",\"differing\":{},\"state\":\"{}\",{}}}",
                 row.rel,
-                row.differing,
+                row.state != ListState::Same,
+                row.state.word(),
                 stages.join(",")
             );
         } else {
@@ -1013,12 +1138,7 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
                     format!("{}:{}", s.dir_name(), mark)
                 })
                 .collect();
-            println!(
-                "{}\t{}\t{}",
-                row.rel,
-                if row.differing { "differ" } else { "same" },
-                marks.join(" ")
-            );
+            println!("{}\t{}\t{}", row.rel, row.state.word(), marks.join(" "));
         }
     }
     if !args.json {
@@ -1207,6 +1327,121 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- what a person reads: the verify verdict and the list state ----
+
+    fn verdict(
+        whole_suite: bool,
+        invalid_signatures: usize,
+        problems: usize,
+        failing_flags: usize,
+    ) -> GateVerdict {
+        GateVerdict {
+            level: ValidationLevel::Output,
+            whole_suite,
+            invalid_signatures,
+            problems,
+            failing_flags,
+        }
+    }
+
+    /// The defect this replaces: an output gate that failed on a content
+    /// difference printed "verified 24 file(s), 0 failure(s)" and exited 1.
+    /// Every signature WAS valid; the gate still failed. Both facts must be
+    /// on screen, and the verdict must be the one that matches the exit code.
+    #[test]
+    fn a_gate_that_fails_on_differences_alone_says_failed() {
+        let v = verdict(true, 0, 2, 0);
+        assert!(!v.passed());
+        assert_eq!(v.line(), "output gate: FAILED: 2 problem(s)");
+        assert_eq!(v.word(), "failed");
+        assert_eq!(signature_line(24, 0), "signatures: 24 of 24 file(s) valid");
+    }
+
+    #[test]
+    fn a_clean_whole_suite_run_says_passed() {
+        let v = verdict(true, 0, 0, 0);
+        assert!(v.passed());
+        assert_eq!(v.line(), "output gate: passed");
+        assert_eq!(v.word(), "passed");
+    }
+
+    /// A file- or stage-scoped run evaluates no gate. Saying "passed" there
+    /// would claim more than was checked.
+    #[test]
+    fn a_scoped_run_never_claims_the_gate_passed() {
+        let v = verdict(false, 0, 0, 0);
+        assert!(v.passed(), "nothing failed, so the exit code is success");
+        assert_eq!(v.word(), "not-evaluated");
+        assert!(v.line().starts_with("output gate: not evaluated"));
+        assert!(!v.line().contains("passed"));
+        // ...but a bad signature in a scoped run is still a failure.
+        assert_eq!(verdict(false, 1, 0, 0).word(), "failed");
+    }
+
+    #[test]
+    fn every_reason_a_gate_failed_is_named() {
+        assert_eq!(
+            verdict(true, 1, 2, 3).line(),
+            "output gate: FAILED: 2 problem(s), 1 invalid signature(s), 3 flagged artifact(s)"
+        );
+        assert_eq!(
+            verdict(true, 0, 0, 1).line(),
+            "output gate: FAILED: 1 flagged artifact(s)"
+        );
+    }
+
+    /// Stage names must not be used as verbs in the summary: "verified N
+    /// file(s)" reads as a claim about the verified stage.
+    #[test]
+    fn the_signature_line_uses_no_stage_name() {
+        let line = signature_line(8, 1);
+        assert_eq!(line, "signatures: 7 of 8 file(s) valid");
+        for stage in Stage::ALL {
+            assert!(!line.contains(stage.dir_name()), "{line}");
+        }
+    }
+
+    /// The defect this replaces: with any stage absent — the normal state of
+    /// a suite awaiting its next promotion — every case was listed `differ`,
+    /// so the one case whose results really disagreed could not be found.
+    #[test]
+    fn list_state_separates_waiting_from_disagreeing() {
+        // generated, output, checked agree; verified not yet made.
+        assert_eq!(
+            ListState::of(&[Some("5"), Some("5"), Some("5"), None]),
+            ListState::Incomplete
+        );
+        // Two present stages disagree — whether or not another is absent.
+        assert_eq!(
+            ListState::of(&[Some("6"), Some("5"), Some("5"), None]),
+            ListState::Differ
+        );
+        assert_eq!(
+            ListState::of(&[Some("5"), Some("5"), Some("5"), Some("6")]),
+            ListState::Differ
+        );
+        // A gap between two agreeing stages is still only incomplete.
+        assert_eq!(
+            ListState::of(&[Some("5"), None, Some("5"), None]),
+            ListState::Incomplete
+        );
+        assert_eq!(
+            ListState::of(&[Some("5"), Some("5"), Some("5"), Some("5")]),
+            ListState::Same
+        );
+        // Present nowhere: nothing disagrees, nothing is complete.
+        assert_eq!(ListState::of::<&str>(&[None, None]), ListState::Incomplete);
+    }
+
+    /// `--differing` and the JSON `differing` field keep their documented
+    /// meaning: everything that is not `same`.
+    #[test]
+    fn list_state_words() {
+        assert_eq!(ListState::Same.word(), "same");
+        assert_eq!(ListState::Incomplete.word(), "incomplete");
+        assert_eq!(ListState::Differ.word(), "differ");
+    }
     use clap::CommandFactory;
 
     #[test]
