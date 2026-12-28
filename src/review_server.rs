@@ -1471,6 +1471,16 @@ mod tests {
         assert!(!tmp.path().join("output/flagged/a.foo.einmo").exists());
     }
 
+    /// The page shows result text through `visible`, in both the body
+    /// panes and the diff, so a direction override or control character in
+    /// a result is seen rather than rendered.
+    #[test]
+    fn the_review_page_makes_invisible_characters_visible() {
+        assert!(REVIEW_DHTML.contains("function visible(s)"));
+        assert!(REVIEW_DHTML.contains("${visible(s[1])}"));
+        assert!(REVIEW_DHTML.contains("escHtml(visible(text))"));
+    }
+
     #[tokio::test]
     async fn flag_endpoint_404s_on_unknown_case() {
         let tmp = seeded_suite();

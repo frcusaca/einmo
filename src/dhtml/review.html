@@ -209,7 +209,7 @@ async function selectCase(idx) {
     pane.textContent = 'loading…';
     try {
       const body = await api('GET', `/einmo/${sessionId}/cases/${c.id}/body/${stage}`);
-      pane.textContent = body.sections.map(s => `=== ${s[0]} ===\n${s[1]}`).join('\n\n');
+      pane.textContent = body.sections.map(s => `=== ${s[0]} ===\n${visible(s[1])}`).join('\n\n');
     } catch (e) {
       pane.textContent = `(${stage}: ${e.message})`;
     }
@@ -303,7 +303,7 @@ async function toggleDiff() {
         const cls = line.tag;
         const text = line.text;
         const prefix = line.tag === 'equal' ? ' ' : line.tag === 'removed' ? '-' : '+';
-        html += `<div class="diff-line ${cls}">${prefix} ${escHtml(text)}</div>`;
+        html += `<div class="diff-line ${cls}">${prefix} ${escHtml(visible(text))}</div>`;
       }
     }
     pane.innerHTML = html;
@@ -389,6 +389,21 @@ function connectSSE() {
     es.addEventListener(name, onEvent);
   }
   es.onerror = () => { log.textContent = 'SSE disconnected'; };
+}
+
+// Show, rather than render, every character that would change what the
+// reviewer sees without being seen itself: control characters, direction
+// overrides, zero-width characters. Mirrors `visible_text` in src/cli.rs.
+// Line feeds and tabs are kept.
+function visible(s) {
+  return s.replace(
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+    ch => {
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) return String.fromCharCode(0x2400 + code);
+      if (code === 0x7f) return '\u2421';
+      return '\\u{' + code.toString(16) + '}';
+    });
 }
 
 function escHtml(s) {

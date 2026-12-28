@@ -318,6 +318,8 @@ screen, and the reviewer would approve text that was never signed.
 `einmo body` piped to a program or a file writes the bytes exactly as
 signed.
 
+The browser review page does the same for the bodies and diffs it shows.
+
 ### The path must be a suite
 
 Every command that takes a suite directory refuses a path that does not
@@ -2239,6 +2241,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (38)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"What a reviewer is shown cannot drive the terminal" — the
+browser review page.
 
 **Date**: 2026-12-28 (37)
 **Updated By**: Claude Code (Fable 5.2)
