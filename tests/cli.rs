@@ -840,6 +840,48 @@ fn naming_a_case_with_nothing_at_the_stage_is_refused() {
     ]);
 }
 
+/// A path that is not a suite is refused by every command; none reports an
+/// empty success over a mistyped path.
+#[test]
+fn a_path_that_is_not_a_suite_is_refused() {
+    let suite = Suite::at_output();
+    for command in [
+        vec!["list", "nosuch"],
+        vec!["census", "nosuch"],
+        vec!["generate", "nosuch", "--command", "cat"],
+        vec![
+            "promote",
+            "generated",
+            "to",
+            "output",
+            "nosuch",
+            "--passphrase",
+            "",
+        ],
+        vec!["compare", "generated", "output", "nosuch"],
+        vec!["verify", "nosuch", "--level", "checked"],
+        vec!["flag", "nosuch", "output", "--reason", "x"],
+        vec!["retract", "nosuch", "output"],
+    ] {
+        let ran = suite.run(&command);
+        assert_eq!(ran.code, 1, "{command:?}: {}", ran.out);
+        assert!(
+            ran.err.contains("`nosuch` does not exist"),
+            "{command:?}: {}",
+            ran.err
+        );
+    }
+    // A stage directory is not the suite; the message says which one is.
+    let ran = suite.run(&["verify-signatures", "output"]);
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("is not an einmo suite"), "{}", ran.err);
+    assert!(ran.err.contains("inside the suite at"), "{}", ran.err);
+    // Nor is one artifact.
+    let ran = suite.run(&["list", "output/a.txt.einmo"]);
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("is a file"), "{}", ran.err);
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();

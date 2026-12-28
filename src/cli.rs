@@ -575,6 +575,50 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
     }
 }
 
+/// The configuration of the suite at `work_dir` — refusing a path that is
+/// not a suite. Every command reported an empty success (`0 test(s)`,
+/// `promoted 0 file(s)`) over a mistyped path.
+fn suite_config(work_dir: &Path, level: ValidationLevel) -> Result<TestConfig> {
+    let config = TestConfig::new(work_dir, level);
+    let shown = work_dir.display();
+    if !work_dir.exists() {
+        return Err(EinmoError::Config(format!(
+            "`{shown}` does not exist: give the suite's directory. Nothing was done"
+        )));
+    }
+    if !work_dir.is_dir() {
+        return Err(EinmoError::Config(format!(
+            "`{shown}` is a file: give the suite's directory first, then any file \
+             names. Nothing was done"
+        )));
+    }
+    let is_suite = |dir: &TestConfig| {
+        dir.input_path().is_dir()
+            || Stage::ALL
+                .iter()
+                .any(|&stage| dir.stage_dir(stage).is_dir())
+    };
+    if !is_suite(&config) {
+        let above = work_dir
+            .canonicalize()
+            .ok()
+            .and_then(|dir| dir.parent().map(Path::to_path_buf))
+            .filter(|parent| is_suite(&TestConfig::new(parent, level)))
+            .map(|parent| {
+                format!(
+                    " It is a directory inside the suite at `{}`: give that one",
+                    parent.display()
+                )
+            })
+            .unwrap_or_default();
+        return Err(EinmoError::Config(format!(
+            "`{shown}` is not an einmo suite: it has no `input/` and no stage \
+             directory.{above} Nothing was done"
+        )));
+    }
+    Ok(config)
+}
+
 /// Whether the case `id` has an artifact in `stage`'s ordinary flow.
 fn is_at_stage(id: &EinmoId, stage: Stage, config: &TestConfig) -> bool {
     config
@@ -649,7 +693,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
             to: to.to_string(),
         });
     }
-    let mut config = TestConfig::new(&work_dir, ValidationLevel::Output);
+    let mut config = suite_config(&work_dir, ValidationLevel::Output)?;
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
@@ -749,7 +793,7 @@ fn warn_if_guessable(stage: Stage, key: &KeySource) {
 
 fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
     let stage = Stage::parse(&args.stage)?;
-    let mut config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let mut config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
@@ -768,7 +812,7 @@ fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
 
 fn cmd_retract(args: RetractArgs) -> Result<ExitCode> {
     let stage = Stage::parse(&args.stage)?;
-    let mut config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let mut config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
@@ -796,7 +840,7 @@ fn cmd_retract(args: RetractArgs) -> Result<ExitCode> {
 fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
     let a = Stage::parse(&args.stage_a)?;
     let b = Stage::parse(&args.stage_b)?;
-    let mut config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let mut config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
@@ -968,7 +1012,7 @@ fn section_line_diff(left: &str, right: &str) -> String {
 
 fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
     let level = ValidationLevel::parse(&args.level)?;
-    let mut config = TestConfig::new(&args.work_dir, level);
+    let mut config = suite_config(&args.work_dir, level)?;
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
@@ -1385,7 +1429,7 @@ fn list_state<S: crate::storage::EinmoStorage>(case: &crate::case::EinmoCase<'_,
 }
 
 fn cmd_list(args: ListArgs) -> Result<ExitCode> {
-    let config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     let directory = crate::storage::EinmoDirectory::new(config);
     // Filtered by hand below, against the mirror-relative path -- ListArgs'
     // own documented contract ("mirror-relative path"), not
@@ -1460,7 +1504,7 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
 
 fn cmd_seal(args: SealArgs) -> Result<ExitCode> {
     let stage = Stage::parse(&args.stage)?;
-    let config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     // The sealer's key comes through the same cascade as any stage key, so
     // `verified_source = "interactive"` governs sealing `verified` too.
     let stdin_line = if args.stdin_passphrase {
@@ -1517,7 +1561,7 @@ fn seal_state(config: &TestConfig, stage: Stage) -> (&'static str, String) {
 }
 
 fn cmd_census(args: CensusArgs) -> Result<ExitCode> {
-    let config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     let census = crate::stamp_census(&config)?;
     if args.json {
         println!("{}", census_json(&census, &config));
@@ -1786,7 +1830,7 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
 /// is `einmo promote generated to output`.
 fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
     let verb = "generated";
-    let mut config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let mut config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
@@ -2536,6 +2580,7 @@ mod tests {
     #[test]
     fn output_level_requires_an_evaluator_and_the_others_refuse_one() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("input")).unwrap();
         let dir = tmp.path().to_string_lossy().into_owned();
 
         let missing = cmd_verify(VerifyArgs {

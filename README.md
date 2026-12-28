@@ -307,6 +307,13 @@ signing command, naming it and the setting it was probably meant to be.
 Ignored, a misspelt restriction would simply not apply, and the gate would
 pass without it.
 
+### The path must be a suite
+
+Every command that takes a suite directory refuses a path that does not
+exist, is a file, or has neither `input/` nor a stage directory. Given a
+directory inside a suite — `output/`, say — it names the suite to give
+instead.
+
 ### Naming a case that is not at the stage
 
 `promote`, `flag`, `retract` and `compare` accept case names. A name with
@@ -2221,6 +2228,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (36)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"The path must be a suite".
 
 **Date**: 2026-12-28 (35)
 **Updated By**: Claude Code (Fable 5.2)
