@@ -1571,7 +1571,7 @@ mod tests {
     fn the_review_page_makes_invisible_characters_visible() {
         assert!(REVIEW_DHTML.contains("function visible(s)"));
         assert!(REVIEW_DHTML.contains("${visible(s[1])}"));
-        assert!(REVIEW_DHTML.contains("escHtml(visible(text))"));
+        assert!(REVIEW_DHTML.contains("escHtml(visible(line.text))"));
         assert!(REVIEW_DHTML.contains("plan.evaluator_errors"));
         // Every request names its case as one encoded path segment.
         assert!(!REVIEW_DHTML.contains("/cases/${c.id}"));
