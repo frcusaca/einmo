@@ -1852,7 +1852,10 @@ mod tests {
     #[test]
     fn the_signature_line_uses_no_stage_name() {
         let line = signature_line(8, 1);
-        assert_eq!(line, "signatures: 7 of 8 file(s) readable and correctly signed");
+        assert_eq!(
+            line,
+            "signatures: 7 of 8 file(s) readable and correctly signed"
+        );
         for stage in Stage::ALL {
             assert!(!line.contains(stage.dir_name()), "{line}");
         }
