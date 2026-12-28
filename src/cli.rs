@@ -1938,8 +1938,17 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
                 stderr.trim()
             ));
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        Ok(vec![stdout.to_string()])
+        // Never repaired: replacing a byte that is not text with `�` would
+        // sign something the program did not write, and make two different
+        // outputs compare equal.
+        match String::from_utf8(output.stdout) {
+            Ok(stdout) => Ok(vec![stdout]),
+            Err(error) => Err(format!(
+                "evaluator output is not valid UTF-8 (first bad byte at offset {}): einmo \
+                 records text, and will not alter the output to make it text",
+                error.utf8_error().valid_up_to()
+            )),
+        }
     }
 }
 
@@ -2397,6 +2406,24 @@ mod tests {
         assert!(note.contains("a review session is live"), "{note}");
         assert!(note.contains("/run/x.sock"), "{note}");
         assert!(note.contains("Flagging changes"), "{note}");
+    }
+
+    /// Output that is not text is refused for that case, saying where —
+    /// never recorded with the bad bytes replaced.
+    #[test]
+    fn evaluator_output_that_is_not_utf8_is_refused_not_repaired() {
+        use crate::einmo_suite::Evaluator as _;
+        let bad = CommandEvaluator {
+            command: "printf 'out \\377 byte\\n'".to_string(),
+        };
+        let error = bad.evaluate("").unwrap_err();
+        assert!(error.contains("not valid UTF-8"), "{error}");
+        assert!(error.contains("offset 4"), "{error}");
+
+        let fine = CommandEvaluator {
+            command: "printf 'caf\\303\\251 \\342\\234\\223\\n'".to_string(),
+        };
+        assert_eq!(fine.evaluate("").unwrap(), ["café ✓\n"]);
     }
 
     // ---- compare --diff: showing the reviewer what changed ----

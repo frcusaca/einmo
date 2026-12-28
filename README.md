@@ -784,6 +784,11 @@ section. A non-zero exit is recorded in that case's artifact as an
 `!` instead of `✓` and counts it in its last line. The artifact is still
 written — an error can be the behaviour you mean to baseline.
 
+einmo records text. Output that is not valid UTF-8 is recorded as an error
+for that case, naming the offset of the first bad byte; einmo never replaces
+bytes to make output readable, because it would then sign something the
+program did not write.
+
 ```bash
 mkdir -p demo/input
 echo '2 + 3 * 4' > demo/input/arith.txt
@@ -2266,6 +2271,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (44)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Testing any program from the command line" — output that is
+not UTF-8.
 
 **Date**: 2026-12-28 (43)
 **Updated By**: Claude Code (Fable 5.2)
