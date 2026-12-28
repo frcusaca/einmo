@@ -114,11 +114,38 @@ hex digits of their SHA-256 were `d4f2771fcb883f8c` (keyGen),
 scratch code and is not in this repository; an implementation under this
 EIMP should carry these vectors as its own tests.
 
+## Composite test vector (2026-12-28, later still)
+
+The working group that wrote the composite ML-DSA specification keeps test
+vectors at `lamps-wg/draft-composite-sigs`, `src/testvectors.json`. The
+prototype's message representative — unchanged from the code below — was
+checked against the `id-MLDSA65-Ed25519-SHA512` entry:
+
+| Check | Result |
+|---|---|
+| Sizes: public key, private key, signature | 1984, 64, 3373 bytes — as the prototype measured |
+| Private key is ML-DSA seed then Ed25519 seed, and derives the published public key | yes |
+| Published signature with empty context: ML-DSA half under `fips204`, under `ml-dsa`, Ed25519 half | all three verify |
+| Published signature with the 71-byte context | all three verify |
+| Signature checked under the wrong context, or over an altered message | all three reject, in every case |
+
+So the construction written from a summary — prefix, label, context length,
+context, SHA-512 of the message; ML-DSA signing that with the label as its
+own context; Ed25519 signing the same bytes — is the one the vector was made
+with.
+
+Provenance: the file was last changed in that repository on 2026-01-07
+(commit `f0627ab34acf`), SHA-256 beginning `a60f697f9fd94c3c`. It was **not**
+compared with the vectors printed in the published RFC. Signing cannot be
+compared byte for byte, because the vector's ML-DSA signature used fresh
+randomness.
+
 ## What this does not show
 
-- **Conformance to RFC 10073.** The message representative was written from
-  a summary of the RFC's first part. The RFC's test vectors were not run. An
-  implementation must be checked against them before any stamp is made.
+- **Full conformance to RFC 10073.** One vector for the one algorithm now
+  verifies; see "Composite test vector" below. That is verification only,
+  from the working group's repository rather than the RFC's own appendix,
+  and it does not exercise einmo's eventual encoding of keys or stamps.
 - **Full conformance to FIPS 204.** Both libraries now pass the NIST
   vectors listed under "NIST test vectors" below, for ML-DSA-65 on the
   external pure interface only. The pre-hash, internal, and external-mu
@@ -234,6 +261,13 @@ fn main() {
 ```
 
 ## Last Updated
+
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §"Composite test vector": the prototype's construction
+verifies the working group's ML-DSA-65 + Ed25519 vector under both libraries
+and rejects the wrong context and an altered message. Narrowed the matching
+limit and stated the vector's provenance.
 
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)
