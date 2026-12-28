@@ -537,6 +537,18 @@ fn files_ref_to_ids(files: &[PathBuf], config: &TestConfig) -> Result<Option<Vec
     }
     let mut ids: Vec<EinmoId> = Vec::new();
     for given in files {
+        ids.push(known_case_id(given, config)?);
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(Some(ids))
+}
+
+/// The case a user-supplied file name refers to, or an error if the suite
+/// has no such case. Used by every command that takes file names, so that
+/// none of them reports success over a name that matched nothing.
+fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
+    {
         let mirror_rel = crate::transitions::normalize_file_path(given, config);
         let s = mirror_rel.to_string_lossy();
         let stripped = s.strip_suffix(".einmo").unwrap_or(&s);
@@ -552,21 +564,15 @@ fn files_ref_to_ids(files: &[PathBuf], config: &TestConfig) -> Result<Option<Vec
                                 .exists()
                     })
             });
-        match known {
-            Some(id) => ids.push(id),
-            None => {
-                return Err(EinmoError::Config(format!(
-                    "`{}` is not a case of this suite: no input and no artifact of that name. \
-                     Nothing was done. (Options go before the file names or after them, \
-                     spelled `--name value`.)",
-                    given.display()
-                )));
-            }
-        }
+        known.ok_or_else(|| {
+            EinmoError::Config(format!(
+                "`{}` is not a case of this suite: no input and no artifact of that name. \
+                 Nothing was done. (Options go before the file names or after them, \
+                 spelled `--name value`.)",
+                given.display()
+            ))
+        })
     }
-    ids.sort();
-    ids.dedup();
-    Ok(Some(ids))
 }
 
 /// Split promote's positional arguments into `(from, to, work_dir, files)`.
@@ -722,6 +728,9 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
         MatchSections::InputOutput
     };
     let files = resolve_files(args.files)?;
+    for given in &files {
+        known_case_id(given, &config)?;
+    }
     let result = crate::compare(&config, a, b, sections, files_ref(&files))?;
 
     if args.json {
@@ -911,6 +920,10 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
         None => None,
     };
     let files = resolve_files(args.files)?;
+    // "0 of 0 file(s) correctly signed" over a mistyped name reads as a pass.
+    for given in &files {
+        known_case_id(given, &config)?;
+    }
     let report = crate::verify(&config, stage, files_ref(&files))?;
     // Signature integrity is only half of "is this suite sound?" — the tree's
     // shape is the other half. Checked only for a whole-suite verify: a

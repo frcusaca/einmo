@@ -841,9 +841,12 @@ own advisory line recording when and why it was flagged. This preserves the
 history of set-aside files.
 
 **File names and options.** Options may come before or after the file
-names (`einmo flag <suite> checked case.einmo --reason "why"`). A file name
-that is not a case of the suite — no input and no artifact of that name —
-stops `flag`, `retract` and `promote` with an error and nothing done.
+names (`einmo flag <suite> checked case.einmo --reason "why"`). A case may
+be named by its input (`case.foo`, `input/case.foo`), by an artifact
+(`case.foo.einmo`, `checked/case.foo.einmo`, `./checked/…`), or by an
+absolute path to either. A name that is not a case of the suite — no input
+and no artifact of that name — stops `flag`, `retract`, `promote`,
+`compare` and `verify` with an error and nothing done.
 
 **Resolving a flag.** A flagged artifact fails every gate until it is
 removed — that is its whole job — and nothing removes it automatically:
@@ -2135,6 +2138,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (25)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Flagging" — the accepted spellings of a case name; `compare`
+and `verify` also refuse an unknown name.
 
 **Date**: 2026-12-28 (24)
 **Updated By**: Claude Code (Fable 5.2)

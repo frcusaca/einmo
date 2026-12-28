@@ -363,6 +363,15 @@ fn matching_mirror_paths_in(
 /// ([`TestConfig::stage_dir`]) so customized directory names are honored.
 #[must_use]
 pub(crate) fn normalize_file_path(path: &Path, config: &TestConfig) -> PathBuf {
+    // What a shell's completion produces: `./checked/a.einmo`, and
+    // `input/a.foo` for the input itself.
+    let path = path.strip_prefix(".").unwrap_or(path);
+    if let Ok(rel) = path.strip_prefix(config.input_path().file_name().unwrap_or_default())
+        && !rel.as_os_str().is_empty()
+        && !path.to_string_lossy().ends_with(".einmo")
+    {
+        return mirror_input_path(rel);
+    }
     let path_str = path.to_string_lossy().into_owned();
 
     // Ends with `.einmo` → mirror-relative, stage-relative, or absolute.
@@ -384,6 +393,13 @@ pub(crate) fn normalize_file_path(path: &Path, config: &TestConfig) -> PathBuf {
             for stage in Stage::ALL {
                 let stage_dir = config.stage_dir(stage);
                 if let Ok(rel) = path.strip_prefix(&stage_dir) {
+                    return rel.to_path_buf();
+                }
+                // The suite may have been named relatively (`.`): compare
+                // the real locations.
+                if let Ok(real) = stage_dir.canonicalize()
+                    && let Ok(rel) = path.strip_prefix(&real)
+                {
                     return rel.to_path_buf();
                 }
             }
@@ -426,6 +442,35 @@ fn glob_match(text: &str, pattern: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The spellings a shell hands over all name the same case, including
+    /// an absolute path when the suite itself was named relatively.
+    #[test]
+    fn normalize_accepts_dot_slash_input_and_absolute_spellings() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("checked")).unwrap();
+        let config = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Output);
+        let want = PathBuf::from("a.foo.einmo");
+        for spelled in [
+            "./checked/a.foo.einmo",
+            "input/a.foo",
+            "./input/a.foo",
+            "a.foo",
+        ] {
+            assert_eq!(
+                normalize_file_path(Path::new(spelled), &config),
+                want,
+                "{spelled}"
+            );
+        }
+        // A real location reached through a symlinked spelling of the suite.
+        let real = tmp.path().canonicalize().unwrap();
+        assert_eq!(
+            normalize_file_path(&real.join("checked").join("a.foo.einmo"), &config),
+            want
+        );
+    }
+
     use crate::einmo_suite::ValidationLevel;
     use crate::stage::ensure_parent_dir;
 
