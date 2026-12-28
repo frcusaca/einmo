@@ -189,6 +189,15 @@ Two further boundaries:
   or evaluator identity, CI or release approval, or crash durability. A system
   that consumes einmo's evidence states and enforces its own policy for those.
 
+### `einmo generate` writes what the output gate compares
+
+`einmo generate <suite> --command …` evaluates the whole suite in one run,
+the same way `einmo verify --level output` regenerates it, so a dependent
+case (`name++variant`) gets its `DIFF` section against its reference's
+output from that run. `--filter` evaluates the matching inputs one at a
+time instead and cannot produce a `DIFF`: use it to look at a case, not to
+produce artifacts you will promote.
+
 ### Einmo does not write outside the suite
 
 A suite is a directory someone else may have prepared. Git can carry a
@@ -2112,6 +2121,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (22)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"`einmo generate` writes what the output gate compares".
 
 **Date**: 2026-12-28 (21)
 **Updated By**: Claude Code (Fable 5.2)

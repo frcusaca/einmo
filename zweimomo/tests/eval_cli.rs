@@ -58,13 +58,18 @@ fn generate_and_list_divergent_cases(dir: &Path, language: &str) -> Vec<String> 
         .problems
         .iter()
         .map(|problem| match problem {
-            Problem::SectionDifference { path, section, .. } if section == "OUTPUT" => {
+            // A dependent case's DIFF is computed from its OUTPUT, so it
+            // diverges exactly when the OUTPUT does.
+            Problem::SectionDifference { path, section, .. }
+                if section == "OUTPUT" || section == "DIFF" =>
+            {
                 path.to_string_lossy().into_owned()
             }
-            other => panic!("only OUTPUT divergence is expected here, got {other:?}"),
+            other => panic!("only OUTPUT/DIFF divergence is expected here, got {other:?}"),
         })
         .collect();
     divergent.sort();
+    divergent.dedup();
     divergent
 }
 
@@ -83,6 +88,10 @@ fn the_command_path_reproduces_every_committed_javascript_baseline() {
 /// `Evaluator` path records the evaluator's message alone. Pinned here so the
 /// gap is a documented fact rather than a surprise during a manual run; if
 /// einmo ever closes it, this test is the one that should change.
+///
+/// The dependent case diverges in its DIFF section too, since `einmo
+/// generate` now writes one (as the output gate's regeneration always did)
+/// and the DIFF quotes the same prefixed message.
 #[test]
 fn the_command_path_reproduces_python_baselines_except_the_exit_code_prefix_on_errors() {
     let (_tmp, dir) = scratch_copy("python");

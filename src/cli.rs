@@ -1680,6 +1680,41 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
 
     let mut written = 0usize;
     let mut failed = 0usize;
+    // The whole suite goes through `evaluate_all` — the same path the output
+    // gate regenerates by — so what `generate` writes is what the gate will
+    // compare against. In particular a dependent case's DIFF section needs
+    // its reference's output from the same run. Evaluating one input at a
+    // time (below, for `--filter`) cannot produce it.
+    if args.filter.is_none() {
+        let results = suite.evaluate_all(&evaluator)?;
+        for result in results.files.iter().filter(|r| !r.ignored) {
+            if result.written_and_verified {
+                written += 1;
+                if !args.json {
+                    println!("  ✓ {}", result.rel_path.display());
+                }
+            } else {
+                failed += 1;
+                if !args.json {
+                    println!(
+                        "  ✗ {} ({})",
+                        result.rel_path.display(),
+                        result.detail.as_deref().unwrap_or("")
+                    );
+                }
+            }
+        }
+        if args.json {
+            println!("{{\"{verb}\":{written},\"failed\":{failed}}}");
+        } else {
+            println!("{verb} {written} file(s), {failed} failure(s)");
+        }
+        return Ok(if failed == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
     for input_rel in &filtered {
         match suite.evaluate(input_rel, &evaluator) {
             Ok(result) => {
@@ -1722,6 +1757,59 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `einmo generate` must write what the output gate regenerates: a
+    /// dependent case gets its DIFF section. It did not, so a suite with a
+    /// dependent case failed its output gate straight after `generate` and
+    /// `promote generated to output`.
+    #[test]
+    fn generate_writes_a_dependent_cases_diff_like_the_output_gate_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("input");
+        std::fs::create_dir_all(&input).unwrap();
+        std::fs::write(input.join("a.foo"), "one\n").unwrap();
+        std::fs::write(input.join("a++b.foo"), "two\n").unwrap();
+        let code = cmd_generate(EvaluateArgs {
+            work_dir: tmp.path().to_path_buf(),
+            command: "cat".to_string(),
+            filter: None,
+            walk_depth_limit: None,
+            json: true,
+        })
+        .unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
+        let dependent =
+            EinmoFile::from_file(&tmp.path().join("generated").join("a++b.foo.einmo")).unwrap();
+        assert!(dependent.section("DIFF").is_some());
+
+        // And the gate agrees with it: accept, then regenerate and compare.
+        let config = TestConfig::new(tmp.path(), ValidationLevel::Output);
+        crate::suite::EinmoSuite::scan(crate::storage::EinmoDirectory::new(config.clone()), None)
+            .unwrap()
+            .promote(
+                Stage::Generated,
+                Stage::Output,
+                &crate::config::KeySource::from_passphrase(""),
+                None,
+                None,
+            )
+            .unwrap();
+        let runner = crate::einmo_suite::EinmoTestRunner::new(config);
+        runner
+            .evaluate_all(&CommandEvaluator {
+                command: "cat".to_string(),
+            })
+            .unwrap();
+        let cmp = crate::compare::compare(
+            runner.config(),
+            Stage::Generated,
+            Stage::Output,
+            runner.config().match_sections(),
+            None,
+        )
+        .unwrap();
+        assert!(cmp.differing.is_empty(), "{:?}", cmp.differing);
+    }
 
     // ---- compare --diff: showing the reviewer what changed ----
 
