@@ -145,6 +145,7 @@ number given.
 | 14 | `einmo-tools`: a third published crate, or folded into `einmo`; and `0.0.6` or `0.0.7` as the first published version | Fold in unless something else will depend on it; publish as `0.0.7` after decision 3 | `EIMP-4` |
 | 15 | Add CI (none exists): fmt, clippy, tests, `cargo audit` | Yes | Regressions like D39(b) caught before push |
 | 16 | **The "passphrase score" printed on promotion to `verified`** (D48). It measures how many bytes the passphrase adds to the compressed verified corpus, per character — so the one-letter passphrase `a` scores `1.0000`, the highest possible, on the line after the warning that it is too short; the check refuses only a passphrase that repeats text already repeating in the corpus | Remove the score, or replace it with a real strength estimate; as printed it tells a reviewer their weakest passphrase is their best | Pillar 1 (a signal reviewers can trust) |
+| 17 | **How far up should einmo look for an `einmo.toml`?** Today it takes the first one in ANY directory above the suite, to the filesystem root (D58). On a shared machine a file in a common parent — `/tmp/einmo.toml` — can store a `verified` passphrase; a reviewer who runs the promotion without `--passphrase` then signs with a key someone else can derive. The gate catches it only on machines where that file is still present | Stop at the repository root (the first directory holding `.git`); with no repository, read only the suite's own file. Until decided, the promotion now announces a passphrase nobody typed | Pillar 1 |
 
 ## The jia-sprint (current)
 
@@ -260,6 +261,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (9)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Decision 17 added: how far above a suite einmo looks for an
+`einmo.toml` (D58). No status changed.
 
 **Date**: 2026-12-28 (8)
 **Updated By**: Claude Code (Fable 5.2)

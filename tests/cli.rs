@@ -732,6 +732,30 @@ fn a_short_passphrase_is_warned_about_only_when_signing_for_a_person() {
     assert!(!verified.err.contains("warning"), "{}", verified.err);
 }
 
+/// A passphrase stored in `einmo.toml` signs for `verified` without anyone
+/// typing it. The promotion says so, and the gate then refuses the stamp.
+#[test]
+fn a_stored_verified_passphrase_is_announced_and_fails_the_gate() {
+    let suite = Suite::at_checked();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        "[signing]\nverified = \"a phrase somebody wrote down\"\n",
+    )
+    .unwrap();
+    let promoted = suite.ok(&["promote", "checked", "to", "verified", "."]);
+    assert!(
+        promoted
+            .err
+            .contains("note: signing for verified with the passphrase from"),
+        "{}",
+        promoted.err
+    );
+    assert!(promoted.err.contains("einmo.toml"), "{}", promoted.err);
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1);
+    assert!(gate.err.contains("a key anyone can derive"), "{}", gate.err);
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();

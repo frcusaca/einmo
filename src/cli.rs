@@ -663,7 +663,39 @@ fn resolve_promotion_key(to: Stage, args: &PromoteArgs, config: &TestConfig) -> 
     let key = resolve_stage_key(to, &inputs, config, prompt_tty)?;
     config.refuse_reviewer_key_below_verified(to, key.passphrase())?;
     warn_if_guessable(to, &key);
+    if let Some(source) = untyped_verified_source(to, &inputs, config) {
+        eprintln!(
+            "einmo: note: signing for verified with the passphrase from {source} — nobody \
+             typed it for this run. If that is not what you meant, retract and promote \
+             again with --interactive"
+        );
+    }
     Ok(key)
+}
+
+/// Where a verified-stage passphrase came from when nobody supplied it to
+/// this run — the environment, or a stored `einmo.toml` value, which may sit
+/// in ANY directory above the suite. `None` when it was given on the command
+/// line, on standard input, or will be typed at the prompt.
+fn untyped_verified_source(
+    to: Stage,
+    inputs: &KeyCascadeInputs<'_>,
+    config: &TestConfig,
+) -> Option<&'static str> {
+    if to != Stage::Verified
+        || inputs.interactive
+        || inputs.cli_passphrase.is_some()
+        || inputs.stdin_passphrase.is_some()
+    {
+        return None;
+    }
+    if inputs.env_passphrase.is_some() {
+        Some("the EINMO_PASSPHRASE environment variable")
+    } else if config.stage_passphrase(to).is_some() {
+        Some("`[signing] verified` in an einmo.toml (this suite's, or one in a directory above it)")
+    } else {
+        None
+    }
 }
 
 /// Warn on stderr when the key about to sign for a person — the verified
@@ -2015,6 +2047,58 @@ mod tests {
         // More lines added than removed: still not "only".
         let grown = section_line_diff("x \n", "x\nextra\n");
         assert!(grown.contains("(1 of the changed line(s) above"), "{grown}");
+    }
+
+    /// A verified signature made with a passphrase nobody gave this run is
+    /// announced, and says where the passphrase came from.
+    #[test]
+    fn a_verified_passphrase_nobody_typed_is_traced_to_its_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = TestConfig::new(tmp.path(), ValidationLevel::Verified);
+        let inputs =
+            |cli: Option<&'static str>, env: Option<&'static str>, interactive| KeyCascadeInputs {
+                cli_passphrase: cli,
+                stdin_passphrase: None,
+                interactive,
+                env_passphrase: env,
+            };
+        let source = |to, cli, env, interactive, config: &TestConfig| {
+            untyped_verified_source(to, &inputs(cli, env, interactive), config)
+        };
+        assert_eq!(source(Stage::Verified, None, None, false, &plain), None);
+        assert_eq!(
+            source(Stage::Verified, Some("typed"), Some("env"), false, &plain),
+            None
+        );
+        assert_eq!(
+            source(Stage::Verified, None, Some("env"), true, &plain),
+            None
+        );
+        assert_eq!(
+            source(Stage::Checked, None, Some("env"), false, &plain),
+            None
+        );
+        assert!(
+            source(Stage::Verified, None, Some("env"), false, &plain)
+                .unwrap()
+                .contains("EINMO_PASSPHRASE")
+        );
+
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nverified = \"stored\"\n",
+        )
+        .unwrap();
+        let stored = TestConfig::new(tmp.path(), ValidationLevel::Verified);
+        assert!(
+            source(Stage::Verified, None, None, false, &stored)
+                .unwrap()
+                .contains("einmo.toml")
+        );
+        assert_eq!(
+            source(Stage::Verified, Some("typed"), None, false, &stored),
+            None
+        );
     }
 
     // ---- compare --diff: showing the reviewer what changed ----
