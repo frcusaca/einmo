@@ -1180,7 +1180,27 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 (Some(true), _) | (_, Some(true)) => Some(true),
                 (above, near) => near.or(above),
             },
-            ..per_suite.signing
+            // Unset keys fall through to the file above, one key at a time.
+            generated: per_suite
+                .signing
+                .generated
+                .clone()
+                .or(crate_wide.signing.generated),
+            output: per_suite
+                .signing
+                .output
+                .clone()
+                .or(crate_wide.signing.output),
+            checked: per_suite
+                .signing
+                .checked
+                .clone()
+                .or(crate_wide.signing.checked),
+            verified: per_suite
+                .signing
+                .verified
+                .clone()
+                .or(crate_wide.signing.verified),
         },
         suite: SuiteConfig {
             walk_depth_limit: per_suite
@@ -1775,6 +1795,19 @@ mod tests {
         .unwrap();
         let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
         assert!(c.ensure_readable().is_err());
+    }
+
+    /// "Unset keys fall through to the crate-wise file" holds for stage
+    /// passphrases too: a suite file that sets one key does not erase the
+    /// others set above it.
+    #[test]
+    fn a_stage_passphrase_set_above_survives_an_unrelated_suite_file() {
+        let above = parse_toml_content("[signing]\noutput = \"up\"\nchecked = \"up-c\"\n");
+        let near = parse_toml_content("[signing]\nchecked = \"near-c\"\n");
+        let merged = merge_toml(above.unwrap(), near.unwrap()).signing;
+        assert_eq!(merged.output.as_deref(), Some("up"));
+        assert_eq!(merged.checked.as_deref(), Some("near-c"));
+        assert_eq!(merged.verified, None);
     }
 
     /// A suite's own einmo.toml cannot relax a restriction set above it.

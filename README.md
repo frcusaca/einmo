@@ -2062,6 +2062,14 @@ configuration.
 
 ## Last Updated
 
+**Date**: 2026-12-28 (17)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: No section text changed; behaviour now matches what §"einmo.toml"
+already says — stage passphrases set in a crate-wise file fall through when a
+per-suite file leaves them unset. The review server's execute response carries
+the short-passphrase warning, and a newer-format artifact's error no longer
+begins "malformed".
+
 **Date**: 2026-12-28 (16)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: New §"Einmo does not write outside the suite": artifact and seal

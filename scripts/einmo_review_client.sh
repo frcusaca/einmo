@@ -463,6 +463,7 @@ else
             executed_count="$(echo "$resp" | jq '.executed | length')"
             skipped_count="$(echo "$resp" | jq '.skipped | length')"
             echo "   executed: $executed_count, skipped (drifted): $skipped_count"
+            echo "$resp" | jq -r '.warnings // [] | .[] | "   WARNING: " + .'
         fi
     else
         echo "   aborted: plan left pending, nothing executed."

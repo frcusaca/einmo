@@ -361,6 +361,7 @@ async function executePlan() {
     if (passphrase) body.passphrase = passphrase;
     const r = await api('POST', `/einmo/${sessionId}/execute`, body);
     toast(`executed: ${r.executed?.length || 0}, skipped: ${r.skipped?.length || 0}`);
+    for (const w of (r.warnings || [])) toast(`warning: ${w}`);
     closePlan();
     await refreshCases();
   } catch (e) {

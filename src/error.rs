@@ -22,6 +22,19 @@ pub enum EinmoError {
     #[error("malformed .einmo envelope: {0}")]
     Parse(String),
 
+    /// The artifact declares a format version newer than this einmo reads.
+    /// It is not damaged: a newer einmo wrote it, and upgrading reads it.
+    #[error(
+        "written in format version {found}, which is newer than this einmo reads \
+         (version {supported}): upgrade einmo to read it"
+    )]
+    NewerFormat {
+        /// The version the artifact declares.
+        found: u32,
+        /// The newest version this einmo reads.
+        supported: u32,
+    },
+
     /// A section's content contained the configured separator, so the
     /// envelope cannot be serialized unambiguously (§4.1 collision rule).
     #[error("section {section:?} contains the configured separator; configure a different one")]

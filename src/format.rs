@@ -600,11 +600,13 @@ fn parse_header(header: &str) -> Result<(String, String)> {
     if version != FORMAT_VERSION.to_string() {
         // A higher number is not damage: a newer einmo wrote this. Say so,
         // so nobody "repairs" it by regenerating.
-        if version.parse::<u32>().is_ok_and(|v| v > FORMAT_VERSION) {
-            return Err(EinmoError::Parse(format!(
-                "written in format version {version}, which is newer than this einmo reads \
-                 (version {FORMAT_VERSION}): upgrade einmo to read it"
-            )));
+        if let Ok(found) = version.parse::<u32>()
+            && found > FORMAT_VERSION
+        {
+            return Err(EinmoError::NewerFormat {
+                found,
+                supported: FORMAT_VERSION,
+            });
         }
         return Err(EinmoError::Parse(format!(
             "unsupported format version {version:?}"
@@ -921,6 +923,7 @@ mod tests {
             .to_string();
         assert!(error.contains("newer than this einmo reads"), "{error}");
         assert!(error.contains("upgrade einmo"), "{error}");
+        assert!(!error.contains("malformed"), "newer is not damage: {error}");
         // An older or nonsensical version is not "newer".
         for header in [
             "#einmo 0 encoding=utf-8 separator=X\nb",

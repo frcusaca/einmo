@@ -719,6 +719,11 @@ pub struct ExecuteResponse {
     pub executed: Vec<ExecutedResponse>,
     /// Case ids skipped because their source drifted since planning.
     pub skipped: Vec<String>,
+    /// Things the reviewer should know that did not stop the run — today,
+    /// that the verified passphrase is short enough to guess offline. The
+    /// same text `einmo promote` prints. Never contains the passphrase.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 async fn post_execute(
@@ -751,6 +756,12 @@ async fn post_execute(
     // built into a SignerSet right here, handed to execute() for the
     // duration of this one call, and dropped when this function returns.
     // Never stored on AppState, never logged (EIMP-2 §4).
+    let warnings: Vec<String> = req
+        .passphrase
+        .as_deref()
+        .and_then(crate::config::passphrase_guessability)
+        .into_iter()
+        .collect();
     let keys = crate::review::SignerSet {
         to_checked: crate::config::KeySource::from_passphrase(""),
         to_verified: req
@@ -784,6 +795,7 @@ async fn post_execute(
             .into_iter()
             .map(|id| id.to_string())
             .collect(),
+        warnings,
     }))
 }
 
@@ -1860,6 +1872,19 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(tmp.path().join("verified/a.foo.einmo").exists());
+
+        // The review server says what `einmo promote` says about a short
+        // passphrase — and never echoes it.
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: ExecuteResponse = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body.warnings.len(), 1, "{:?}", body.warnings);
+        assert!(!body.warnings[0].contains("s3cr3t"));
+        assert_eq!(
+            Some(&body.warnings[0]),
+            crate::config::passphrase_guessability("s3cr3t").as_ref()
+        );
     }
 
     /// `[signing] verified_source = "interactive"` (`EIMP-02` §S.3): the
