@@ -46,6 +46,21 @@ pub fn suite_lock_path(suite: &Path) -> Result<PathBuf> {
     Ok(crate::journal::journal_dir().join(format!("suite-{}.lock", hex::encode(&digest[..16]))))
 }
 
+/// The socket of the review server that is live on `suite` right now, if
+/// one is — read from the suite's lock and probed, never taken or changed.
+/// `None` when there is no lock, the lock is stale, or `suite` cannot be
+/// resolved.
+///
+/// For a command that changes a suite from outside a review session: the
+/// reviewer in that session may be looking at what is about to move.
+#[must_use]
+pub fn live_review_socket(suite: &Path) -> Option<PathBuf> {
+    let recorded = std::fs::read_to_string(suite_lock_path(suite).ok()?).ok()?;
+    let socket = PathBuf::from(recorded.trim());
+    (!socket.as_os_str().is_empty() && std::os::unix::net::UnixStream::connect(&socket).is_ok())
+        .then_some(socket)
+}
+
 /// An acquired advisory suite lock. Held for the server's lifetime;
 /// released (the lock file removed) on `Drop`, so a clean shutdown leaves no
 /// trace, exactly like [`crate::review_server::serve_uds`]'s own socket
@@ -190,6 +205,29 @@ mod tests {
             second.unwrap_err(),
             EinmoError::Io { source, .. } if source.kind() == ErrorKind::AddrInUse
         ));
+    }
+
+    /// A live session is reported while its server listens; no lock, a
+    /// stale lock and a missing suite all report none — and asking never
+    /// disturbs the lock.
+    #[test]
+    fn live_review_socket_reports_only_a_listening_server() {
+        let (_guard, _scratch) = scratch_env();
+        let suite = tempfile::tempdir().unwrap();
+        assert_eq!(live_review_socket(suite.path()), None, "no lock");
+        assert_eq!(live_review_socket(&suite.path().join("nosuch")), None);
+
+        let socket_dir = tempfile::tempdir().unwrap();
+        let socket_path = socket_dir.path().join("live.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+        let lock = SuiteLock::acquire(suite.path(), &socket_path).unwrap();
+        assert_eq!(live_review_socket(suite.path()), Some(socket_path.clone()));
+        assert!(lock.path().exists(), "asking does not take the lock");
+
+        drop(listener);
+        std::fs::remove_file(&socket_path).unwrap();
+        assert_eq!(live_review_socket(suite.path()), None, "stale lock");
+        assert!(lock.path().exists(), "asking does not clear a stale lock");
     }
 
     #[test]

@@ -584,6 +584,25 @@ fn suite_config(work_dir: &Path, level: ValidationLevel) -> Result<TestConfig> {
     Ok(config)
 }
 
+/// Say so, on stderr, when a review session is live on the suite a command
+/// is about to change: its reviewer may be looking at what moves. A note,
+/// not a refusal.
+fn note_live_review(work_dir: &Path, doing: &str) {
+    if let Some(note) = live_review_note(crate::live_review_socket(work_dir), doing) {
+        eprintln!("{note}");
+    }
+}
+
+fn live_review_note(socket: Option<PathBuf>, doing: &str) -> Option<String> {
+    socket.map(|socket| {
+        format!(
+            "einmo: note: a review session is live on this suite (socket {}). {doing} \
+             changes what its reviewer is looking at; they will need to reload",
+            socket.display()
+        )
+    })
+}
+
 /// Whether the case `id` has an artifact in `stage`'s ordinary flow.
 fn is_at_stage(id: &EinmoId, stage: Stage, config: &TestConfig) -> bool {
     config
@@ -665,6 +684,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     let files = resolve_files(positional_files)?;
     let ids = files_ref_to_ids(&files, &config)?;
     require_named_at(ids.as_deref(), from, &config, "promote")?;
+    note_live_review(&work_dir, "Promoting");
     let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
     if to == Stage::Verified {
         // Before any passphrase is asked for: what the signature will cover.
@@ -826,6 +846,7 @@ fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
     let files = resolve_files(args.files)?;
     let ids = files_ref_to_ids(&files, &config)?;
     require_named_at(ids.as_deref(), stage, &config, "flag")?;
+    note_live_review(&args.work_dir, "Flagging");
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.flag(stage, &args.reason, args.filter.as_deref(), ids.as_deref())?;
     if args.json {
@@ -845,6 +866,7 @@ fn cmd_retract(args: RetractArgs) -> Result<ExitCode> {
     let files = resolve_files(args.files)?;
     let ids = files_ref_to_ids(&files, &config)?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
+    note_live_review(&args.work_dir, "Retracting");
     let report = suite.retract(stage, args.filter.as_deref(), ids.as_deref())?;
     if ids.is_some() && report.retracted.is_empty() {
         return Err(EinmoError::Config(format!(
@@ -2340,6 +2362,15 @@ mod tests {
 
         let none = attestation_preview(Path::new("suite"), Stage::Checked, &[]);
         assert!(none.contains("nothing at checked to sign"), "{none}");
+    }
+
+    #[test]
+    fn a_live_review_session_is_noted_and_its_absence_is_silent() {
+        assert_eq!(live_review_note(None, "Promoting"), None);
+        let note = live_review_note(Some(PathBuf::from("/run/x.sock")), "Flagging").unwrap();
+        assert!(note.contains("a review session is live"), "{note}");
+        assert!(note.contains("/run/x.sock"), "{note}");
+        assert!(note.contains("Flagging changes"), "{note}");
     }
 
     // ---- compare --diff: showing the reviewer what changed ----
