@@ -226,6 +226,7 @@ pub fn verify(
     stage: Option<Stage>,
     files: Option<&[PathBuf]>,
 ) -> Result<VerificationReport> {
+    config.ensure_readable()?;
     let stages: Vec<Stage> = match stage {
         Some(s) => vec![s],
         None => Stage::ALL.to_vec(),

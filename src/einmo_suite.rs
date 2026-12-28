@@ -617,6 +617,7 @@ impl TestResults {
 ///
 /// Returns [`EinmoError::Io`] if a tree cannot be walked.
 pub fn check_suite_integrity(config: &TestConfig, policy: FailurePolicy) -> Result<SuiteIntegrity> {
+    config.ensure_readable()?;
     let (inputs, extraneous) =
         crate::stage::walk_input_tree_reporting(&config.input_path(), config.walk_depth_limit())?;
     let level = config.validation_level();
@@ -1031,6 +1032,7 @@ impl EinmoTestRunner {
     ///
     /// Returns [`EinmoError::Io`] if the input tree cannot be walked.
     pub fn evaluate_all(&self, evaluator: &dyn Evaluator) -> Result<TestResults> {
+        self.config.ensure_readable()?;
         let (inputs, extraneous) = crate::stage::walk_input_tree_reporting(
             &self.config.input_path(),
             self.config.walk_depth_limit(),
@@ -1190,6 +1192,7 @@ impl EinmoTestRunner {
         pairs: &[(&str, &str)],
         evaluator: &dyn Evaluator,
     ) -> Result<TestResults> {
+        self.config.ensure_readable()?;
         let mut results = TestResults::default();
         for (name, input) in pairs {
             let outcome = evaluate_capturing(evaluator, input);

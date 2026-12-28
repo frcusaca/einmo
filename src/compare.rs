@@ -119,6 +119,7 @@ pub fn compare(
     sections: MatchSections,
     files: Option<&[PathBuf]>,
 ) -> Result<ComparisonResult> {
+    config.ensure_readable()?;
     let wanted: Option<Vec<PathBuf>> = files.map(|files| {
         let mut v: Vec<PathBuf> = files
             .iter()

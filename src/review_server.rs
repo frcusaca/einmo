@@ -727,6 +727,15 @@ async fn post_execute(
         ));
     }
 
+    // `[signing] verified_source = "interactive"` (EIMP-02 §S.3): a
+    // passphrase in a request body did not come from this process's prompt,
+    // whoever typed it into whichever client. Refused before anything runs.
+    if req.passphrase.is_some() && review.verified_passphrase_interactive_only() {
+        return Err(ApiError::BadRequest(
+            crate::config::refused_verified_source("an execute request to the review server"),
+        ));
+    }
+
     // The passphrase lives in this request's Json<ExecuteRequest> only —
     // built into a SignerSet right here, handed to execute() for the
     // duration of this one call, and dropped when this function returns.
@@ -1840,6 +1849,55 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(tmp.path().join("verified/a.foo.einmo").exists());
+    }
+
+    /// `[signing] verified_source = "interactive"` (`EIMP-02` §S.3): the
+    /// server has no prompt of its own, so a verified passphrase arriving in
+    /// a request body is refused and nothing is written. The reviewer makes
+    /// the promotion from a terminal instead.
+    #[tokio::test]
+    async fn execute_refuses_a_request_passphrase_when_verified_is_interactive_only() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nverified_source = \"interactive\"\n",
+        )
+        .unwrap();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+
+        let req = Request::put(format!("/einmo/{session}/cases/a.foo/decision"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({"kind": "promote", "to": "verified"}))
+                    .unwrap(),
+            ))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap();
+
+        let req = Request::post(format!("/einmo/{session}/execute"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(
+                    &serde_json::json!({"confirm": "PROMOTE", "passphrase": "s3cr3t"}),
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("verified_source"), "{text}");
+        assert!(
+            !text.contains("s3cr3t"),
+            "never echoes the passphrase: {text}"
+        );
+        assert!(!tmp.path().join("verified/a.foo.einmo").exists());
     }
 
     #[tokio::test]

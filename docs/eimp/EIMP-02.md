@@ -189,9 +189,19 @@ The lifecycle:
 Independent of everything else here and needing no format change:
 
 ```toml
-[signing.verified]
-source = "interactive"   # refuse --passphrase, stdin, env, and toml for this stage
+[signing]
+verified_source = "interactive"   # refuse --passphrase, stdin, env, and toml for this stage
 ```
+
+> **Implemented 2026-12-28 as an opt-in, off by default** — ahead of this
+> EIMP's acceptance, because it changes no signed byte and no default, and
+> can be removed without trace. `TestConfig::
+> with_verified_passphrase_interactive_only`; the cascade
+> (`resolve_stage_key`) and the review server's execute route both honor it.
+> The spelling above is the implemented one: `[signing] verified` is already
+> the stage's passphrase, so the setting could not live at
+> `[signing.verified]`. Whether it becomes the **default** remains the open
+> question below, and remains the maintainer's.
 
 With this set, the verified promotion accepts a passphrase only from the
 terminal prompt. It stops the accidental case — a passphrase left in the
@@ -383,6 +393,13 @@ buys nothing.
   `PROTOCOL.sshsig`.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.3 — recorded that the interim source restriction is
+implemented as an opt-in (off by default), corrected its `einmo.toml`
+spelling to the implemented `[signing] verified_source`, and noted that the
+default is still undecided. This EIMP's status and plan are untouched.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)

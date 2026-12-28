@@ -134,8 +134,14 @@ Additional findings of this re-audit, none of which were in the August ledger:
 | D19 | The passphrase check on promotion to `verified` (`einmo-tools`) refuses a passphrase whose compression score against the verified corpus is not positive. The README called this "ensuring a minimum level of uniqueness". | Reworded to what it does: it rejects a passphrase already present in the reviewed material; it is not an entropy estimate or identity test. |
 | D20 | Seventeen rustdoc intra-doc links were broken (links to private items, `transitions::*` paths that no longer exist, unescaped `[i]`). | Fixed; `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` is clean for all three crates. |
 | D21 | A red gate prints `verified N file(s), 0 failure(s)` before listing integrity violations; `einmo list` marks every case `differ` while any stage is absent; CLI-generated envelopes record `producer: unknown` and `suite: .`. | Observed while walking the chain by hand. **Two fixed 2026-12-28** as plain defects in what a person reads: `verify` now ends with a verdict line that agrees with the exit code and no longer uses stage names as verbs; `list` reports `incomplete` separately from `differ` (the `differing` flag keeps its meaning). `compare --root-cause` now explains its line. **Unchanged, still the maintainer's call:** `producer: unknown` and `suite: .` in CLI-generated envelopes. |
+| D22 | An `einmo.toml` that failed to parse was discarded whole and silently: a syntax error removed `reviewer_key_prefix`, and the verified gate fell back to accepting any non-computer key. Reproduced 2026-12-28 with a duplicated `[signing]` header; the README's own `[signing]` example contained a line that is not valid TOML. | **Fixed 2026-12-28.** `TestConfig` records the unreadable file; `check_suite_integrity`, `verify`, `compare`, `evaluate_all`, and `resolve_stage_key` refuse to proceed (`TestConfig::ensure_readable`). README example corrected. Library callers that build a `KeySource` and call `promote` directly do not pass through these checks. |
 
 ## Last Updated
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: D22 — a malformed `einmo.toml` silently dropped the reviewer
+requirement; now an error at every gate and promotion.
+
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: D21 — recorded that the `verify` verdict line and the `list`

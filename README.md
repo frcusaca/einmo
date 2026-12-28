@@ -1039,8 +1039,9 @@ disable.
 generated = ""        # the generation stage's key (default: empty = computer key)
 output    = ""        # the baseline stage's key
 checked   = "..."     # the review stage's key
-verified                # DELIBERATELY UNSET -- falls through to an interactive prompt
+# verified is DELIBERATELY NOT SET -- it falls through to an interactive prompt
 reviewer_key_prefix = "a1b2c3"
+verified_source = "interactive"   # optional: see below
 ```
 
 One key per stage, resolved through the passphrase cascade. `generated`,
@@ -1051,6 +1052,40 @@ emergent rather than enforced — see "The Three-Role Key Model" above.
 
 Stage *directory names* are not configurable from `einmo.toml`; only the keys
 are.
+
+#### `verified_source = "interactive"` — a guard rail for the human's stage
+
+By default the `verified` passphrase may arrive by any tier of the cascade,
+which means a passphrase exported in a shell, stored in a file, or passed by
+a script produces a verified attestation without anyone deciding to make one.
+With this setting, for the `verified` stage only:
+
+- `--passphrase`, `--stdin-passphrase`, `EINMO_PASSPHRASE`, and `[signing]
+  verified` are each **refused**, with a message naming where the passphrase
+  came from (never the passphrase);
+- the review server refuses a passphrase sent in an execute request;
+- the interactive prompt, and `--interactive`, work as before;
+- other stages are unaffected, so agents still promote to `output` and
+  `checked` non-interactively.
+
+Only the exact value `"any"` (or leaving it unset) lifts the restriction; any
+other value restricts, so a typing mistake cannot switch the guard off. A
+suite's own `einmo.toml` cannot relax a restriction set in one above it.
+
+**This is a guard rail, not evidence that a person was present.** A process
+with a terminal can answer a prompt; the stamp it produces is byte-for-byte
+the same as any other; a program using the library can construct a key
+without the cascade; and nothing in a signed artifact records that the
+setting was on. It closes the accidental paths. Evidence of presence is a
+different mechanism, proposed in `docs/eimp/EIMP-02.md`. The Rust equivalent
+is `TestConfig::with_verified_passphrase_interactive_only(true)`.
+
+#### A config file that cannot be read is an error
+
+If an `einmo.toml` that applies to a suite exists but cannot be read or
+parsed, every gate and every promotion stops with an error naming the file.
+Einmo does not carry on with defaults: the unreadable file may be the one
+that names the reviewer, and the defaults are the unrestricted ones.
 
 ### `einmo.toml` `[suite]` section
 
@@ -1818,6 +1853,15 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Documented two changes to configuration handling. New optional
+`[signing] verified_source = "interactive"` (the guard rail from `EIMP-02`
+§S.3), with its limits stated. An `einmo.toml` that exists but cannot be
+parsed is now an error at every gate and promotion; it was previously ignored
+whole, silently dropping `reviewer_key_prefix` with it. Corrected the
+`[signing]` example, whose bare `verified` line was itself invalid TOML.
 
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)

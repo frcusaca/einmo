@@ -838,6 +838,16 @@ impl EinmoReview {
             .collect()
     }
 
+    /// Whether this suite accepts the `verified` passphrase only from an
+    /// interactive prompt
+    /// ([`TestConfig::with_verified_passphrase_interactive_only`]). A
+    /// frontend that receives a passphrase by any other route — an HTTP
+    /// request body, for one — must refuse it when this is `true`.
+    #[must_use]
+    pub fn verified_passphrase_interactive_only(&self) -> bool {
+        self.config.verified_passphrase_interactive_only()
+    }
+
     /// A preview of what [`EinmoReview::execute`] would do right now.
     #[must_use]
     pub fn plan(&self) -> ExecutionPlan {

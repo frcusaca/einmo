@@ -147,6 +147,12 @@ pub struct TestConfig {
     validation_level: crate::einmo_suite::ValidationLevel,
     /// Hex prefix of the human reviewer's key, for the Verified level (V6).
     reviewer_key_prefix: Option<String>,
+    /// Accept the verified stage's passphrase only from the interactive
+    /// prompt (`EIMP-02` §S.3). A guard rail, not evidence of presence.
+    verified_interactive_only: bool,
+    /// An `einmo.toml` that exists but could not be read or parsed, as
+    /// `"<path>: <why>"`. See [`TestConfig::ensure_readable`].
+    unreadable_config: Option<String>,
     /// Configurable recursion depth limit for the directory walk (Feature A).
     walk_depth_limit: usize,
     /// Per-test duration limit (`EINMO_DURATION_LIMIT`, Feature B).
@@ -202,8 +208,9 @@ impl TestConfig {
     pub fn new(work_dir: impl Into<PathBuf>, level: crate::einmo_suite::ValidationLevel) -> Self {
         let work_dir = work_dir.into();
         let suite_name = work_dir.to_string_lossy().into_owned();
-        let toml = parse_einmo_toml(&work_dir);
+        let (toml, unreadable_config) = load_einmo_toml(&work_dir);
         TestConfig {
+            unreadable_config,
             work_dir,
             input_dir: "input".into(),
             stages: StageDirs::default(),
@@ -227,6 +234,7 @@ impl TestConfig {
             collation: toml.signing.collation.clone(),
             validation_level: level,
             reviewer_key_prefix: toml.signing.reviewer_key_prefix.clone(),
+            verified_interactive_only: toml.signing.verified_interactive_only.unwrap_or(false),
             walk_depth_limit: toml
                 .suite
                 .walk_depth_limit
@@ -391,6 +399,67 @@ impl TestConfig {
     pub fn with_reviewer_key_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.reviewer_key_prefix = Some(prefix.into());
         self
+    }
+
+    /// Refuse to proceed if an `einmo.toml` that applies to this suite exists
+    /// but could not be read or parsed.
+    ///
+    /// Such a file's settings are simply absent from this configuration, and
+    /// some of them are restrictions: the reviewer whose key the verified
+    /// gate requires, where the verified passphrase may come from. Carrying
+    /// on would apply the *unrestricted* defaults in their place — a typing
+    /// mistake in a config file would silently remove the reviewer
+    /// requirement and the gate would still go green. Every gate and every
+    /// signing entry point calls this first.
+    ///
+    /// # Errors
+    ///
+    /// [`EinmoError::Config`] naming the file and the reason.
+    pub fn ensure_readable(&self) -> Result<()> {
+        match &self.unreadable_config {
+            None => Ok(()),
+            Some(detail) => Err(EinmoError::Config(format!(
+                "{detail}\neinmo will not proceed with settings it could not read: this \
+                 file may hold the reviewer requirement or other restrictions, and \
+                 ignoring it would apply unrestricted defaults in their place. Fix or \
+                 remove the file"
+            ))),
+        }
+    }
+
+    /// Accept the `verified` stage's passphrase **only from the interactive
+    /// prompt** (`[signing] verified_source = "interactive"` in `einmo.toml`).
+    /// Off by default.
+    ///
+    /// When on, [`resolve_stage_key`] refuses a verified-stage passphrase
+    /// supplied by `--passphrase`, `--stdin-passphrase`, `EINMO_PASSPHRASE`,
+    /// or `einmo.toml`, and the review server refuses one sent in an execute
+    /// request. Other stages are unaffected.
+    ///
+    /// # What this is, and is not
+    ///
+    /// It is a **guard rail**. It closes the paths by which a verified
+    /// attestation gets made without anyone deciding to make it: a passphrase
+    /// left in the environment, stored in a config file, or passed along by a
+    /// script or an agent finishing a task.
+    ///
+    /// It is **not evidence that a person was present.** A process with a
+    /// terminal can answer a prompt, the resulting stamp is byte-for-byte the
+    /// same as any other, and a caller of this library can construct a
+    /// [`KeySource`] directly without going through the cascade at all.
+    /// Nothing in a signed artifact records that this setting was on.
+    #[must_use]
+    pub fn with_verified_passphrase_interactive_only(mut self, on: bool) -> Self {
+        self.verified_interactive_only = on;
+        self
+    }
+
+    /// Whether the `verified` stage's passphrase is accepted only from the
+    /// interactive prompt. See
+    /// [`with_verified_passphrase_interactive_only`](Self::with_verified_passphrase_interactive_only).
+    #[must_use]
+    pub fn verified_passphrase_interactive_only(&self) -> bool {
+        self.verified_interactive_only
     }
 
     /// The absolute path to a stage's own directory.
@@ -676,7 +745,28 @@ pub fn resolve_stage_key(
     config: &TestConfig,
     prompt: impl FnOnce() -> Result<String>,
 ) -> Result<KeySource> {
+    config.ensure_readable()?;
     if inputs.interactive {
+        return Ok(KeySource::from_passphrase(prompt()?));
+    }
+    if stage == Stage::Verified && config.verified_passphrase_interactive_only() {
+        // Refuse rather than fall through to the prompt: a caller who passed
+        // a passphrase and got a prompt instead would not learn why, and a
+        // script would hang. The message never includes the passphrase.
+        let supplied_by = if inputs.cli_passphrase.is_some() {
+            Some("--passphrase")
+        } else if inputs.stdin_passphrase.is_some() {
+            Some("--stdin-passphrase")
+        } else if inputs.env_passphrase.is_some() {
+            Some("the EINMO_PASSPHRASE environment variable")
+        } else if config.stage_passphrase(stage).is_some() {
+            Some("[signing] verified in einmo.toml")
+        } else {
+            None
+        };
+        if let Some(source) = supplied_by {
+            return Err(EinmoError::Config(refused_verified_source(source)));
+        }
         return Ok(KeySource::from_passphrase(prompt()?));
     }
     if let Some(p) = inputs.cli_passphrase {
@@ -695,6 +785,18 @@ pub fn resolve_stage_key(
     Ok(KeySource::from_passphrase(prompt()?))
 }
 
+/// The refusal shown when a verified-stage passphrase arrives from anywhere
+/// but the interactive prompt while `verified_source = "interactive"` is set.
+/// `source` names where it came from; the passphrase itself is never included.
+pub(crate) fn refused_verified_source(source: &str) -> String {
+    format!(
+        "this suite sets `[signing] verified_source = \"interactive\"`: the verified \
+         stage accepts a passphrase only from the interactive prompt, and one was \
+         supplied by {source}. A reviewer runs the promotion with --interactive \
+         and types it; an agent does not make this promotion"
+    )
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct EinmoTomlConfig {
     pub signing: SigningConfig,
@@ -709,6 +811,11 @@ pub struct SigningConfig {
     pub verified: Option<String>,
     /// Hex prefix of the human reviewer's key (Verified level, V6).
     pub reviewer_key_prefix: Option<String>,
+    /// `[signing] verified_source`: `Some(true)` for `"interactive"` (and for
+    /// any unrecognized value — it fails closed), `Some(false)` for `"any"`,
+    /// `None` when unset. See
+    /// [`TestConfig::with_verified_passphrase_interactive_only`].
+    pub verified_interactive_only: Option<bool>,
     /// The manifest collation for section-level attestation (`EIMP-1`
     /// §S.11a), by its stable identifier (e.g. `"path-bytes"`). Unset
     /// resolves to [`Collation::DEFAULT`].
@@ -726,25 +833,57 @@ pub struct SuiteConfig {
     pub parallel: Option<usize>,
 }
 
-pub fn parse_einmo_toml(work_dir: &Path) -> EinmoTomlConfig {
+/// The settings in effect for `work_dir`: the nearest `einmo.toml` above it,
+/// overlaid by the suite's own (`einmo.toml`, else `.config/einmo.toml`).
+///
+/// Also returns the first file that existed but could not be read or parsed,
+/// as `"<path>: <why>"`. Such a file contributes no settings, and that is not
+/// safe to act on — it may be the file that names the reviewer — so
+/// [`TestConfig`] records the failure and every gate and signing entry point
+/// refuses to proceed ([`TestConfig::ensure_readable`]).
+fn load_einmo_toml(work_dir: &Path) -> (EinmoTomlConfig, Option<String>) {
+    let mut unreadable = None;
+    let mut read = |path: &Path| -> Option<EinmoTomlConfig> {
+        let parsed = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|content| {
+                parse_toml_content(&content).map_err(|e| match e {
+                    EinmoError::Config(why) => why,
+                    other => other.to_string(),
+                })
+            });
+        match parsed {
+            Ok(config) => Some(config),
+            Err(why) => {
+                unreadable.get_or_insert(format!(
+                    "cannot read {}: {}",
+                    path.display(),
+                    why.trim_end()
+                ));
+                None
+            }
+        }
+    };
+
     let crate_wide = find_crate_wise_toml(work_dir)
-        .and_then(|path| std::fs::read_to_string(&path).ok())
-        .and_then(|content| parse_toml_content(&content).ok())
+        .and_then(|path| read(&path))
         .unwrap_or_default();
 
+    // The suite's own file: the first candidate that exists is the one in
+    // effect. If it cannot be read, a later candidate is NOT used in its
+    // place — that would act on a different file than the author wrote.
     let candidates = [
         work_dir.join("einmo.toml"),
         work_dir.join(".config").join("einmo.toml"),
     ];
-    for path in &candidates {
-        if path.exists()
-            && let Ok(content) = std::fs::read_to_string(path)
-            && let Ok(per_suite) = parse_toml_content(&content)
-        {
-            return merge_toml(crate_wide, per_suite);
-        }
-    }
-    crate_wide
+    let merged = match candidates.iter().find(|path| path.exists()) {
+        Some(path) => match read(path) {
+            Some(per_suite) => merge_toml(crate_wide, per_suite),
+            None => crate_wide,
+        },
+        None => crate_wide,
+    };
+    (merged, unreadable)
 }
 
 fn find_crate_wise_toml(work_dir: &Path) -> Option<PathBuf> {
@@ -771,6 +910,15 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .collation
                 .clone()
                 .or(crate_wide.signing.collation),
+            // Restriction wins: a suite's own file cannot relax a guard set
+            // above it. Otherwise the nearer file's explicit choice stands.
+            verified_interactive_only: match (
+                crate_wide.signing.verified_interactive_only,
+                per_suite.signing.verified_interactive_only,
+            ) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (above, near) => near.or(above),
+            },
             ..per_suite.signing
         },
         suite: SuiteConfig {
@@ -823,6 +971,12 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
         }
         if let Some(v) = signing.get("collation").and_then(|v| v.as_str()) {
             config.signing.collation = Some(v.to_string());
+        }
+        if let Some(v) = signing.get("verified_source") {
+            // Only the exact word "any" lifts the restriction. Anything else
+            // — a typo, a wrong type — restricts: a guard that a spelling
+            // mistake switches off is worse than no guard.
+            config.signing.verified_interactive_only = Some(v.as_str() != Some("any"));
         }
     }
 
@@ -933,6 +1087,246 @@ mod tests {
         let inputs = KeyCascadeInputs::default();
         let key = resolve_stage_key(Stage::Verified, &inputs, &c, || Ok("typed".into())).unwrap();
         assert_eq!(key.passphrase(), "typed");
+    }
+
+    // ---- EIMP-02 §S.3: the verified passphrase from the prompt only ----
+    //
+    // A GUARD RAIL, not evidence of presence: a process with a terminal can
+    // answer a prompt. What these pin is that the easy, accidental paths —
+    // a flag, a pipe, an exported variable, a line in einmo.toml — are
+    // refused loudly for the verified stage when the suite asks for that.
+
+    fn interactive_only() -> TestConfig {
+        cfg().with_verified_passphrase_interactive_only(true)
+    }
+
+    #[test]
+    fn interactive_only_is_off_by_default() {
+        assert!(!cfg().verified_passphrase_interactive_only());
+    }
+
+    #[test]
+    fn interactive_only_refuses_every_non_interactive_tier_for_verified() {
+        let c = interactive_only();
+        let tiers: [(&str, KeyCascadeInputs<'_>); 3] = [
+            (
+                "--passphrase",
+                KeyCascadeInputs {
+                    cli_passphrase: Some("secret"),
+                    ..Default::default()
+                },
+            ),
+            (
+                "--stdin-passphrase",
+                KeyCascadeInputs {
+                    stdin_passphrase: Some("secret"),
+                    ..Default::default()
+                },
+            ),
+            (
+                "EINMO_PASSPHRASE",
+                KeyCascadeInputs {
+                    env_passphrase: Some("secret"),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (tier, inputs) in tiers {
+            let err = resolve_stage_key(Stage::Verified, &inputs, &c, || {
+                panic!("{tier}: must be refused before any prompt")
+            })
+            .expect_err(tier);
+            let msg = err.to_string();
+            assert!(msg.contains(tier), "names the refused source: {msg}");
+            assert!(
+                msg.contains("verified_source"),
+                "names the setting that refused it: {msg}"
+            );
+            assert!(msg.contains("--interactive"), "says what to do: {msg}");
+            assert!(
+                !msg.contains("secret"),
+                "never echoes the passphrase: {msg}"
+            );
+        }
+    }
+
+    #[test]
+    fn interactive_only_refuses_a_passphrase_stored_in_einmo_toml() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nverified = \"stored\"\nverified_source = \"interactive\"\n",
+        )
+        .unwrap();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
+        assert!(
+            c.verified_passphrase_interactive_only(),
+            "read from einmo.toml"
+        );
+        let err = resolve_stage_key(Stage::Verified, &KeyCascadeInputs::default(), &c, || {
+            panic!("a stored passphrase must be refused, not silently replaced by a prompt")
+        })
+        .expect_err("stored passphrase");
+        let msg = err.to_string();
+        assert!(msg.contains("einmo.toml"), "{msg}");
+        assert!(
+            !msg.contains("stored"),
+            "never echoes the passphrase: {msg}"
+        );
+    }
+
+    #[test]
+    fn interactive_only_accepts_the_prompt() {
+        let c = interactive_only();
+        // No tier supplied anything: falls through to the prompt.
+        let key = resolve_stage_key(Stage::Verified, &KeyCascadeInputs::default(), &c, || {
+            Ok("typed".into())
+        })
+        .unwrap();
+        assert_eq!(key.passphrase(), "typed");
+        // --interactive forces the prompt even with other tiers present.
+        let inputs = KeyCascadeInputs {
+            env_passphrase: Some("exported"),
+            interactive: true,
+            ..Default::default()
+        };
+        let key = resolve_stage_key(Stage::Verified, &inputs, &c, || Ok("typed".into())).unwrap();
+        assert_eq!(key.passphrase(), "typed");
+    }
+
+    /// The restriction is about the human's stage. Agents promote to output
+    /// and checked non-interactively, and that must keep working.
+    #[test]
+    fn interactive_only_leaves_other_stages_alone() {
+        let c = interactive_only();
+        for stage in [Stage::Generated, Stage::Output, Stage::Checked] {
+            let inputs = KeyCascadeInputs {
+                cli_passphrase: Some("agent-key"),
+                ..Default::default()
+            };
+            let key = resolve_stage_key(stage, &inputs, &c, || panic!("no prompt")).unwrap();
+            assert_eq!(key.passphrase(), "agent-key");
+        }
+    }
+
+    #[test]
+    fn verified_source_parses_from_einmo_toml() {
+        let on = parse_toml_content("[signing]\nverified_source = \"interactive\"\n").unwrap();
+        assert_eq!(on.signing.verified_interactive_only, Some(true));
+        let off = parse_toml_content("[signing]\nverified_source = \"any\"\n").unwrap();
+        assert_eq!(off.signing.verified_interactive_only, Some(false));
+        let unset = parse_toml_content("[signing]\n").unwrap();
+        assert_eq!(unset.signing.verified_interactive_only, None);
+    }
+
+    /// A misspelt value must not quietly mean "no restriction": that would
+    /// leave a suite believing it is guarded when it is not. An unrecognized
+    /// value fails closed: it restricts, and the refusal that follows names
+    /// the setting, which is where the author will see their typo.
+    #[test]
+    fn verified_source_fails_closed_on_an_unknown_value() {
+        let typo = parse_toml_content("[signing]\nverified_source = \"interactiv\"\n").unwrap();
+        assert_eq!(typo.signing.verified_interactive_only, Some(true));
+        let wrong_type = parse_toml_content("[signing]\nverified_source = true\n").unwrap();
+        assert_eq!(wrong_type.signing.verified_interactive_only, Some(true));
+    }
+
+    // ---- an einmo.toml that cannot be read must not be ignored ----
+
+    fn suite_with_toml(content: &str) -> (tempfile::TempDir, TestConfig) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("einmo.toml"), content).unwrap();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
+        (tmp, c)
+    }
+
+    /// The defect: a syntax error anywhere in einmo.toml discarded the whole
+    /// file, so `reviewer_key_prefix` vanished and the verified gate fell
+    /// back to accepting any non-computer key — silently.
+    #[test]
+    fn a_malformed_einmo_toml_is_reported_not_ignored() {
+        // A duplicated table header: an easy mistake when appending a setting.
+        let (tmp, c) = suite_with_toml(
+            "[signing]\nreviewer_key_prefix = \"abcd\"\n\n[signing]\nverified_source = \"interactive\"\n",
+        );
+        let err = c.ensure_readable().expect_err("malformed toml");
+        let msg = err.to_string();
+        assert!(
+            msg.contains(&tmp.path().join("einmo.toml").display().to_string()),
+            "names the file: {msg}"
+        );
+        assert!(msg.contains("will not proceed"), "{msg}");
+    }
+
+    #[test]
+    fn a_readable_or_absent_einmo_toml_is_fine() {
+        let (_tmp, c) = suite_with_toml("[signing]\nreviewer_key_prefix = \"abcd\"\n");
+        c.ensure_readable().unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        TestConfig::new(empty.path(), crate::einmo_suite::ValidationLevel::Output)
+            .ensure_readable()
+            .unwrap();
+    }
+
+    /// No key is resolved — for any stage — under a config that could not be
+    /// read: the file may have said where that key is allowed to come from.
+    #[test]
+    fn no_key_is_resolved_under_an_unreadable_config() {
+        let (_tmp, c) = suite_with_toml("[signing\nverified_source = \"interactive\"\n");
+        for stage in [Stage::Checked, Stage::Verified] {
+            let inputs = KeyCascadeInputs {
+                cli_passphrase: Some("secret"),
+                ..Default::default()
+            };
+            let err = resolve_stage_key(stage, &inputs, &c, || panic!("no prompt"))
+                .expect_err("unreadable config");
+            assert!(err.to_string().contains("will not proceed"));
+        }
+    }
+
+    /// A broken suite file is not papered over by `.config/einmo.toml`.
+    #[test]
+    fn a_broken_suite_file_does_not_fall_back_to_another_candidate() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("einmo.toml"), "not = [valid").unwrap();
+        std::fs::create_dir(tmp.path().join(".config")).unwrap();
+        std::fs::write(
+            tmp.path().join(".config/einmo.toml"),
+            "[signing]\nreviewer_key_prefix = \"abcd\"\n",
+        )
+        .unwrap();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
+        assert!(c.ensure_readable().is_err());
+    }
+
+    /// A suite's own einmo.toml cannot relax a restriction set above it.
+    #[test]
+    fn verified_source_restriction_wins_when_merging() {
+        let on = || parse_toml_content("[signing]\nverified_source = \"interactive\"\n").unwrap();
+        let off = || parse_toml_content("[signing]\nverified_source = \"any\"\n").unwrap();
+        let unset = EinmoTomlConfig::default;
+        assert_eq!(
+            merge_toml(on(), off()).signing.verified_interactive_only,
+            Some(true)
+        );
+        assert_eq!(
+            merge_toml(off(), on()).signing.verified_interactive_only,
+            Some(true)
+        );
+        assert_eq!(
+            merge_toml(unset(), on()).signing.verified_interactive_only,
+            Some(true)
+        );
+        assert_eq!(
+            merge_toml(off(), unset()).signing.verified_interactive_only,
+            Some(false)
+        );
+        assert_eq!(
+            merge_toml(unset(), unset())
+                .signing
+                .verified_interactive_only,
+            None
+        );
     }
 
     #[test]

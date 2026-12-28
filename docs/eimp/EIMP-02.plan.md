@@ -16,6 +16,11 @@ signed format.
 
 ## Phase 1 — Interim: restrict the verified passphrase source (no format change)
 
+> **Note (2026-12-28):** the opt-in form of this phase already exists on
+> `jia`, built ahead of this plan — see `EIMP-02.md` §S.3. No box below is
+> checked on that account: when this plan begins, verify each against the
+> code rather than assuming. The default (the STOP below) is undecided.
+
 Implements `EIMP-02.md` §S.3. Impact: configuration and CLI behavior
 (§Impact Overview, Integration); no migration unless the default changes.
 
@@ -117,6 +122,11 @@ Implements `EIMP-02.md` §S.6.
 - [ ] Update `docs/eimp/INDEX.md`
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Noted under Phase 1 that the opt-in setting already exists on
+`jia`; no checkbox changed.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
