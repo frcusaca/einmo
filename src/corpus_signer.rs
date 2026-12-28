@@ -640,6 +640,71 @@ mod tests {
         tmp
     }
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// The digest covers the manifest header — which stage, which parameter
+    /// set, which collation, and every file's NAME — not only file bytes.
+    /// The exact header bytes are pinned: every seal ever made depends on
+    /// them.
+    #[test]
+    fn the_manifest_header_is_pinned_byte_for_byte() {
+        let tmp = suite_with_output(&[("a.foo.einmo", b"A"), ("b/c.foo.einmo", b"B")]);
+        let signer = CorpusSigner::new(tmp.path(), Collation::DEFAULT);
+        let field = |text: &str| {
+            let mut out = (text.len() as u32).to_le_bytes().to_vec();
+            out.extend_from_slice(text.as_bytes());
+            out
+        };
+        let mut expected = Vec::new();
+        expected.extend(field("output"));
+        expected.extend(field("slh_dsa_sha2_256s"));
+        expected.extend(field("path-bytes"));
+        expected.extend(2u32.to_le_bytes());
+        expected.extend(field("a.foo"));
+        expected.extend(field("b/c.foo"));
+        assert_eq!(
+            signer.manifest(Stage::Output).unwrap().header_bytes(),
+            expected
+        );
+    }
+
+    /// Renaming an artifact changes the digest even though no file's bytes,
+    /// and no ordering, changed.
+    #[test]
+    fn renaming_an_artifact_changes_the_digest() {
+        let tmp = suite_with_output(&[("a.foo.einmo", b"same bytes")]);
+        let signer = CorpusSigner::new(tmp.path(), Collation::DEFAULT);
+        let before = signer.digest(Stage::Output).unwrap();
+        let output = tmp.path().join("output");
+        fs::rename(output.join("a.foo.einmo"), output.join("renamed.foo.einmo")).unwrap();
+        let after = signer.digest(Stage::Output).unwrap();
+        assert_ne!(before.as_bytes(), after.as_bytes());
+    }
+
+    /// The same files under another stage's name are a different digest: a
+    /// seal of one stage says nothing about another.
+    #[test]
+    fn the_same_files_in_another_stage_have_another_digest() {
+        let tmp = suite_with_output(&[("a.foo.einmo", b"same bytes")]);
+        write_artifact(&tmp.path().join("checked"), "a.foo.einmo", b"same bytes");
+        let signer = CorpusSigner::new(tmp.path(), Collation::DEFAULT);
+        assert_ne!(
+            signer.digest(Stage::Output).unwrap().as_bytes(),
+            signer.digest(Stage::Checked).unwrap().as_bytes()
+        );
+    }
+
+    /// A seal records the collation it was made under.
+    #[test]
+    fn a_seal_records_its_collation() {
+        let tmp = suite_with_output(&[("a.foo.einmo", b"A")]);
+        let signer = CorpusSigner::new(tmp.path(), Collation::DEFAULT);
+        let sig = signer
+            .sign(Stage::Output, &KeySource::from_passphrase("sealer"))
+            .unwrap();
+        assert_eq!(sig.collation_id(), "path-bytes");
+    }
+
     // ---- manifest determinism ----
 
     #[test]

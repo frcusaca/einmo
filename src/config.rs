@@ -1963,6 +1963,64 @@ mod tests {
         assert!(dirs.validate().is_ok());
     }
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// A stage or flagged-sink directory name that is not a plain name is
+    /// refused before any directory is created — `..` would otherwise put a
+    /// stage outside the suite.
+    #[test]
+    fn a_stage_directory_name_that_is_not_a_plain_name_is_refused() {
+        for bad in ["..", "a/b", "", "with space"] {
+            let dirs = StageDirs {
+                verified: bad.into(),
+                ..StageDirs::default()
+            };
+            assert!(dirs.validate().is_err(), "verified = {bad:?}");
+            let dirs = StageDirs {
+                flagged: bad.into(),
+                ..StageDirs::default()
+            };
+            assert!(dirs.validate().is_err(), "flagged = {bad:?}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Output);
+        config.stages.output = "..".into();
+        assert!(config.ensure_stage_dirs().is_err());
+        assert!(!tmp.path().join("generated").exists(), "nothing created");
+    }
+
+    /// The defaults a generated artifact is made under: UTF-8, and the
+    /// configured role held by the well-known computer key (empty
+    /// passphrase).
+    #[test]
+    fn the_default_encoding_and_configured_key_are_pinned() {
+        let config = TestConfig::new(
+            tempfile::tempdir().unwrap().path(),
+            crate::einmo_suite::ValidationLevel::Output,
+        );
+        assert_eq!(config.encoding(), "utf-8");
+        assert_eq!(config.configured_passphrase(), "");
+    }
+
+    /// Zero and one both mean "run in the calling thread"; more means that
+    /// many workers.
+    #[test]
+    fn parallel_is_none_for_zero_or_one_thread() {
+        if std::env::var_os("EINMO_PARALLEL").is_some() {
+            return; // the environment overrides the setting under test
+        }
+        let config = || {
+            TestConfig::new(
+                tempfile::tempdir().unwrap().path(),
+                crate::einmo_suite::ValidationLevel::Output,
+            )
+        };
+        assert_eq!(config().with_parallel(Some(0)).parallel(), None);
+        assert_eq!(config().with_parallel(Some(1)).parallel(), None);
+        assert_eq!(config().with_parallel(Some(2)).parallel(), Some(2));
+        assert_eq!(config().with_parallel(Some(7)).parallel(), Some(7));
+    }
+
     /// `ensure_stage_dirs` creates all four, not the three it used to.
     ///
     /// Deliberately asserts only the stage directories. A first draft of this
