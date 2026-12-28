@@ -1143,6 +1143,32 @@ emergent rather than enforced — see "The Three-Role Key Model" above.
 Stage *directory names* are not configurable from `einmo.toml`; only the keys
 are.
 
+#### Choosing the reviewer's passphrase
+
+A reviewer's key is derived from their passphrase alone, with a salt that is
+the same for every einmo user and is published in the source. The public half
+of that key is written into every artifact the reviewer signs. So anyone who
+holds one signed artifact can test passphrase guesses against it offline —
+no access to the reviewer or the repository's host is needed — and **a
+guessed passphrase signs as the reviewer**.
+
+Measured on one core, a guess costs about 47 ms, roughly twenty a second:
+
+| Passphrase | Average work to find it |
+|---|---|
+| One of the million most common passwords | about 7 core-hours |
+| 6 random lowercase letters | about 3 core-months |
+| 8 random lowercase letters | about 160 core-years |
+| 4 unrelated words chosen at random from a 7,776-word list | about 3 million core-years |
+| 6 such words | out of reach |
+
+Use several unrelated words chosen at random, not a phrase you would think
+of. `einmo promote checked to verified` and `einmo seal <suite> verified`
+print a warning for a passphrase under 16 characters; it is advisory, and
+length alone does not make a predictable passphrase safe. A per-reviewer salt
+or a hardware-held key would remove the offline guessing altogether; both
+change the signed format and are proposed in `docs/eimp/EIMP-02.md`.
+
 #### How long a key prefix must be
 
 `reviewer_key_prefix`, `section_signer_prefix` and `checker_key_prefixes` are
@@ -1991,6 +2017,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (13)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Choosing the reviewer's passphrase": a reviewer's
+passphrase can be guessed offline from any signed artifact, with measured
+costs, and the new advisory warning for short passphrases.
 
 **Date**: 2026-12-28 (12)
 **Updated By**: Claude Code (Fable 5.2)

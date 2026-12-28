@@ -629,7 +629,19 @@ fn resolve_promotion_key(to: Stage, args: &PromoteArgs, config: &TestConfig) -> 
         interactive: args.interactive,
         env_passphrase: env_pass.as_deref(),
     };
-    resolve_stage_key(to, &inputs, config, prompt_tty)
+    let key = resolve_stage_key(to, &inputs, config, prompt_tty)?;
+    warn_if_guessable(to, &key);
+    Ok(key)
+}
+
+/// Warn on stderr when the key about to sign for a person — the verified
+/// stage's — comes from a passphrase short enough to be guessed. Advisory.
+fn warn_if_guessable(stage: Stage, key: &KeySource) {
+    if stage == Stage::Verified
+        && let Some(warning) = crate::config::passphrase_guessability(key.passphrase())
+    {
+        eprintln!("einmo: warning: {warning}");
+    }
 }
 
 fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
@@ -1314,6 +1326,7 @@ fn cmd_seal(args: SealArgs) -> Result<ExitCode> {
         env_passphrase: env_pass.as_deref(),
     };
     let key = resolve_stage_key(stage, &inputs, &config, prompt_tty)?;
+    warn_if_guessable(stage, &key);
     let signer = crate::CorpusSigner::for_suite(&config)?;
     let artifacts = signer.manifest(stage)?.ids().len();
     let sig = signer.sign(stage, &key)?;

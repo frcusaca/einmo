@@ -148,6 +148,35 @@ pub fn key_prefix_weakness(prefix: &str) -> Option<String> {
     None
 }
 
+/// Below this many characters, [`passphrase_guessability`] warns.
+pub const SHORT_PASSPHRASE_CHARS: usize = 16;
+
+/// A warning for a passphrase short enough to be found by guessing, or
+/// `None`. Advisory: einmo does not refuse a passphrase on this ground.
+///
+/// Why it matters: a key's public half is written into every artifact it
+/// signs, and einmo derives keys with a fixed, published salt. Anyone
+/// holding an artifact can therefore test passphrase guesses against that
+/// key offline, with no further access — about twenty guesses a second per
+/// processor core — and a guessed passphrase signs as its owner. A list of a
+/// million common passwords is exhausted in a few core-hours.
+///
+/// Length is a crude measure. A long but predictable passphrase passes this
+/// check and is still guessable; several unrelated words chosen at random
+/// are what actually resist it.
+#[must_use]
+pub fn passphrase_guessability(passphrase: &str) -> Option<String> {
+    let chars = passphrase.chars().count();
+    (chars > 0 && chars < SHORT_PASSPHRASE_CHARS).then(|| {
+        format!(
+            "this passphrase has {chars} character(s). The key it derives is published in \
+             every artifact it signs, and anyone holding one can test guesses against it \
+             offline; a guessed passphrase signs as you. Prefer several unrelated random \
+             words ({SHORT_PASSPHRASE_CHARS} characters or more)"
+        )
+    })
+}
+
 /// A test-suite configuration.
 ///
 /// Constructed via [`TestConfig::new`] / [`TestConfig::default_for`] and refined
@@ -1363,6 +1392,23 @@ mod tests {
             let key = resolve_stage_key(stage, &inputs, &c, || panic!("no prompt")).unwrap();
             assert_eq!(key.passphrase(), "agent-key");
         }
+    }
+
+    /// Advisory, and silent about the empty passphrase: that is the computer
+    /// key, which the verified gate rejects on its own terms.
+    #[test]
+    fn a_short_passphrase_draws_a_warning_and_a_long_one_does_not() {
+        let warning = passphrase_guessability("hunter2").unwrap();
+        assert!(warning.contains("7 character(s)"), "{warning}");
+        assert!(warning.contains("offline"), "{warning}");
+        assert!(!warning.contains("hunter2"), "never echo the passphrase");
+        assert!(passphrase_guessability("fifteen chars..").is_some());
+        assert!(passphrase_guessability("sixteen chars...").is_none());
+        assert!(passphrase_guessability("correct horse battery staple").is_none());
+        assert!(passphrase_guessability("").is_none());
+        // Counted in characters, not bytes.
+        assert!(passphrase_guessability("ééééééééééééééé").is_some());
+        assert!(passphrase_guessability("éééééééééééééééé").is_none());
     }
 
     #[test]

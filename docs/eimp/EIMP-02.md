@@ -394,6 +394,17 @@ buys nothing.
 
 ## Last Updated
 
+**Date**: 2026-12-28 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Note only — measured a weakness this EIMP's hardware-held key
+would remove: because key derivation uses a fixed, published salt and the
+public key is in every artifact, a reviewer's passphrase can be guessed
+offline at about 47 ms per guess per core (a million common passwords in
+about 7 core-hours). `jia` now documents this and warns on short passphrases;
+see evidence ledger D29. A per-reviewer salt would be a smaller, separate
+remedy and is a protocol change for the maintainer to decide. No status
+change.
+
 **Date**: 2026-12-28 (2)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: §S.3 — recorded that the interim source restriction is
