@@ -1291,6 +1291,82 @@ mod tests {
 
     // ---- flag() / retract() ----
 
+    /// Whatever a flag's reason says, the flagged artifact reads back: its
+    /// signed content verifies and the reason is there, word for word. A
+    /// reason is text from a reviewer or an agent — it may hold newlines,
+    /// something shaped like a stamp, or the words `# flagged:`.
+    #[test]
+    fn a_flagged_artifact_reads_back_whatever_the_reason_says() {
+        let forged = "{\"key\":\"stage:verified\",\"pubkey\":\"00\",\"signs\":\"prior-bytes\",\
+                      \"signature\":\"00\",\"produced_by\":\"x\",\"timestamp\":\"t\"}";
+        let two_lines = format!("first line\n{forged}");
+        for reason in [
+            "",
+            "plain",
+            "two\nlines",
+            two_lines.as_str(),
+            "# flagged: a flag within a flag",
+            "ends with a newline\n",
+            "\n\nstarts with blank lines",
+            "tab\tand\r\ncarriage return",
+        ] {
+            let storage = InMemoryStorage::new();
+            let case_id = id("a.foo");
+            let original = signed_bytes("a.foo", "5", "");
+            storage
+                .write(&case_id, ArtifactLocation::Stage(Stage::Output), &original)
+                .unwrap();
+            let case = EinmoCase::new(case_id, &storage);
+            case.flag(Stage::Output, reason)
+                .unwrap_or_else(|e| panic!("{reason:?}: {e}"));
+            let flagged = case
+                .read(ArtifactLocation::Flagged(Stage::Output))
+                .unwrap_or_else(|e| panic!("{reason:?} wrote a file that cannot be read: {e}"))
+                .unwrap();
+            let before = crate::format::EinmoFile::parse(&original).unwrap();
+            assert_eq!(flagged.sections(), before.sections(), "{reason:?}");
+            assert_eq!(
+                flagged.stamps().entries().len(),
+                before.stamps().entries().len(),
+                "{reason:?}: the reason must not become a stamp"
+            );
+            let advisory = flagged.advisory().unwrap();
+            assert!(
+                advisory.starts_with(&format!("# flagged: {reason}")),
+                "{reason:?} came back as {advisory:?}"
+            );
+        }
+    }
+
+    /// A reason containing the section separator cannot be written so that
+    /// it reads back. It is refused, and the artifact stays where it was.
+    #[test]
+    fn a_flag_reason_containing_the_separator_is_refused_and_nothing_moves() {
+        let storage = InMemoryStorage::new();
+        let case_id = id("a.foo");
+        storage
+            .write(
+                &case_id,
+                ArtifactLocation::Stage(Stage::Output),
+                &signed_bytes("a.foo", "5", ""),
+            )
+            .unwrap();
+        let case = EinmoCase::new(case_id, &storage);
+        let reason = format!("see {DEFAULT_SEPARATOR}here");
+        let error = case.flag(Stage::Output, &reason).unwrap_err().to_string();
+        assert!(error.contains("separator"), "{error}");
+        assert!(
+            case.read(ArtifactLocation::Stage(Stage::Output))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            case.read(ArtifactLocation::Flagged(Stage::Output))
+                .unwrap()
+                .is_none()
+        );
+    }
+
     #[test]
     fn flag_moves_the_artifact_into_the_origin_stages_own_sink() {
         let storage = InMemoryStorage::new();

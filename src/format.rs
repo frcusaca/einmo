@@ -518,6 +518,18 @@ impl EinmoFile {
             }
         }
 
+        // The advisory follows the STAMPS section, and the reader finds
+        // that section by the LAST separator: one inside the advisory would
+        // move it, and the file would not read back.
+        if self
+            .advisory
+            .as_ref()
+            .is_some_and(|advisory| advisory.contains(&self.separator))
+        {
+            return Err(EinmoError::SeparatorCollision {
+                section: "advisory (a flag's reason must not contain the section separator)".into(),
+            });
+        }
         let mut out = self.signed_prefix();
         out.extend_from_slice(self.stamps.serialize().as_bytes());
         if let Some(advisory) = &self.advisory {
