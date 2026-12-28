@@ -1,0 +1,215 @@
+# EIMP 91 Workfile — Evidence for the Protocol Decision Gate
+
+Supporting material for `EIMP-91.md` §S.9 items 2, 3, 4 and 7. It is
+**evidence for a decision, not a decision**, and nothing here is einmo code:
+the prototype below was built in a scratch directory outside the repository,
+and einmo's `Cargo.toml` is unchanged.
+
+## What was measured (2026-12-28)
+
+A scratch program signs a 4 096-byte message with ML-DSA-65 using two
+independent Rust implementations, then builds the Ed25519 + ML-DSA-65
+composite as `EIMP-91.md` §S.4 describes it.
+
+| Question | Result |
+|---|---|
+| Do `fips204` 0.5.2 and RustCrypto `ml-dsa` 0.1.3 derive the same ML-DSA-65 public key from the same 32-byte seed? | **Yes**, byte-identical |
+| Do their deterministic signatures over the same message and context agree? | **Yes**, byte-identical |
+| Does each verify the other's signature? | **Yes**, both directions |
+| Does the composite verify, and fail if either half is corrupted? | Verifies; fails with one bit flipped in the ML-DSA half; fails with one bit flipped in the Ed25519 half |
+
+Two independently written implementations agreeing bit for bit is the same
+kind of assurance the golden vectors on `jia` have for Argon2id and Ed25519.
+It means a golden vector for the new suite can be cross-checked the same
+way, and that einmo would not be locked to one library.
+
+**Sizes**, from `fips204`'s constants and the composite as built:
+
+| | Public key | Signature | On the wire, per stamp |
+|---|---|---|---|
+| Ed25519 (today) | 32 B | 64 B | ~0.3 KB |
+| ML-DSA-65 | 1 952 B | 3 309 B | — |
+| ML-DSA-87 | 2 592 B | 4 627 B | — |
+| Composite ML-DSA-65 + Ed25519 | 1 984 B | 3 373 B | ~7.3 KB (base64) |
+
+A five-stamp envelope grows from about 1.5 KB of stamps to about 36 KB. The
+committed `zweimomo` fixtures hold 160 stamps across 32 artifacts; if every
+one were remade under the composite they would grow by about 1.1 MB. Under
+`EIMP-91.md` §S.5 only re-attested stamps are added, so the real growth is
+whatever is re-attested. This confirms the estimate in
+`EIMP-91.md` §Impact Overview and the ML-DSA rows of its §S.4 table; the
+SLH-DSA row there is still unverified.
+
+**Time**, per operation, optimized build, on a shared 48-core machine under
+unrelated load (load average about 18) — indicative only:
+
+| Operation | Time |
+|---|---|
+| Ed25519 sign | 0.06 ms |
+| ML-DSA-65 key generation from seed | 0.5 ms |
+| ML-DSA-65 sign | 2.3 ms |
+| ML-DSA-65 verify | 0.4 ms |
+| Composite sign | 2.8 ms |
+| Composite verify | 0.45 ms |
+
+Against the ~1.8 s Argon2id derivation einmo performs once per promotion
+batch, none of this is noticeable: a 200-artifact promotion adds about half a
+second, and verifying 1 000 stamps adds about half a second.
+
+## Candidate libraries
+
+Read from crates.io and each crate's own README on 2026-12-28. Download
+counts and dates are as reported then.
+
+| Crate | Version | Last release | What its README says about itself |
+|---|---|---|---|
+| `fips204` (integritychain) | 0.5.2 | 2026-12-20 | Pure Rust, `no_std`, no `unsafe`; key generation and signing do not branch on secret data within an attempt, with the number of rejection-loop attempts varying; ships constant-time statistical measurements and a fuzzing harness. **No statement that it has been independently audited was found.** Dependencies: `sha3`, `zeroize`, `rand_core`. |
+| `ml-dsa` (RustCrypto) | 0.1.3 | 2026-12-09 | Pure Rust. States plainly: "has never been independently audited! USE AT YOUR OWN RISK!" |
+| `libcrux-ml-dsa` (Cryspen) | 0.0.13 | 2026-12-09 | Not examined. Listed because the libcrux project is known for formally verified code; whether that covers this crate at this version must be checked before relying on it. |
+| `pqcrypto-mldsa` | 0.1.2 | 2025-08-05 | Not examined; wraps C code, which einmo has so far avoided. |
+
+Observations for the gate, not recommendations made on its behalf:
+
+- `fips204` is by the same author as `fips205`, which einmo already depends
+  on for the stage section signature. Choosing it adds no new supplier.
+- **Neither examined crate claims an independent audit.** That is a material
+  fact for item 8 (independent cryptographic review), and it strengthens the
+  case for the hybrid: the Ed25519 half is the hedge against exactly this.
+- Because the two agree bit for bit, einmo could use one in production and
+  the other in a test that cross-checks it — a cheap, continuous check
+  against a regression in either.
+- einmo pins `fips205` at 0.4; 0.5.0 was released 2026-10-23. **Checked
+  2026-12-28 in a second scratch program:** 0.5.0, given einmo's exact
+  derivation (Argon2id with the pinned parameters and the corpus-signer salt,
+  then the three SHA-256 expansions), produces the same SLH-DSA public key as
+  the golden vector on `jia`. So existing `.section.sig` keys would survive
+  the upgrade. The upgrade itself is not a version bump only: 0.5.0 renames
+  `keygen_with_seeds` to `keygen_from_seed` and renames the feature
+  `slh_dsa_sha2_256s` to `slh-dsa-sha2-256s`. It was not applied; signing and
+  verification under 0.5.0 were not compared, only key generation.
+
+## What this does not show
+
+- **Conformance to RFC 10073.** The message representative was written from
+  a summary of the RFC's first part. The RFC's test vectors were not run. An
+  implementation must be checked against them before any stamp is made.
+- **Conformance to FIPS 204.** Two libraries agreeing shows they implement
+  the same thing, and both say that thing is FIPS 204. Neither was run
+  against NIST's own test vectors here.
+- **Side-channel behavior** of either library on any real machine.
+- **Timing on other hardware**, or on a quiet machine.
+
+## The prototype
+
+Kept here because the scratch directory it ran in does not persist.
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "pqproto"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+fips204 = "0.5.2"
+ml-dsa = "0.1.3"
+ed25519-dalek = "2"
+sha2 = "0.10"
+[profile.dev]
+opt-level = 3
+```
+
+`src/main.rs`:
+
+```rust
+//! Scratch evidence for EIMP-91's protocol gate. NOT einmo code.
+use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
+use fips204::ml_dsa_65;
+use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+use ml_dsa::{ExpandedSigningKey, MlDsa65, Seed};
+use sha2::{Digest, Sha512};
+use std::time::Instant;
+
+const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
+const LABEL: &[u8] = b"COMPSIG-MLDSA65-Ed25519-SHA512";
+
+/// RFC 10073 message representative, as summarized from the RFC's first part.
+fn m_prime(ctx: &[u8], msg: &[u8]) -> Vec<u8> {
+    let mut m = Vec::new();
+    m.extend_from_slice(PREFIX);
+    m.extend_from_slice(LABEL);
+    m.push(u8::try_from(ctx.len()).unwrap());
+    m.extend_from_slice(ctx);
+    m.extend_from_slice(&Sha512::digest(msg));
+    m
+}
+
+fn time<T>(n: u32, mut f: impl FnMut() -> T) -> (T, f64) {
+    let t = Instant::now();
+    let mut last = f();
+    for _ in 1..n { last = f(); }
+    (last, t.elapsed().as_secs_f64() * 1e3 / f64::from(n))
+}
+
+fn main() {
+    let seed = [7u8; 32];
+    let msg = vec![0xabu8; 4096]; // a typical envelope body
+    let ctx = b"einmo:stamp:v2";
+
+    // --- cross-implementation agreement on ML-DSA-65 ---
+    let ((pk, sk), t_kg) = time(20, || ml_dsa_65::KG::keygen_from_seed(&seed));
+    let pk_bytes = pk.clone().into_bytes();
+    let esk = ExpandedSigningKey::<MlDsa65>::from_seed(&Seed::from(seed));
+    let vk2 = esk.verifying_key();
+    println!("keygen agree (fips204 vs RustCrypto ml-dsa): {}", pk_bytes[..] == vk2.encode()[..]);
+
+    let (sig, t_sign) = time(50, || sk.try_sign_with_seed(&[0u8; 32], &msg, ctx).unwrap());
+    let sig2 = esk.sign_deterministic(&msg, ctx).unwrap();
+    println!("deterministic signatures byte-identical across crates: {}", sig[..] == sig2.encode()[..]);
+    println!("fips204 sig verifies under ml-dsa: {}",
+        vk2.verify_with_context(&msg, ctx, &ml_dsa::Signature::<MlDsa65>::decode(&sig.into()).unwrap()));
+    let mut s2 = [0u8; ml_dsa_65::SIG_LEN]; s2.copy_from_slice(&sig2.encode());
+    println!("ml-dsa sig verifies under fips204: {}", pk.verify(&msg, &s2, ctx));
+    let (_, t_ver) = time(200, || pk.verify(&msg, &sig, ctx));
+
+    // --- the composite, shape and cost ---
+    let ed = SigningKey::from_bytes(&[9u8; 32]);
+    let (comp, t_comp) = time(50, || {
+        let mp = m_prime(ctx, &msg);
+        let a = sk.try_sign_with_seed(&[0u8; 32], &mp, LABEL).unwrap();
+        let b = ed.sign(&mp).to_bytes();
+        let mut out = a.to_vec(); out.extend_from_slice(&b); out
+    });
+    let (ok, t_cver) = time(200, || {
+        let mp = m_prime(ctx, &msg);
+        let (a, b) = comp.split_at(ml_dsa_65::SIG_LEN);
+        pk.verify(&mp, a.try_into().unwrap(), LABEL)
+            && ed.verifying_key().verify(&mp, &ed25519_dalek::Signature::from_slice(b).unwrap()).is_ok()
+    });
+    // AND semantics: corrupt each half.
+    let bad = |i: usize| { let mut c = comp.clone(); c[i] ^= 1; let mp = m_prime(ctx, &msg);
+        let (a, b) = c.split_at(ml_dsa_65::SIG_LEN);
+        pk.verify(&mp, a.try_into().unwrap(), LABEL)
+            && ed.verifying_key().verify(&mp, &ed25519_dalek::Signature::from_slice(b).unwrap()).is_ok() };
+    println!("composite verifies: {ok}; with PQ half corrupted: {}; with classical half corrupted: {}", bad(10), bad(ml_dsa_65::SIG_LEN + 5));
+
+    let b64 = |n: usize| n.div_ceil(3) * 4;
+    let pk_len = ml_dsa_65::PK_LEN + 32; let sig_len = comp.len();
+    println!("sizes: composite pk {pk_len} B (b64 {}), sig {sig_len} B (b64 {}); ed25519 pk 32 (hex 64), sig 64 (b64 88)", b64(pk_len), b64(sig_len));
+    println!("per stamp on the wire ~{} B vs ~{} B today; five stamps ~{} KB vs ~{} KB",
+        b64(pk_len) + b64(sig_len) + 150, 64 + 88 + 150, (b64(pk_len) + b64(sig_len) + 150) * 5 / 1024, (64 + 88 + 150) * 5 / 1024);
+    println!("ms: mldsa65 keygen {t_kg:.3}, sign {t_sign:.3}, verify {t_ver:.3}; composite sign {t_comp:.3}, verify {t_cver:.3}");
+    let (_, t_ed) = time(200, || ed.sign(&msg));
+    println!("ms: ed25519 sign {t_ed:.4}");
+}
+```
+
+## Last Updated
+
+**Date**: 2026-12-28
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Initial evidence: cross-implementation agreement on ML-DSA-65,
+measured composite sizes and timings, and a survey of candidate crates with
+what each says about audits.

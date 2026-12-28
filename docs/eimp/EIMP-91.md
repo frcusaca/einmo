@@ -495,6 +495,9 @@ published format has users.
   (public keys), D14 (section signature not consumed).
 - `EIMP-5` — Merkle corpus signing; the section signature's future shape.
 - `EIMP-1` §S.11 — the existing SLH-DSA section signature.
+- `EIMP-91.workfile.gate-evidence.md` — measured sizes and timings, two
+  ML-DSA implementations agreeing bit for bit, and a survey of candidate
+  crates, gathered for the §S.9 gate.
 - Code: `src/signature.rs` (`Stamp`, `StampWire`, `StageKeypair`, the pinned
   Argon2id constants), `src/corpus_signer.rs` (`PARAM_SET_ID`,
   `derive_slh_keypair`), `src/case.rs` (`PromoteOutcome::CoSigned`).
@@ -512,7 +515,9 @@ published format has users.
     issues to be corrected in a future revision.
 - External. **Not verified against a primary document** — from secondary
   coverage or the author's knowledge; re-check at §S.9:
-  - the ML-DSA and SLH-DSA key and signature sizes in §S.4's table;
+  - the SLH-DSA sizes in §S.4's table (the ML-DSA sizes are confirmed
+    against an implementation's constants in
+    `EIMP-91.workfile.gate-evidence.md`, not against FIPS 204 itself);
   - FIPS 205 (SLH-DSA) final August 2024; FIPS 206 (FN-DSA) still a draft and
     not proposed here;
   - CNSA 2.0's parameter requirements; RFC 9106 (Argon2);
@@ -520,6 +525,11 @@ published format has users.
     8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (5)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Linked the new gate-evidence workfile (prototype measurements
+and candidate-crate survey).
 
 **Date**: 2026-12-28 (4)
 **Updated By**: Claude Code (Fable 5.2)
