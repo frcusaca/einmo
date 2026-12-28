@@ -88,14 +88,41 @@ Observations for the gate, not recommendations made on its behalf:
   `slh_dsa_sha2_256s` to `slh-dsa-sha2-256s`. It was not applied; signing and
   verification under 0.5.0 were not compared, only key generation.
 
+## NIST test vectors (2026-12-28, later the same day)
+
+NIST publishes sample vectors for its validation program (ACVP) in the
+`usnistgov/ACVP-Server` repository, under
+`gen-val/json-files/ML-DSA-{keyGen,sigGen,sigVer}-FIPS204/internalProjection.json`.
+A scratch harness ran every ML-DSA-65 vector on the external, pure interface
+— the one a composite signature uses — against both libraries:
+
+| Vectors | Count | `fips204` 0.5.2 | `ml-dsa` 0.1.3 |
+|---|---|---|---|
+| keyGen: seed to keys | 25 | public and private key byte-exact, 25 of 25 | public key byte-exact, 25 of 25 |
+| sigGen, deterministic | 15 | signature byte-exact, 15 of 15 | accepts NIST's signature, 15 of 15 |
+| sigGen, hedged (given randomness) | 15 | signature byte-exact, 15 of 15 | accepts NIST's signature, 15 of 15 |
+| sigVer (12 of the 15 must be rejected) | 15 | same verdict as NIST, 15 of 15 | same verdict as NIST, 15 of 15 |
+
+For `ml-dsa`, signature generation was checked only indirectly: it accepts
+NIST's signatures, and the earlier measurement showed its deterministic
+signatures are byte-identical to `fips204`'s, which are byte-exact here.
+Its private-key encoding was not compared.
+
+The files were fetched from the repository's `master` branch; the first 16
+hex digits of their SHA-256 were `d4f2771fcb883f8c` (keyGen),
+`ba88872cab864233` (sigGen), `4854f7925098fab1` (sigVer). The harness was
+scratch code and is not in this repository; an implementation under this
+EIMP should carry these vectors as its own tests.
+
 ## What this does not show
 
 - **Conformance to RFC 10073.** The message representative was written from
   a summary of the RFC's first part. The RFC's test vectors were not run. An
   implementation must be checked against them before any stamp is made.
-- **Conformance to FIPS 204.** Two libraries agreeing shows they implement
-  the same thing, and both say that thing is FIPS 204. Neither was run
-  against NIST's own test vectors here.
+- **Full conformance to FIPS 204.** Both libraries now pass the NIST
+  vectors listed under "NIST test vectors" below, for ML-DSA-65 on the
+  external pure interface only. The pre-hash, internal, and external-mu
+  groups were not run, and passing sample vectors is not a validation.
 - **Side-channel behavior** of either library on any real machine.
 - **Timing on other hardware**, or on a quiet machine.
 
@@ -207,6 +234,12 @@ fn main() {
 ```
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §"NIST test vectors": both candidate libraries pass every
+ML-DSA-65 external-pure ACVP sample vector (70 in all). Narrowed the
+corresponding limit to what is still unchecked.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
