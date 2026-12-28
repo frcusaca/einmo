@@ -840,6 +840,20 @@ The previously flagged file is not overwritten -- both coexist, each with its
 own advisory line recording when and why it was flagged. This preserves the
 history of set-aside files.
 
+**File names and options.** Options may come before or after the file
+names (`einmo flag <suite> checked case.einmo --reason "why"`). A file name
+that is not a case of the suite — no input and no artifact of that name —
+stops `flag`, `retract` and `promote` with an error and nothing done.
+
+**Resolving a flag.** A flagged artifact fails every gate until it is
+removed — that is its whole job — and nothing removes it automatically:
+re-promoting the case puts a fresh artifact back in the stage and leaves the
+flagged copy where it is. `einmo show <stage>/flagged/<file>` prints the
+reason. When it has been dealt with, delete the flagged file (for instance
+`git rm`); it is a set-aside copy, and no stage's signatures depend on it.
+There is no einmo command for this yet. `einmo verify --flag-is-not-failure`
+keeps the warning but lets the gate pass.
+
 ## Development
 
 For setup instructions, `just` recipes, the toolchain pin rationale, and
@@ -2121,6 +2135,16 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (24)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Flagging" — options after file names; unknown file names are
+errors.
+
+**Date**: 2026-12-28 (23)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Flagging" gains "Resolving a flag": how a flag is removed, and
+that no command does it yet.
 
 **Date**: 2026-12-28 (22)
 **Updated By**: Claude Code (Fable 5.2)

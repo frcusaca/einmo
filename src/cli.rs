@@ -144,7 +144,7 @@ struct RetractArgs {
     /// never left attesting to bytes that no longer exist (`EIMP-01` §S.6).
     stage: String,
     /// Specific `.einmo` files to retract. Use `-` to read paths from stdin.
-    #[arg(num_args = 0.., trailing_var_arg = true)]
+    #[arg(num_args = 0..)]
     files: Vec<PathBuf>,
     /// Restrict to inputs matching this glob.
     #[arg(long)]
@@ -164,7 +164,7 @@ struct FlagArgs {
     /// The stage to flag from.
     stage: String,
     /// Specific `.einmo` files to act on. Use `-` to read paths from stdin.
-    #[arg(num_args = 0.., trailing_var_arg = true)]
+    #[arg(num_args = 0..)]
     files: Vec<PathBuf>,
     /// Restrict to inputs matching this glob.
     #[arg(long)]
@@ -189,7 +189,7 @@ struct CompareArgs {
     /// The suite work directory.
     work_dir: PathBuf,
     /// Specific `.einmo` files to act on. Use `-` to read paths from stdin.
-    #[arg(num_args = 0.., trailing_var_arg = true)]
+    #[arg(num_args = 0..)]
     files: Vec<PathBuf>,
     /// Require COMMENTS to match too.
     #[arg(long)]
@@ -250,7 +250,7 @@ struct VerifyArgs {
     #[arg(long)]
     all: bool,
     /// Specific `.einmo` files to act on. Use `-` to read paths from stdin.
-    #[arg(num_args = 0.., trailing_var_arg = true)]
+    #[arg(num_args = 0..)]
     files: Vec<PathBuf>,
     /// Maximum recursion depth for directory walks.
     #[arg(long)]
@@ -526,22 +526,47 @@ fn files_ref(files: &[PathBuf]) -> Option<&[PathBuf]> {
 /// A path that fails id validation is silently dropped — matching
 /// `transitions.rs`'s prior behavior of silently producing nothing for a
 /// bogus/nonexistent path rather than erroring.
-fn files_ref_to_ids(files: &[PathBuf], config: &TestConfig) -> Option<Vec<EinmoId>> {
+///
+/// # Errors
+/// A name that is not a case of this suite is an error, never ignored: a
+/// mistyped file would otherwise make `flag`, `retract` or `promote` report
+/// success having done nothing.
+fn files_ref_to_ids(files: &[PathBuf], config: &TestConfig) -> Result<Option<Vec<EinmoId>>> {
     if files.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let mut ids: Vec<EinmoId> = files
-        .iter()
-        .map(|p| crate::transitions::normalize_file_path(p, config))
-        .filter_map(|mirror_rel| {
-            let s = mirror_rel.to_string_lossy();
-            let stripped = s.strip_suffix(".einmo").unwrap_or(&s);
-            EinmoId::from_input_rel(Path::new(stripped)).ok()
-        })
-        .collect();
+    let mut ids: Vec<EinmoId> = Vec::new();
+    for given in files {
+        let mirror_rel = crate::transitions::normalize_file_path(given, config);
+        let s = mirror_rel.to_string_lossy();
+        let stripped = s.strip_suffix(".einmo").unwrap_or(&s);
+        let known = EinmoId::from_input_rel(Path::new(stripped))
+            .ok()
+            .filter(|id| {
+                config.input_path().join(id.as_str()).exists()
+                    || Stage::ALL.iter().any(|&stage| {
+                        id.to_stage_path(config.work_dir(), stage).exists()
+                            || config
+                                .flagged_dir(stage)
+                                .join(crate::stage::mirror_input_path(Path::new(id.as_str())))
+                                .exists()
+                    })
+            });
+        match known {
+            Some(id) => ids.push(id),
+            None => {
+                return Err(EinmoError::Config(format!(
+                    "`{}` is not a case of this suite: no input and no artifact of that name. \
+                     Nothing was done. (Options go before the file names or after them, \
+                     spelled `--name value`.)",
+                    given.display()
+                )));
+            }
+        }
+    }
     ids.sort();
     ids.dedup();
-    Some(ids)
+    Ok(Some(ids))
 }
 
 /// Split promote's positional arguments into `(from, to, work_dir, files)`.
@@ -586,7 +611,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     }
     let key = resolve_promotion_key(to, &args, &config)?;
     let files = resolve_files(positional_files)?;
-    let ids = files_ref_to_ids(&files, &config);
+    let ids = files_ref_to_ids(&files, &config)?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
 
@@ -652,7 +677,7 @@ fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
         config = config.with_walk_depth_limit(limit);
     }
     let files = resolve_files(args.files)?;
-    let ids = files_ref_to_ids(&files, &config);
+    let ids = files_ref_to_ids(&files, &config)?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.flag(stage, &args.reason, args.filter.as_deref(), ids.as_deref())?;
     if args.json {
@@ -670,7 +695,7 @@ fn cmd_retract(args: RetractArgs) -> Result<ExitCode> {
         config = config.with_walk_depth_limit(limit);
     }
     let files = resolve_files(args.files)?;
-    let ids = files_ref_to_ids(&files, &config);
+    let ids = files_ref_to_ids(&files, &config)?;
     let suite = EinmoSuite::scan(EinmoDirectory::new(config), None)?;
     let report = suite.retract(stage, args.filter.as_deref(), ids.as_deref())?;
     if args.json {
@@ -965,6 +990,14 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
         for f in &flagged {
             eprintln!("  {} ({} stage)", f.rel_path.display(), f.stage);
         }
+        // A flag is meant to be resolved and removed (`EIMP-1` §S.3), and
+        // re-promoting the case does not remove it. Say how, or the gate
+        // stays red with no next step.
+        eprintln!(
+            "      → a flag stays until someone removes it. `einmo show <stage>/flagged/<file>` \
+             prints why it was raised; once that is dealt with, delete the flagged file (it is \
+             a set-aside copy, not the stage's artifact)"
+        );
     }
     debug_assert_eq!(
         verdict.passed(),
@@ -1809,6 +1842,50 @@ mod tests {
         )
         .unwrap();
         assert!(cmp.differing.is_empty(), "{:?}", cmp.differing);
+    }
+
+    /// An option written after the file names is an option. It used to be
+    /// taken as another file name — and a file name matching nothing was
+    /// ignored — so `einmo flag … case.einmo --reason "why"` flagged the
+    /// case with no reason recorded.
+    #[test]
+    fn an_option_after_the_file_names_is_still_an_option() {
+        let cli = Cli::try_parse_from([
+            "einmo", "flag", "/tmp/s", "checked", "a.einmo", "--reason", "why",
+        ])
+        .unwrap();
+        let Command::Flag(args) = cli.command else {
+            panic!("flag");
+        };
+        assert_eq!(args.reason, "why");
+        assert_eq!(args.files, [PathBuf::from("a.einmo")]);
+
+        let cli =
+            Cli::try_parse_from(["einmo", "retract", "/tmp/s", "checked", "a.einmo", "--json"])
+                .unwrap();
+        let Command::Retract(args) = cli.command else {
+            panic!("retract");
+        };
+        assert!(args.json);
+        assert_eq!(args.files, [PathBuf::from("a.einmo")]);
+    }
+
+    /// A file name that is not a case of the suite stops the command.
+    #[test]
+    fn a_file_name_that_matches_no_case_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("input")).unwrap();
+        std::fs::write(tmp.path().join("input").join("a.foo"), "x").unwrap();
+        let config = TestConfig::new(tmp.path(), ValidationLevel::Output);
+        let ok = files_ref_to_ids(&[PathBuf::from("a.foo.einmo")], &config).unwrap();
+        assert_eq!(ok.unwrap().len(), 1);
+        for bad in ["typo.foo.einmo", "../../etc/passwd", "--reason"] {
+            let error = files_ref_to_ids(&[PathBuf::from(bad)], &config)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("is not a case of this suite"), "{error}");
+        }
+        assert!(files_ref_to_ids(&[], &config).unwrap().is_none());
     }
 
     // ---- compare --diff: showing the reviewer what changed ----
