@@ -694,12 +694,27 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     require_named_at(ids.as_deref(), from, &config, "promote")?;
     note_live_review(&work_dir, "Promoting");
     let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
+    let mut shown = None;
     if to == Stage::Verified {
         // Before any passphrase is asked for: what the signature will cover.
         let preview = suite.promotion_preview(from, to, args.filter.as_deref(), ids.as_deref())?;
         eprint!("{}", attestation_preview(&work_dir, from, &preview));
+        shown = Some(previewed_bytes(&config, from, to, &preview));
     }
     let key = resolve_promotion_key(to, &args, &config, stdin_passphrase)?;
+    if let Some(shown) = shown {
+        // Typing a passphrase takes time. What is signed must be what was
+        // listed before it was typed.
+        let preview = suite.promotion_preview(from, to, args.filter.as_deref(), ids.as_deref())?;
+        let changed = changed_since(&shown, &previewed_bytes(&config, from, to, &preview));
+        if !changed.is_empty() {
+            return Err(EinmoError::Config(format!(
+                "the suite changed while the passphrase was being entered — no longer as \
+                 listed: {}. Nothing was signed; run the promotion again",
+                changed.join(", ")
+            )));
+        }
+    }
     let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
 
     // Warn on any non-human verified attestation and print passphrase score if available.
@@ -726,6 +741,41 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
         println!("promoted {} file(s) {from} to {to}", report.promoted.len());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The bytes behind a preview: for each case, the hash of its source
+/// artifact and of what the destination holds (`None` when a file is absent
+/// or unreadable).
+type PreviewedBytes = Vec<(String, Option<String>, Option<String>)>;
+
+fn previewed_bytes(
+    config: &TestConfig,
+    from: Stage,
+    to: Stage,
+    preview: &[(EinmoId, crate::PromotionEffect, crate::Status)],
+) -> PreviewedBytes {
+    let hash = |id: &EinmoId, stage: Stage| {
+        let rel = crate::stage::mirror_input_path(Path::new(id.as_str()));
+        sha256_file(&config.stage_dir(stage).join(rel)).ok()
+    };
+    preview
+        .iter()
+        .map(|(id, _, _)| (id.as_str().to_string(), hash(id, from), hash(id, to)))
+        .collect()
+}
+
+/// The cases that differ between two readings of the same promotion —
+/// changed bytes, or a case in one reading and not the other.
+fn changed_since(before: &PreviewedBytes, after: &PreviewedBytes) -> Vec<String> {
+    let mut changed: Vec<String> = before
+        .iter()
+        .filter(|row| !after.contains(row))
+        .chain(after.iter().filter(|row| !before.contains(row)))
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    changed.sort();
+    changed.dedup();
+    changed
 }
 
 /// What a reviewer is told before signing for `verified`: how many cases,
@@ -2628,6 +2678,56 @@ mod tests {
         };
         let error = killed.evaluate("x").unwrap_err();
         assert!(error.contains("killed by signal 9"), "{error}");
+    }
+
+    /// What is signed must be what was listed: a source rewritten, a
+    /// destination that appeared, or a case added or removed between the
+    /// listing and the signature is named.
+    #[test]
+    fn a_suite_that_changed_since_the_preview_is_noticed() {
+        let row = |id: &str, source: &str, destination: Option<&str>| {
+            (
+                id.to_string(),
+                Some(source.to_string()),
+                destination.map(str::to_string),
+            )
+        };
+        let before = vec![row("a.foo", "h1", None), row("b.foo", "h2", Some("d2"))];
+        assert!(changed_since(&before, &before.clone()).is_empty());
+
+        let source_rewritten = vec![
+            row("a.foo", "CHANGED", None),
+            row("b.foo", "h2", Some("d2")),
+        ];
+        assert_eq!(changed_since(&before, &source_rewritten), ["a.foo"]);
+
+        let destination_appeared = vec![
+            row("a.foo", "h1", Some("new")),
+            row("b.foo", "h2", Some("d2")),
+        ];
+        assert_eq!(changed_since(&before, &destination_appeared), ["a.foo"]);
+
+        let case_added = vec![
+            row("a.foo", "h1", None),
+            row("b.foo", "h2", Some("d2")),
+            row("c.foo", "h3", None),
+        ];
+        assert_eq!(changed_since(&before, &case_added), ["c.foo"]);
+        assert_eq!(changed_since(&case_added, &before), ["c.foo"]);
+
+        // And the hashes are of the files as they are on disk.
+        let tmp = tempfile::tempdir().unwrap();
+        let config = TestConfig::new(tmp.path(), ValidationLevel::Verified);
+        std::fs::create_dir_all(config.stage_dir(Stage::Checked)).unwrap();
+        let artifact = config.stage_dir(Stage::Checked).join("a.foo.einmo");
+        std::fs::write(&artifact, "one").unwrap();
+        let id = EinmoId::from_input_rel(Path::new("a.foo")).unwrap();
+        let preview = [(id, crate::PromotionEffect::New, crate::Status::Normal)];
+        let first = previewed_bytes(&config, Stage::Checked, Stage::Verified, &preview);
+        assert!(first[0].1.is_some() && first[0].2.is_none(), "{first:?}");
+        std::fs::write(&artifact, "two").unwrap();
+        let second = previewed_bytes(&config, Stage::Checked, Stage::Verified, &preview);
+        assert_eq!(changed_since(&first, &second), ["a.foo"]);
     }
 
     // ---- compare --diff: showing the reviewer what changed ----

@@ -332,6 +332,10 @@ sign one unknowingly. The same information is available to a program as
 In a review session the plan carries the same list as `evaluator_errors`
 (`EinmoReview::error_promotions`), and the review page shows it.
 
+What is signed is what was listed. If any listed file changes while the
+passphrase is being typed — or a case appears or goes — nothing is signed
+and the cases are named.
+
 `promote`, `flag` and `retract` also print a note when a review session is
 live on the suite they are about to change.
 
@@ -2287,6 +2291,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (48)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Signing for `verified` says first what it will sign" — a
+suite that changes during the prompt.
 
 **Date**: 2026-12-28 (47)
 **Updated By**: Claude Code (Fable 5.2)
