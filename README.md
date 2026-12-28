@@ -189,6 +189,26 @@ Two further boundaries:
   or evaluator identity, CI or release approval, or crash durability. A system
   that consumes einmo's evidence states and enforces its own policy for those.
 
+### An artifact written by a newer einmo
+
+The first line of every artifact declares its format version (`#einmo 1 …`).
+When einmo meets a version higher than it reads, it refuses the artifact —
+it cannot vouch for what it cannot read, so the gate fails — but it says
+*newer*, never *tampered*:
+
+```text
+[checked] checked/case.einmo: written in format version 2, newer than this
+einmo reads (version 1) — it cannot be checked by this build
+    → upgrade einmo, then run this gate again. Do NOT regenerate or re-promote
+```
+
+`einmo list` shows the stage as `NEWER-FORMAT`. This matters for any future
+change of signature algorithm: a team upgrades its einmo binaries one machine
+at a time, and an older binary must never advise replacing an artifact that a
+newer one signed. Only the header's number is read to decide this; a damaged
+artifact, or one claiming an older or unparseable version, is reported as
+before.
+
 ### Sealing the verified stage (post-quantum)
 
 Every per-artifact stamp is an Ed25519 signature, which a sufficiently
@@ -1945,6 +1965,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (10)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"An artifact written by a newer einmo": such an artifact
+now fails the gate as *newer* with the remedy "upgrade einmo", instead of as
+tampered with the remedy "regenerate".
 
 **Date**: 2026-12-28 (9)
 **Updated By**: Claude Code (Fable 5.2)

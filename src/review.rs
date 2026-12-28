@@ -1371,6 +1371,34 @@ mod tests {
         ctx
     }
 
+    /// The worklist distinguishes an artifact a newer einmo wrote from a
+    /// damaged one: neither reads as clean, but only one is "tampered".
+    #[test]
+    fn the_worklist_names_a_newer_format_artifact_as_newer_not_tampered() {
+        let tmp = seeded_suite();
+        let status_of = |name: &str| {
+            EinmoReview::open(tmp.path())
+                .items()
+                .unwrap()
+                .into_iter()
+                .find(|item| item.id.as_str() == name)
+                .unwrap()
+                .stages
+                .into_iter()
+                .find(|(stage, _)| *stage == Stage::Output)
+                .and_then(|(_, status)| status)
+        };
+        let newer = tmp.path().join("output").join("a.foo.einmo");
+        let text = std::fs::read_to_string(&newer).unwrap();
+        std::fs::write(&newer, text.replacen("#einmo 1 ", "#einmo 2 ", 1)).unwrap();
+        let damaged = tmp.path().join("output").join("b.foo.einmo");
+        let text = std::fs::read_to_string(&damaged).unwrap();
+        std::fs::write(&damaged, text.replacen("2+2", "2+3", 1)).unwrap();
+
+        assert_eq!(status_of("a.foo").as_deref(), Some("NEWER-FORMAT"));
+        assert_eq!(status_of("b.foo").as_deref(), Some("TAMPERED"));
+    }
+
     // ---- what the reviewer was actually shown ----
 
     fn id_of(name: &str) -> EinmoId {

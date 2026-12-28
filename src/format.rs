@@ -28,8 +28,27 @@
 use crate::error::{EinmoError, Result};
 use crate::signature::{StageKeypair, StampCheck, Stamps};
 
-/// The envelope format version emitted by this build.
-const FORMAT_VERSION: u32 = 1;
+/// The envelope format version emitted by this build, and the only one it
+/// reads.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// The format version an artifact's header **declares**, if its first line
+/// is an `#einmo <number> …` header at all. Reads the header only: it says
+/// nothing about whether the artifact is well-formed or its signatures
+/// valid.
+///
+/// Used to tell an artifact written by a newer einmo — which this build
+/// cannot read and must not call tampered — from a damaged one.
+#[must_use]
+pub fn declared_format_version(bytes: &[u8]) -> Option<u32> {
+    let first_line = bytes.split(|&byte| byte == b'\n').next()?;
+    let header = std::str::from_utf8(first_line).ok()?;
+    let mut parts = header.split_whitespace();
+    if parts.next()? != "#einmo" {
+        return None;
+    }
+    parts.next()?.parse().ok()
+}
 
 /// The default section separator: `①` (U+2460) followed by LF.
 pub(crate) const DEFAULT_SEPARATOR: &str = "①\n";
@@ -544,6 +563,14 @@ fn parse_header(header: &str) -> Result<(String, String)> {
         .next()
         .ok_or_else(|| EinmoError::Parse("header missing version".into()))?;
     if version != FORMAT_VERSION.to_string() {
+        // A higher number is not damage: a newer einmo wrote this. Say so,
+        // so nobody "repairs" it by regenerating.
+        if version.parse::<u32>().is_ok_and(|v| v > FORMAT_VERSION) {
+            return Err(EinmoError::Parse(format!(
+                "written in format version {version}, which is newer than this einmo reads \
+                 (version {FORMAT_VERSION}): upgrade einmo to read it"
+            )));
+        }
         return Err(EinmoError::Parse(format!(
             "unsupported format version {version:?}"
         )));
@@ -824,6 +851,41 @@ mod tests {
         assert!(EinmoFile::parse(b"no newline at all").is_err());
         assert!(EinmoFile::parse(b"#wrong 1 encoding=utf-8 separator=X\nbody").is_err());
         assert!(EinmoFile::parse(b"#einmo 9 encoding=utf-8 separator=X\nbody").is_err());
+    }
+
+    /// An artifact from a newer einmo is refused, but as *newer* — never in
+    /// words that would also describe damage.
+    #[test]
+    fn a_newer_format_version_is_named_as_newer() {
+        let error = EinmoFile::parse(b"#einmo 2 encoding=utf-8 separator=X\nbody")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("newer than this einmo reads"), "{error}");
+        assert!(error.contains("upgrade einmo"), "{error}");
+        // An older or nonsensical version is not "newer".
+        for header in [
+            "#einmo 0 encoding=utf-8 separator=X\nb",
+            "#einmo x encoding=utf-8 separator=X\nb",
+        ] {
+            let error = EinmoFile::parse(header.as_bytes()).unwrap_err().to_string();
+            assert!(!error.contains("newer"), "{error}");
+        }
+    }
+
+    #[test]
+    fn declared_format_version_reads_only_the_header() {
+        assert_eq!(
+            declared_format_version(b"#einmo 1 encoding=utf-8\nrest"),
+            Some(1)
+        );
+        assert_eq!(
+            declared_format_version(b"#einmo 37 anything at all"),
+            Some(37)
+        );
+        assert_eq!(declared_format_version(b"#einmo two\n"), None);
+        assert_eq!(declared_format_version(b"#other 2\n"), None);
+        assert_eq!(declared_format_version(b""), None);
+        assert_eq!(declared_format_version(&[0xff, 0xfe, b'\n']), None);
     }
 
     #[test]

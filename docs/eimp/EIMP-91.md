@@ -541,6 +541,15 @@ published format has users.
 
 ## Last Updated
 
+**Date**: 2026-12-28 (8)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Note only — a prerequisite of any upgrade path is now on `jia`:
+a version-1 einmo that meets a higher format version reports
+`written-by-newer-einmo` ("upgrade einmo; do NOT regenerate") rather than a
+bad signature. Before this, the first version-2 artifact would have been
+reported as tampered by every binary not yet upgraded. No format or status
+change.
+
 **Date**: 2026-12-28 (7)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: §Open Questions — recorded that an opt-in required seal over

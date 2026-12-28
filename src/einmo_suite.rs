@@ -324,6 +324,16 @@ pub enum Problem {
     /// applies in any position and beside any co-signer, and needs no
     /// configured reviewer to detect. `pubkey` is the offending key.
     PubliclyKnownKeyAttested { path: PathBuf, pubkey: String },
+    /// The artifact's header declares a format version newer than this
+    /// einmo reads. It is **not** known to be damaged: this build cannot
+    /// judge it either way, so the gate fails, and the remedy is to upgrade
+    /// einmo — never to regenerate the artifact.
+    WrittenByNewerEinmo {
+        stage: Stage,
+        path: PathBuf,
+        found: u32,
+        supported: u32,
+    },
     /// Checker keys are configured
     /// ([`TestConfig::with_required_checker_keys`]) and this `checked/`
     /// artifact has no `stage:checked` stamp from one of them. `found` lists
@@ -362,6 +372,7 @@ impl Problem {
             Problem::RightMissingEntirely { .. } => "right-missing-entirely",
             Problem::SectionDifference { .. } => "section-difference",
             Problem::SignatureDoesNotVerify { .. } => "signature-does-not-verify",
+            Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
@@ -385,6 +396,7 @@ impl Problem {
             | Problem::EmptySuite
             | Problem::ArtifactUnsound { .. } => ValidationLevel::Output,
             Problem::OrphanedStageArtifact { stage, .. }
+            | Problem::WrittenByNewerEinmo { stage, .. }
             | Problem::SignatureDoesNotVerify { stage, .. } => match stage {
                 Stage::Verified => ValidationLevel::Verified,
                 Stage::Checked => ValidationLevel::Checked,
@@ -431,6 +443,7 @@ impl Problem {
             | Problem::RightMissingEntirely { path, .. }
             | Problem::SectionDifference { path, .. }
             | Problem::SignatureDoesNotVerify { path, .. }
+            | Problem::WrittenByNewerEinmo { path, .. }
             | Problem::SignedByUnexpectedKey { path, .. }
             | Problem::MissingVerifiedAttestation { path }
             | Problem::MissingExpectedReviewer { path, .. }
@@ -469,6 +482,11 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::WrittenByNewerEinmo { .. } => {
+                "upgrade einmo, then run this gate again. Do NOT regenerate or re-promote: \
+                 the artifact is not known to be damaged, and replacing it would discard \
+                 whatever its newer signatures attest"
             }
             Problem::SignedByUnexpectedKey { .. } => "re-sign with the reviewer's key",
             Problem::MissingVerifiedAttestation { .. } => {
@@ -559,6 +577,18 @@ impl std::fmt::Display for Problem {
             } => write!(
                 f,
                 "{}/{}: signature invalid: {detail}",
+                stage.dir_name(),
+                path.display()
+            ),
+            Problem::WrittenByNewerEinmo {
+                stage,
+                path,
+                found,
+                supported,
+            } => write!(
+                f,
+                "{}/{}: written in format version {found}, newer than this einmo reads \
+                 (version {supported}) — it cannot be checked by this build",
                 stage.dir_name(),
                 path.display()
             ),
@@ -997,6 +1027,21 @@ impl EinmoTestRunner {
         // the link that broke (`EIMP-01` §S.4).
         for entry in cmp.tampered {
             for stage in entry.stages {
+                // Refused because a newer einmo wrote it? That is not
+                // tampering, and must not be reported in tampering's words.
+                let newer = std::fs::read(self.config.stage_dir(stage).join(&entry.rel_path))
+                    .ok()
+                    .and_then(|bytes| crate::format::declared_format_version(&bytes))
+                    .filter(|&found| found > crate::format::FORMAT_VERSION);
+                if let Some(found) = newer {
+                    out.push(Problem::WrittenByNewerEinmo {
+                        stage,
+                        path: entry.rel_path.clone(),
+                        found,
+                        supported: crate::format::FORMAT_VERSION,
+                    });
+                    continue;
+                }
                 out.push(Problem::SignatureDoesNotVerify {
                     stage,
                     path: entry.rel_path.clone(),
@@ -2232,6 +2277,72 @@ mod tests {
         promote_generated_to_output(&config);
         promote_with(&config, Stage::Output, Stage::Checked, "checker");
         (tmp, config)
+    }
+
+    // ---- the upgrade path: an artifact from a newer einmo ----
+
+    /// Rewrite an artifact's header to declare `version`, as a future einmo
+    /// would write it. (Its signatures no longer matter: this build cannot
+    /// read the envelope at all.)
+    fn declare_format_version(path: &Path, version: u32) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let rest = text.strip_prefix("#einmo 1 ").expect("a version-1 header");
+        std::fs::write(path, format!("#einmo {version} {rest}")).unwrap();
+    }
+
+    /// The gate must fail — this build cannot vouch for what it cannot read —
+    /// but it must say "newer", and must never advise regenerating.
+    #[test]
+    fn an_artifact_from_a_newer_einmo_fails_the_gate_as_newer_not_as_tampered() {
+        let (_tmp, config) = checked_case();
+        declare_format_version(&config.stage_dir(Stage::Checked).join("a.foo.einmo"), 2);
+
+        let problems = checked_problems(&config);
+        assert_eq!(kinds(&problems), ["written-by-newer-einmo"]);
+        assert_eq!(problems[0].level(), ValidationLevel::Checked);
+        let text = format!("{} {}", problems[0], problems[0].remedy());
+        assert!(text.contains("checked/a.foo.einmo"), "{text}");
+        assert!(text.contains("version 2"), "{text}");
+        assert!(text.contains("upgrade einmo"), "{text}");
+        assert!(text.contains("Do NOT regenerate"), "{text}");
+        assert!(!text.contains("tampered"), "{text}");
+    }
+
+    /// The left side of a link is named as itself.
+    #[test]
+    fn a_newer_artifact_on_the_left_of_a_link_names_its_own_stage() {
+        let (_tmp, config) = checked_case();
+        declare_format_version(&config.stage_dir(Stage::Output).join("a.foo.einmo"), 3);
+        let problems = checked_problems(&config);
+        assert!(
+            problems.iter().any(|p| matches!(
+                p,
+                Problem::WrittenByNewerEinmo {
+                    stage: Stage::Output,
+                    found: 3,
+                    ..
+                }
+            )),
+            "{problems:?}"
+        );
+    }
+
+    /// Damage is still damage: a real corruption keeps its own report.
+    #[test]
+    fn a_damaged_artifact_is_still_reported_as_a_bad_signature() {
+        let (_tmp, config) = checked_case();
+        let path = config.stage_dir(Stage::Checked).join("a.foo.einmo");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replacen("5", "6", 1)).unwrap();
+        assert!(kinds(&checked_problems(&config)).contains(&"signature-does-not-verify"));
+
+        // ...and so is a header claiming an OLDER or nonsensical version.
+        let (_tmp, config) = checked_case();
+        declare_format_version(&config.stage_dir(Stage::Checked).join("a.foo.einmo"), 0);
+        assert_eq!(
+            kinds(&checked_problems(&config)),
+            ["signature-does-not-verify"]
+        );
     }
 
     // ---- opt-in: who vouched at the checked stage ----

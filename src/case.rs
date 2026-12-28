@@ -172,7 +172,8 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
     /// The per-stage presence/status facts `TestRow`/`scan_tests` compute
     /// today — same shape, still needed for `einmo list`'s existing
     /// display. `(stage, status-string-if-present)`, `"TAMPERED"` if
-    /// present but verify-on-inspect fails.
+    /// present but verify-on-inspect fails — or `"NEWER-FORMAT"` if it
+    /// fails because a newer einmo wrote the artifact.
     ///
     /// # Errors
     /// Propagates any [`EinmoStorage`] I/O failure.
@@ -182,7 +183,16 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
             let status = match self.read_stage_for_agreement(stage)? {
                 StageRead::Absent => None,
                 StageRead::Present(file) => Some(file.metadata().status.to_string()),
-                StageRead::Tampered => Some("TAMPERED".to_string()),
+                // Unreadable is not always damaged: an artifact written by a
+                // newer einmo is refused too, and must not be called tampered.
+                StageRead::Tampered => {
+                    let newer = self
+                        .storage
+                        .read(&self.id, ArtifactLocation::Stage(stage))?
+                        .and_then(|bytes| crate::format::declared_format_version(&bytes))
+                        .is_some_and(|found| found > crate::format::FORMAT_VERSION);
+                    Some(if newer { "NEWER-FORMAT" } else { "TAMPERED" }.to_string())
+                }
             };
             out.push((stage, status));
         }
