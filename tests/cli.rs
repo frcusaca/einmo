@@ -1102,6 +1102,66 @@ fn stopping_einmo_under_a_time_limit_stops_the_evaluator_too() {
     }
 }
 
+/// An input may itself be called `something.einmo`. Named on the command
+/// line it is that case -- unless the name is also the artifact file of
+/// another case, which is the reading taken, with a note saying so.
+#[test]
+fn an_input_named_like_an_artifact_can_still_be_named() {
+    let suite = Suite::new();
+    suite.write_input("y.einmo", "three\n");
+    suite.write_input("a.txt.einmo", "four\n");
+    suite.generate();
+
+    // No case `y`: `y.einmo` is the case of that name.
+    let ran = suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "y.einmo",
+        "--passphrase",
+        "",
+    ]);
+    assert!(ran.out.contains("promoted 1 file(s)"), "{}", ran.out);
+    assert!(suite.path().join("output/y.einmo.einmo").exists());
+    assert!(!ran.err.contains("note:"), "{}", ran.err);
+
+    // Both `a.txt` and `a.txt.einmo` are cases: the artifact reading wins,
+    // and says so.
+    let ran = suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "a.txt.einmo",
+        "--passphrase",
+        "",
+    ]);
+    assert!(suite.path().join("output/a.txt.einmo").exists());
+    assert!(!suite.path().join("output/a.txt.einmo.einmo").exists());
+    assert!(
+        ran.err
+            .contains("taken as the artifact of the case `a.txt`")
+            && ran.err.contains("name it `a.txt.einmo.einmo`"),
+        "{}",
+        ran.err
+    );
+    let ran = suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "a.txt.einmo.einmo",
+        "--passphrase",
+        "",
+    ]);
+    assert!(suite.path().join("output/a.txt.einmo.einmo").exists());
+    assert!(!ran.err.contains("note:"), "{}", ran.err);
+}
+
 /// `list` says which cases are flagged and what each flag says: a flag is
 /// someone's message about the case, and a listing that leaves it out
 /// hides the one thing waiting for an answer. An escape sequence in the

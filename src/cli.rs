@@ -551,10 +551,8 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
     {
         let mirror_rel = crate::transitions::normalize_file_path(given, config);
         let s = mirror_rel.to_string_lossy();
-        let stripped = s.strip_suffix(".einmo").unwrap_or(&s);
-        let known = EinmoId::from_input_rel(Path::new(stripped))
-            .ok()
-            .filter(|id| {
+        let case_named = |name: &str| {
+            EinmoId::from_input_rel(Path::new(name)).ok().filter(|id| {
                 config.input_path().join(id.as_str()).exists()
                     || Stage::ALL.iter().any(|&stage| {
                         id.to_stage_path(config.work_dir(), stage).exists()
@@ -563,7 +561,26 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
                                 .join(crate::stage::mirror_input_path(Path::new(id.as_str())))
                                 .exists()
                     })
-            });
+            })
+        };
+        // A name ending in `.einmo` is first read as an artifact's file
+        // name (`a.txt.einmo` is the case `a.txt`). But an input may itself
+        // be called `y.einmo`: if there is no case `y`, the name as given
+        // is the case. When both exist the artifact reading wins, and the
+        // user is told which case was taken and how to name the other.
+        let known = match s.strip_suffix(".einmo") {
+            None => case_named(&s),
+            Some(stripped) => match (case_named(stripped), case_named(&s)) {
+                (Some(by_artifact_name), Some(_)) => {
+                    eprintln!(
+                        "einmo: note: `{s}` is taken as the artifact of the case `{stripped}`. \
+                         There is also a case `{s}`: name it `{s}.einmo`."
+                    );
+                    Some(by_artifact_name)
+                }
+                (by_artifact_name, as_given) => by_artifact_name.or(as_given),
+            },
+        };
         known.ok_or_else(|| {
             EinmoError::Config(format!(
                 "`{}` is not a case of this suite: no input and no artifact of that name. \

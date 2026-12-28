@@ -303,6 +303,12 @@ legal file-name character there, but einmo writes a case's name with `/`
 so that it means the same case on Windows; the file would be generated
 under one name and looked for under another.
 
+An input may itself be called `y.einmo`. On the command line a name ending
+in `.einmo` is read first as an artifact's file name (`a.txt.einmo` is the
+case `a.txt`); if there is no such case, the name as given is the case.
+When both exist the artifact reading is taken and einmo says so, and the
+other case is named with the suffix doubled (`a.txt.einmo.einmo`).
+
 ### A setting einmo does not know is an error
 
 `einmo.toml` has two sections, `[signing]` and `[suite]`. A section or key
@@ -2357,6 +2363,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (56)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Naming a case whose input is itself called `*.einmo`.
 
 **Date**: 2026-12-28 (55)
 **Updated By**: Claude Code (Fable 5.2)
