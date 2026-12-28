@@ -355,6 +355,12 @@ pub enum Problem {
     /// text after the stamps that no signature covers. Einmo writes one
     /// only into a `flagged/` sink; here, anyone could have added it.
     UnsignedTextInStage { stage: Stage, path: PathBuf },
+    /// An artifact sits in a stage it was never signed at: every stamp it
+    /// carries verifies, and none is that stage's. Copying an earlier
+    /// stage's artifact forward produces exactly this — two stages that
+    /// match, with whoever signs at the later one skipped. (`verified/` has
+    /// its own, older report: [`Problem::MissingVerifiedAttestation`].)
+    MissingStageStamp { stage: Stage, path: PathBuf },
     /// A suite name is required ([`TestConfig::with_required_suite_name`])
     /// and this artifact was signed for a suite of another name: it was
     /// brought in from elsewhere, or made before the suite was named.
@@ -422,6 +428,7 @@ impl Problem {
             Problem::FiledUnderAnotherName { .. } => "filed-under-another-name",
             Problem::SignedForAnotherSuite { .. } => "signed-for-another-suite",
             Problem::UnsignedTextInStage { .. } => "unsigned-text-in-stage",
+            Problem::MissingStageStamp { .. } => "missing-stage-stamp",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
@@ -470,6 +477,7 @@ impl Problem {
             },
             Problem::FiledUnderAnotherName { stage, .. }
             | Problem::UnsignedTextInStage { stage, .. }
+            | Problem::MissingStageStamp { stage, .. }
             | Problem::SignedForAnotherSuite { stage, .. } => match stage {
                 Stage::Verified => ValidationLevel::Verified,
                 Stage::Checked => ValidationLevel::Checked,
@@ -515,6 +523,7 @@ impl Problem {
             | Problem::FiledUnderAnotherName { path, .. }
             | Problem::SignedForAnotherSuite { path, .. }
             | Problem::UnsignedTextInStage { path, .. }
+            | Problem::MissingStageStamp { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -548,6 +557,10 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::MissingStageStamp { .. } => {
+                "it was copied here, not promoted: delete it and promote the earlier stage's \
+                 artifact, so someone signs for this stage"
             }
             Problem::UnsignedTextInStage { .. } => {
                 "nobody signed that text: restore the artifact from version control, or \
@@ -671,6 +684,13 @@ impl std::fmt::Display for Problem {
                 "{}/{}: signature invalid: {detail}",
                 stage.dir_name(),
                 path.display()
+            ),
+            Problem::MissingStageStamp { stage, path } => write!(
+                f,
+                "{}/{}: carries no {} stamp — nothing was signed at this stage",
+                stage.dir_name(),
+                path.display(),
+                stage.stamp_key()
             ),
             Problem::UnsignedTextInStage { stage, path } => write!(
                 f,
@@ -1234,6 +1254,19 @@ impl EinmoTestRunner {
             let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
                 continue; // reported by the stage-pair check
             };
+            // `verified/` reports this itself, with what a reviewer must do.
+            if stage != Stage::Verified
+                && !file
+                    .stamps()
+                    .entries()
+                    .iter()
+                    .any(|stamp| stamp.key() == stage.stamp_key())
+            {
+                out.push(Problem::MissingStageStamp {
+                    stage,
+                    path: rel.clone(),
+                });
+            }
             if file.advisory().is_some() {
                 out.push(Problem::UnsignedTextInStage {
                     stage,
@@ -5248,6 +5281,81 @@ mod tests {
         assert!(human.promoted[0].passphrase_score.unwrap() > 0.0);
         let computer = promote_as(Stage::Checked, Stage::Verified, "").unwrap();
         assert_eq!(computer.promoted[0].passphrase_score, None);
+    }
+
+    // ---- an artifact must be signed at the stage it sits in ----
+
+    /// Copying `output/`'s artifact into `checked/` skips the checker: the
+    /// two stages match and every signature is genuine, but nothing was
+    /// signed at `checked`. The gate says so, and promotion refuses it.
+    #[test]
+    fn an_artifact_not_signed_at_its_own_stage_fails_the_gate_and_is_not_promoted() {
+        let (tmp, runner) = suite();
+        let config = runner
+            .config()
+            .clone()
+            .with_validation_level(ValidationLevel::Checked);
+        write_inputs(&runner, &["a"], "{5;}");
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        std::fs::copy(
+            tmp.path().join("output/a.foo.einmo"),
+            tmp.path().join("checked/a.foo.einmo"),
+        )
+        .unwrap();
+
+        let problems = checked_problems(&config);
+        assert_eq!(kinds(&problems), ["missing-stage-stamp"]);
+        let text = problems[0].to_string();
+        assert!(text.contains("checked/a.foo.einmo"), "{text}");
+        assert!(text.contains("stage:checked"), "{text}");
+
+        let error = crate::suite::EinmoSuite::scan(
+            crate::storage::EinmoDirectory::new(config.clone()),
+            None,
+        )
+        .unwrap()
+        .promote(
+            Stage::Checked,
+            Stage::Verified,
+            &crate::config::KeySource::from_passphrase("a human reviewer phrase"),
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("was not signed at checked"), "{error}");
+        assert!(!tmp.path().join("verified/a.foo.einmo").exists());
+
+        // Signed there properly, the same suite is clean.
+        std::fs::remove_file(tmp.path().join("checked/a.foo.einmo")).unwrap();
+        promote_with(&config, Stage::Output, Stage::Checked, "checker");
+        assert!(checked_problems(&config).is_empty());
+    }
+
+    /// Stripping every signature and editing the content in both stages
+    /// leaves two files that agree with each other and that nothing signs.
+    #[test]
+    fn artifacts_with_their_signatures_stripped_fail_the_gate() {
+        let (tmp, config) = checked_case();
+        let config = config.with_validation_level(ValidationLevel::Checked);
+        assert!(checked_problems(&config).is_empty());
+        for stage in ["output", "checked"] {
+            let path = tmp.path().join(stage).join("a.foo.einmo");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let separator = crate::format::DEFAULT_SEPARATOR;
+            let stamps_at = text.rfind(separator).unwrap() + separator.len();
+            let edited = text[..stamps_at].replace("{5;}", "{6;}");
+            assert_ne!(edited, &text[..stamps_at]);
+            std::fs::write(&path, edited).unwrap();
+        }
+        let problems = checked_problems(&config);
+        assert!(!problems.is_empty(), "unsigned artifacts passed the gate");
+        assert!(
+            kinds(&problems).contains(&"signature-does-not-verify"),
+            "{:?}",
+            kinds(&problems)
+        );
     }
 
     #[test]

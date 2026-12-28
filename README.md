@@ -255,6 +255,31 @@ a signature. So:
 - `einmo show` labels the block `UNSIGNED`;
 - promotion never carries the block into the destination.
 
+### An artifact must be signed at the stage it sits in
+
+Promotion is the only way an artifact reaches a stage, and it leaves that
+stage's stamp. Three things follow, and einmo enforces each:
+
+- **A file no stamp signs is not a signed file.** With every stamp line cut
+  off — or with only the `compiled` and `configured` stamps, which sign keys
+  and no content — `einmo show`, `body`, `verify` and every gate refuse it:
+  `no stamp signs this file's content: it is unsigned`.
+- **A gate fails an artifact that carries no stamp of its own stage**
+  (`missing-stage-stamp`). Copying `output/a.einmo` into `checked/` gives two
+  stages that match, every signature genuine, and nobody having signed at
+  `checked`.
+- **Promotion refuses such a source** and signs nothing: a reviewer's
+  `verified` signature is never the first signature after `output`.
+
+Cutting a file short elsewhere either breaks verification or yields exactly
+the file as it stood before a later signature — an earlier, honestly signed
+state, which the second rule then catches if it sits in a later stage.
+
+What the signatures do **not** cover is one thing, tested byte by byte: the
+last stamp's own stage name, time and producer. That is the gap `EIMP-91`
+closes; until then, configure `reviewer_key_prefix` so a reviewer's key is
+only accepted where it belongs.
+
 ### A stamp's name and what it signs
 
 A stage stamp (`stage:output`, `stage:checked`, `stage:verified`, …) signs
@@ -2161,6 +2186,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (30)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"An artifact must be signed at the stage it sits in":
+unsigned envelopes refused, `missing-stage-stamp`, promotion's refusal, and
+exactly which bytes the signatures do not cover.
 
 **Date**: 2026-12-28 (29)
 **Updated By**: Claude Code (Fable 5.2)

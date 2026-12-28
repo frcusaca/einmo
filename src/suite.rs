@@ -603,6 +603,19 @@ mod tests {
     // discipline built on top of it, ported from `transitions.rs`'s
     // former `promote`/`flag`/`retract` free-function tests.
 
+    /// `bytes`, also signed (by the computer key) at `stage` — what an
+    /// artifact sitting at `stage` carries.
+    fn also_signed_at(stage: Stage, bytes: &[u8]) -> Vec<u8> {
+        let mut file = crate::format::EinmoFile::parse(bytes).unwrap();
+        if stage != Stage::Output {
+            file.append_stage_stamp_with(
+                stage.stamp_key(),
+                &crate::signature::StageKeypair::derive(""),
+            );
+        }
+        file.serialize().unwrap()
+    }
+
     fn signed_bytes(rel: &str, output: &str) -> Vec<u8> {
         use crate::format::{DEFAULT_SEPARATOR, EinmoFile, Metadata, Section, Status};
         use crate::signature::{Stamps, derive_keypair};
@@ -713,7 +726,7 @@ mod tests {
             .write(
                 &id("a.foo"),
                 ArtifactLocation::Stage(Stage::Checked),
-                &signed_bytes("a.foo", "something"),
+                &also_signed_at(Stage::Checked, &signed_bytes("a.foo", "something")),
             )
             .unwrap();
 

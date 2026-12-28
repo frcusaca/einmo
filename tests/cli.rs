@@ -501,6 +501,60 @@ fn a_flag_downgraded_to_a_warning_is_still_announced() {
     );
 }
 
+/// An artifact copied forward instead of promoted, and one with its
+/// signatures cut off: neither passes a gate, is shown, or is promoted.
+#[test]
+fn an_artifact_nobody_signed_at_its_stage_is_refused_everywhere() {
+    let suite = Suite::at_output();
+    std::fs::create_dir_all(suite.path().join("checked")).unwrap();
+    for name in ["a.txt.einmo", "b.txt.einmo"] {
+        std::fs::copy(
+            suite.path().join("output").join(name),
+            suite.path().join("checked").join(name),
+        )
+        .unwrap();
+    }
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(gate.code, 1, "{}", gate.out);
+    assert!(
+        gate.err
+            .contains("checked/a.txt.einmo: carries no stage:checked stamp"),
+        "{}",
+        gate.err
+    );
+    let promote = suite.run(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "a long passphrase a person would type",
+    ]);
+    assert_ne!(promote.code, 0);
+    assert!(
+        promote.err.contains("was not signed at checked"),
+        "{}",
+        promote.err
+    );
+    assert!(!suite.exists("verified/a.txt.einmo"));
+
+    // Every signature cut off, and the content changed.
+    let path = suite.path().join("output/a.txt.einmo");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let stamps_at = text.find("{\"key\"").unwrap();
+    std::fs::write(&path, text[..stamps_at].replace("\none\n", "\nEVIL\n")).unwrap();
+    for command in ["show", "body"] {
+        let refused = suite.run(&[command, "output/a.txt.einmo"]);
+        assert_eq!(refused.code, 1, "{command}");
+        assert_eq!(refused.out, "");
+        assert!(refused.err.contains("it is unsigned"), "{}", refused.err);
+    }
+    let gate = suite.run(&["verify", "."]);
+    assert_eq!(gate.code, 1);
+    assert!(gate.out.contains("  FAILED a.txt.einmo"), "{}", gate.out);
+}
+
 #[test]
 fn retract_removes_the_named_case_even_after_its_input_is_gone() {
     let suite = Suite::at_checked();

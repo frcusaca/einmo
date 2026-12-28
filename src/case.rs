@@ -428,6 +428,21 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
             }
             other => other,
         })?;
+        // Signed at the stage it is being promoted FROM: a file copied in
+        // from an earlier stage verifies, and skips whoever signs here.
+        if !file
+            .stamps()
+            .entries()
+            .iter()
+            .any(|stamp| stamp.key() == from.stamp_key())
+        {
+            return Err(EinmoError::Verification(format!(
+                "{}: the {from} artifact was not signed at {from} (it carries no {} stamp); \
+                 nothing was signed",
+                self.id,
+                from.stamp_key()
+            )));
+        }
         let spelled = |name: &str| name.replace('\\', "/");
         let signed_as = &file.metadata().test;
         if spelled(signed_as) != spelled(self.id.as_str()) {
@@ -558,6 +573,19 @@ mod tests {
     /// filesystem, so it can be handed straight to any `EinmoStorage`.
     fn signed_bytes(rel: &str, output: &str, comments: &str) -> Vec<u8> {
         signed_bytes_for_suite(rel, "s", output, comments)
+    }
+
+    /// `bytes`, also signed (by the computer key) at `stage` — what an
+    /// artifact sitting at `stage` carries.
+    fn also_signed_at(stage: Stage, bytes: &[u8]) -> Vec<u8> {
+        let mut file = crate::format::EinmoFile::parse(bytes).unwrap();
+        if stage != Stage::Output {
+            file.append_stage_stamp_with(
+                stage.stamp_key(),
+                &crate::signature::StageKeypair::derive(""),
+            );
+        }
+        file.serialize().unwrap()
     }
 
     fn signed_bytes_for_suite(rel: &str, suite: &str, output: &str, comments: &str) -> Vec<u8> {
@@ -935,7 +963,7 @@ mod tests {
                 .write(
                     &case_id,
                     ArtifactLocation::Stage(from),
-                    &signed_bytes("a.foo", "5", ""),
+                    &also_signed_at(from, &signed_bytes("a.foo", "5", "")),
                 )
                 .unwrap();
             let destination = b"not a valid einmo envelope".to_vec();
