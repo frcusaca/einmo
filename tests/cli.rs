@@ -968,6 +968,59 @@ fn a_verified_promotion_first_says_what_it_will_sign() {
     assert!(!lower.err.contains("about to sign"), "{}", lower.err);
 }
 
+/// A run the suite's time limit cut short says so and fails; it does not
+/// report the cases it reached as though they were the whole suite.
+#[test]
+fn a_run_cut_short_by_the_suite_time_limit_is_a_failure() {
+    let suite = Suite::new();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        "[suite]\nsuite_duration_limit = 1\nparallel = 1\n",
+    )
+    .unwrap();
+    let ran = suite.run(&["generate", ".", "--command", "sleep 2; cat"]);
+    assert_eq!(ran.code, 1, "{}\n{}", ran.out, ran.err);
+    assert!(ran.out.contains("generated 1 file(s)"), "{}", ran.out);
+    assert!(ran.err.contains("the run is incomplete"), "{}", ran.err);
+    assert!(ran.err.contains("skipped 1 remaining"), "{}", ran.err);
+    assert!(suite.exists("generated/a.txt.einmo"));
+    assert!(!suite.exists("generated/b.txt.einmo"));
+
+    // The output gate regenerates the same way: it fails, and says the
+    // missing cases were never reached rather than only calling them strays.
+    std::fs::remove_file(suite.path().join("einmo.toml")).unwrap();
+    suite.generate();
+    suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        "[suite]\nsuite_duration_limit = 1\nparallel = 1\n",
+    )
+    .unwrap();
+    std::fs::remove_dir_all(suite.path().join("generated")).unwrap();
+    let gate = suite.run(&[
+        "verify",
+        ".",
+        "--level",
+        "output",
+        "--command",
+        "sleep 2; cat",
+    ]);
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err.contains("regeneration is incomplete"),
+        "{}",
+        gate.err
+    );
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();

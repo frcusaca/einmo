@@ -1133,7 +1133,13 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
                 command: command.clone(),
                 limit: config.duration_limit(),
             };
-            crate::einmo_suite::EinmoTestRunner::new(config.clone()).evaluate_all(&evaluator)?;
+            let regenerated = crate::einmo_suite::EinmoTestRunner::new(config.clone())
+                .evaluate_all(&evaluator)?;
+            // The gate below will report every case not reached as missing
+            // from generated/; say why, so nobody deletes a baseline.
+            for problem in &regenerated.correspondence_failures {
+                eprintln!("einmo: regeneration is incomplete: {problem}");
+            }
         }
         (true, None) => {
             return Err(EinmoError::Config(
@@ -2056,8 +2062,14 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
     // time (for `--filter`) cannot produce it.
     let mut results = Vec::new();
     let mut unevaluated: Vec<(PathBuf, String)> = Vec::new();
+    // A run the suite's time limit cut short, said as loudly as a failed
+    // case: "generated 3 file(s), 0 failure(s)" over a suite of eight reads
+    // as a complete run.
+    let mut cut_short: Vec<String> = Vec::new();
     if args.filter.is_none() {
-        results = suite.evaluate_all(&evaluator)?.files;
+        let all = suite.evaluate_all(&evaluator)?;
+        cut_short = all.correspondence_failures;
+        results = all.files;
     } else {
         for input_rel in &filtered {
             match suite.evaluate(input_rel, &evaluator) {
@@ -2068,7 +2080,10 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
     }
     let (report, failed) = generate_report(verb, &results, &unevaluated, args.json);
     print!("{report}");
-    Ok(if failed == 0 {
+    for problem in &cut_short {
+        eprintln!("einmo: the run is incomplete: {problem}");
+    }
+    Ok(if failed == 0 && cut_short.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
