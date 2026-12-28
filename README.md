@@ -307,6 +307,17 @@ signing command, naming it and the setting it was probably meant to be.
 Ignored, a misspelt restriction would simply not apply, and the gate would
 pass without it.
 
+### What a reviewer is shown cannot drive the terminal
+
+A result is reviewed by reading it. `einmo compare --diff`, `einmo show`
+and `einmo body` (when writing to a terminal) show any character a terminal
+would act on instead of sending it: an escape sequence appears as `␛[2K`, a
+carriage return as `␍`, a right-to-left override or zero-width character as
+`\u{202e}`. Otherwise a result could erase and rewrite its own line on
+screen, and the reviewer would approve text that was never signed.
+`einmo body` piped to a program or a file writes the bytes exactly as
+signed.
+
 ### The path must be a suite
 
 Every command that takes a suite directory refuses a path that does not
@@ -2228,6 +2239,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (37)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"What a reviewer is shown cannot drive the terminal".
 
 **Date**: 2026-12-28 (36)
 **Updated By**: Claude Code (Fable 5.2)

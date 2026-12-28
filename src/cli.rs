@@ -958,6 +958,39 @@ fn differing_sections_diff(
 /// spaces and marked `-` (only in the first), `+` (only in the second), or
 /// a space. A difference that is only in line endings or trailing
 /// whitespace is called out, because it is otherwise invisible.
+/// `text` with every character a terminal would act on rather than show
+/// made visible. A result is reviewed by reading it: an escape sequence
+/// that erases the line it sits on, a carriage return that overwrites it, a
+/// right-to-left override or a zero-width character would each make the
+/// terminal show something other than what was signed.
+///
+/// Line feeds and tabs are kept. Other C0 controls and DEL become their
+/// control pictures (`␛`, `␍`, …); C1 controls and the invisible or
+/// direction-changing format characters become `\u{…}`.
+fn visible_text(text: &str) -> std::borrow::Cow<'_, str> {
+    let acts = |c: char| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c,
+                '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{feff}')
+    };
+    if !text.chars().any(acts) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match c {
+            _ if !acts(c) => out.push(c),
+            '\0'..='\u{1f}' => out.push(char::from_u32(0x2400 + c as u32).unwrap_or('�')),
+            '\u{7f}' => out.push('␡'),
+            _ => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn section_line_diff(left: &str, right: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -971,8 +1004,15 @@ fn section_line_diff(left: &str, right: &str) -> String {
                 similar::ChangeTag::Equal => ' ',
             };
             let line = change.value();
-            let _ = writeln!(out, "    {mark}{}", line.trim_end_matches(['\n', '\r']));
-            if !line.ends_with('\n') {
+            // A line may end in a carriage return alone. A terminal would
+            // return to the start of the line and let the next one
+            // overwrite it, so it is shown (`␍`), not dropped.
+            let shown = match line.strip_suffix('\n') {
+                Some(rest) => visible_text(rest.trim_end_matches('\r')),
+                None => visible_text(line),
+            };
+            let _ = writeln!(out, "    {mark}{shown}");
+            if !line.ends_with(['\n', '\r']) {
                 out.push_str("     (no newline at end)\n");
             }
         }
@@ -1313,18 +1353,18 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
             })
             .collect();
         println!(
-            "{{\"test\":\"{}\",\"status\":\"{}\",\"stamps\":[{}]}}",
-            meta.test,
+            "{{\"test\":{},\"status\":\"{}\",\"stamps\":[{}]}}",
+            serde_json::Value::from(meta.test.as_str()),
             file.metadata().status,
             stamps.join(",")
         );
     } else {
-        println!("test:     {}", meta.test);
-        println!("suite:    {}", meta.suite);
-        println!("producer: {}", meta.producer);
+        println!("test:     {}", visible_text(&meta.test));
+        println!("suite:    {}", visible_text(&meta.suite));
+        println!("producer: {}", visible_text(&meta.producer));
         println!("status:   {}", meta.status);
         if !meta.reference.is_empty() {
-            println!("reference: {}", meta.reference);
+            println!("reference: {}", visible_text(&meta.reference));
         }
         println!("sections: {}", meta.sections.join(", "));
         println!("stamps:");
@@ -1334,11 +1374,14 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
                 stamp.key(),
                 &stamp.pubkey_hex()[..stamp.pubkey_hex().len().min(8)],
                 stamp.timestamp(),
-                stamp.produced_by()
+                visible_text(stamp.produced_by())
             );
         }
         if let Some(adv) = file.advisory() {
-            println!("advisory (UNSIGNED: anyone can add or change this text): {adv}");
+            println!(
+                "advisory (UNSIGNED: anyone can add or change this text): {}",
+                visible_text(adv)
+            );
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -1356,13 +1399,26 @@ fn cmd_body(args: BodyArgs) -> Result<ExitCode> {
             args.file.display()
         )));
     }
+    // To a terminal, a body is being read: show what a terminal would act
+    // on. To a pipe or a file it is being extracted: the bytes as signed.
+    let to_terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
     for (name, body) in sections {
         if !args.bare {
             println!("=== {name} ===");
         }
-        println!("{body}");
+        println!("{}", body_for(&body, to_terminal));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// A section body as `einmo body` prints it: made visible for a terminal,
+/// untouched for anything else.
+fn body_for(body: &str, to_terminal: bool) -> std::borrow::Cow<'_, str> {
+    if to_terminal {
+        visible_text(body)
+    } else {
+        std::borrow::Cow::Borrowed(body)
+    }
 }
 
 /// `einmo list`'s own notion of "differing" (anything but [`ListState::Same`]):
@@ -1902,7 +1958,7 @@ fn generate_report(
         if !result.written_and_verified {
             failed += 1;
             let detail = result.detail.as_deref().unwrap_or("");
-            let _ = writeln!(lines, "  ✗ {name} ({detail})");
+            let _ = writeln!(lines, "  ✗ {name} ({})", visible_text(detail));
         } else if result.status == crate::format::Status::Normal {
             written += 1;
             let _ = writeln!(lines, "  ✓ {name}");
@@ -2195,6 +2251,33 @@ mod tests {
             source(Stage::Verified, Some("typed"), None, false, &stored),
             None
         );
+    }
+
+    /// What a terminal would act on is shown, not sent: an escape sequence
+    /// that erases a line, a carriage return that overwrites it, a
+    /// direction override or a zero-width character would each put on the
+    /// reviewer's screen something other than what was signed.
+    #[test]
+    fn text_shown_to_a_reviewer_cannot_drive_the_terminal() {
+        assert_eq!(
+            visible_text("result: 6 WRONG\u{1b}[2K\rresult: 5"),
+            "result: 6 WRONG␛[2K␍result: 5"
+        );
+        assert_eq!(visible_text("a\u{7}b\u{7f}c\0"), "a␇b␡c␀");
+        assert_eq!(visible_text("x\u{9b}2K"), "x\\u{9b}2K");
+        assert_eq!(visible_text("ab\u{202e}dc"), "ab\\u{202e}dc");
+        assert_eq!(visible_text("a\u{200b}b\u{feff}"), "a\\u{200b}b\\u{feff}");
+        // Ordinary text — including line feeds, tabs and non-Latin text —
+        // is untouched, and not copied.
+        let plain = "line one\n\tindented ✓ 结果 café\n";
+        assert!(matches!(visible_text(plain), std::borrow::Cow::Borrowed(_)));
+
+        // The diff shows it; a body is made visible for a terminal only.
+        let diff = section_line_diff("result: 5\n", "result: 6\u{1b}[2K\rresult: 5\n");
+        assert!(diff.contains("+result: 6␛[2K␍\n"), "{diff}");
+        assert!(!diff.contains('\u{1b}'), "{diff}");
+        assert_eq!(body_for("a\u{1b}b", true), "a␛b");
+        assert_eq!(body_for("a\u{1b}b", false), "a\u{1b}b");
     }
 
     // ---- compare --diff: showing the reviewer what changed ----
