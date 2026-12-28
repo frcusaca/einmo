@@ -255,6 +255,19 @@ pub struct CaseSummary {
     pub stages: Vec<(String, Option<String>)>,
     /// The reviewer's current decision, if any, rendered as a short tag.
     pub decision: Option<String>,
+    /// Flags standing on this case, with what each says. The notes are
+    /// unsigned text: a message to act on, not evidence of its author.
+    #[serde(default)]
+    pub flags: Vec<FlagResponse>,
+}
+
+/// One standing flag on a case ([`crate::RaisedFlag`] on the wire).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlagResponse {
+    /// The stage the artifact was flagged from.
+    pub stage: String,
+    /// What was written, newest first (reason, then when).
+    pub notes: Vec<String>,
 }
 
 impl From<crate::review::ReviewItem> for CaseSummary {
@@ -268,6 +281,14 @@ impl From<crate::review::ReviewItem> for CaseSummary {
                 .map(|(s, st)| (s.dir_name().to_string(), st))
                 .collect(),
             decision: item.decision.as_ref().map(decision_tag),
+            flags: item
+                .flags
+                .into_iter()
+                .map(|flag| FlagResponse {
+                    stage: flag.stage.dir_name().to_string(),
+                    notes: flag.notes,
+                })
+                .collect(),
         }
     }
 }
@@ -1567,6 +1588,49 @@ mod tests {
         // none.
         assert!(REVIEW_DHTML.contains("addEventListener('keydown'"));
         assert!(!REVIEW_DHTML.contains("k: kick"));
+    }
+
+    /// A flag raised on a case is listed with the case, reason included --
+    /// it is the reviewer's message, and the next reader must see it.
+    #[tokio::test]
+    async fn a_flagged_case_is_listed_with_what_the_flag_says() {
+        let ctx = test_context();
+        write_input(ctx.path(), "a.foo", "{1+1;}");
+        write_input(ctx.path(), "b.foo", "{2+2;}");
+        generate_and_accept(ctx.path());
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(ctx.path());
+        let app = router(state);
+        let req = Request::post(format!("/einmo/{session}/cases/a.foo/flag/output"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"reason":"the sum is wrong"}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::OK
+        );
+
+        let req = Request::get(format!("/einmo/{session}/cases"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let cases: Vec<CaseSummary> = serde_json::from_slice(&bytes).unwrap();
+        let a = cases
+            .iter()
+            .find(|c| c.id == "a.foo")
+            .expect("a.foo still listed");
+        assert_eq!(a.flags.len(), 1);
+        assert_eq!(a.flags[0].stage, "output");
+        assert!(
+            a.flags[0].notes[0].starts_with("the sum is wrong "),
+            "{:?}",
+            a.flags
+        );
+        let b = cases.iter().find(|c| c.id == "b.foo").unwrap();
+        assert!(b.flags.is_empty());
     }
 
     /// A case in a sub-directory, or whose name holds `#`, `?`, `%` or a

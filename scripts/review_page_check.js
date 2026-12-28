@@ -39,7 +39,7 @@ function fetch(url, opts={}) {
   });
 }
 const toasts = [];
-const ctx = { document, location, fetch, history:{replaceState(){}}, sessionStorage:{getItem(){return null},setItem(){}}, TextDecoder, URLSearchParams, console, setTimeout,
+const ctx = { document, location, fetch, history:{replaceState(){}}, sessionStorage:{getItem(){return null},setItem(){}}, TextDecoder, URLSearchParams, console, setTimeout, clearTimeout,
   EventSource: class { addEventListener(){} }, prompt: () => 'flag reason from the page', JSON, Math, Error, String };
 vm.createContext(ctx);
 vm.runInContext(script + `

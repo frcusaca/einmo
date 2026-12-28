@@ -1646,11 +1646,15 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
     // `.einmo` suffix, EIMP-7 §S.5's own choice for the general case).
     let suite = crate::suite::EinmoSuite::scan(directory, None)?;
 
-    struct Row {
+    struct Row<'a> {
         rel: String,
         state: ListState,
         stages: Vec<(Stage, Option<String>)>,
+        flags: Vec<&'a crate::RaisedFlag>,
     }
+    // A flag is somebody's message about a case; a listing that leaves it
+    // out hides the one thing waiting for an answer.
+    let raised = crate::raised_flags(suite.storage().config())?;
     let mut rows = Vec::new();
     for case in suite.cases() {
         let rel = crate::stage::mirror_input_path(Path::new(case.id().as_str()))
@@ -1666,7 +1670,16 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
             continue;
         }
         let stages = case.stages()?;
-        rows.push(Row { rel, state, stages });
+        let flags: Vec<&crate::RaisedFlag> = raised
+            .iter()
+            .filter(|flag| flag.case == case.id().as_str())
+            .collect();
+        rows.push(Row {
+            rel,
+            state,
+            stages,
+            flags,
+        });
     }
 
     for row in &rows {
@@ -1683,13 +1696,21 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
                     )
                 })
                 .collect();
+            let flags: Vec<serde_json::Value> = row
+                .flags
+                .iter()
+                .map(
+                    |flag| serde_json::json!({"stage": flag.stage.dir_name(), "notes": flag.notes}),
+                )
+                .collect();
             println!(
-                "{{\"test\":{},\"differing\":{},\"state\":\"{}\",{}}}",
+                "{{\"test\":{},\"differing\":{},\"state\":\"{}\",{},\"flags\":{}}}",
                 // Quoted as JSON: a case name may contain `"` or `\`.
                 serde_json::Value::from(row.rel.to_string()),
                 row.state != ListState::Same,
                 row.state.word(),
-                stages.join(",")
+                stages.join(","),
+                serde_json::Value::from(flags)
             );
         } else {
             let marks: Vec<String> = row
@@ -1709,6 +1730,20 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
                 row.state.word(),
                 marks.join(" ")
             );
+            // Indented under its case, and marked unsigned: the text is
+            // whatever was last written into the flagged file.
+            for flag in &row.flags {
+                if flag.notes.is_empty() {
+                    println!("\tFLAGGED from {} (no reason recorded)", flag.stage);
+                }
+                for note in &flag.notes {
+                    println!(
+                        "\tFLAGGED from {} (unsigned note): {}",
+                        flag.stage,
+                        visible_text(note)
+                    );
+                }
+            }
         }
     }
     if !args.json {

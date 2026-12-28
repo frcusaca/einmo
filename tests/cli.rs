@@ -1040,6 +1040,58 @@ fn list_json_quotes_an_awkward_case_name() {
     assert_eq!(names, ["a.txt.einmo", "b.txt.einmo", "quo\"te.txt.einmo"]);
 }
 
+/// `list` says which cases are flagged and what each flag says: a flag is
+/// someone's message about the case, and a listing that leaves it out
+/// hides the one thing waiting for an answer. An escape sequence in the
+/// reason is shown, not obeyed.
+#[test]
+fn list_shows_a_flag_and_what_it_says() {
+    let suite = Suite::at_checked();
+    suite.ok(&[
+        "flag",
+        ".",
+        "checked",
+        "a.txt",
+        "--reason",
+        "the total is wrong\u{1b}[2K",
+    ]);
+    let listed = suite.ok(&["list", "."]);
+    let line = listed
+        .out
+        .lines()
+        .find(|line| line.contains("FLAGGED"))
+        .unwrap_or_else(|| panic!("no flag line in:\n{}", listed.out));
+    assert!(
+        line.starts_with("\tFLAGGED from checked (unsigned note): the total is wrong\u{241b}[2K "),
+        "{line:?}"
+    );
+    assert_eq!(listed.out.matches("FLAGGED").count(), 1, "{}", listed.out);
+
+    let json = suite.ok(&["list", ".", "--json"]);
+    let rows: Vec<serde_json::Value> = json
+        .out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .collect();
+    let a = rows
+        .iter()
+        .find(|row| row["test"] == "a.txt.einmo")
+        .unwrap();
+    assert_eq!(a["flags"][0]["stage"], "checked");
+    assert!(
+        a["flags"][0]["notes"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("the total is wrong"),
+        "{a}"
+    );
+    let b = rows
+        .iter()
+        .find(|row| row["test"] == "b.txt.einmo")
+        .unwrap();
+    assert_eq!(b["flags"], serde_json::json!([]));
+}
+
 /// With both `--stdin-passphrase` and `-`, standard input is the
 /// passphrase line and then the file names — in that order. Read the other
 /// way round, the passphrase is taken for a case name and printed in the

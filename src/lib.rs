@@ -69,8 +69,8 @@ pub use config::{
 };
 pub use corpus_signer::{CorpusSigner, SectionDigest, SectionManifest, SectionSig};
 pub use einmo_suite::{
-    EinmoTestRunner, Evaluator, FailurePolicy, FileResult, Problem, SuiteIntegrity, TestResults,
-    ValidationLevel, check_suite_integrity, count_flagged,
+    EinmoTestRunner, Evaluator, FailurePolicy, FileResult, Problem, RaisedFlag, SuiteIntegrity,
+    TestResults, ValidationLevel, check_suite_integrity, count_flagged, raised_flags,
 };
 pub use error::EinmoError;
 pub use format::{EinmoFile, Metadata, Section, Status};

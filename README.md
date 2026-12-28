@@ -373,6 +373,21 @@ Keys: `c` checked, `v` verified, `f` flag, `u` undo, `d` diff, `p` plan,
 arrows or `j` to move, `Esc` to close the plan. None of them executes
 anything; kick, which removes an artifact at once, is a button only.
 
+A case with a flag standing on it is marked `flagged` in the page's list,
+and what the flag says is shown above the case. `einmo list` and the vim
+client show the same:
+
+```text
+a.txt.einmo	incomplete	generated:ok output:ok checked:— verified:—
+	FLAGGED from checked (unsigned note): the total is wrong 2026-12-28T22:19:06.000000000Z
+```
+
+The note is whatever was last written into the flagged file. It is
+unsigned — a message to act on, not evidence of who wrote it — and is shown
+with every invisible or terminal-driving character made visible.
+`list --json` carries it as `"flags":[{"stage":…,"notes":[…]}]`; the
+library has it as `raised_flags`.
+
 The same review can be re-run in a real headless browser with
 `scripts/review_page_browser_check.js` (needs `playwright-core`, which is
 not a dependency of this repository).
@@ -2318,6 +2333,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (51)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Flags and what they say are shown by `einmo list`, the review
+page and the vim client.
 
 **Date**: 2026-12-28 (50)
 **Updated By**: Claude Code (Fable 5.2)

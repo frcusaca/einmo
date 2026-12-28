@@ -273,6 +273,12 @@ while (( idx < ${#ids[@]} )); do
     stages_line="$(echo "$detail_json" | jq -r \
         '.stages | map("\(.[0]):\(.[1] // "—")") | join(" ")')"
     echo "   $stages_line"
+    # A flag on the case is someone's message about it: show what it says.
+    # (Control characters are replaced: the note is unsigned text.)
+    echo "$detail_json" | jq -r '.flags // [] | .[] | . as $f
+        | (if ($f.notes | length) == 0 then ["(no reason recorded)"] else $f.notes end)[]
+        | "   FLAGGED from \($f.stage) (unsigned note): \(. | gsub("[[:cntrl:]]"; "?"))"'
+
     current_decision="$(echo "$detail_json" | jq -r '.decision // empty')"
     [[ -n "$current_decision" ]] && echo "   pending decision: $current_decision (u to undo)"
 

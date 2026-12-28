@@ -1010,6 +1010,59 @@ pub fn count_flagged(config: &TestConfig) -> Result<Vec<FlaggedArtifact>> {
     Ok(out)
 }
 
+/// A flag as a reviewer or an agent left it: where the artifact was pulled
+/// from, which case it is, and what was written when it was flagged.
+///
+/// The notes are the flagged file's advisory lines. They are **unsigned**:
+/// anyone who can write the file can add or change them, so they are a
+/// message to act on, never evidence of who wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RaisedFlag {
+    /// The stage the artifact was flagged from.
+    pub stage: Stage,
+    /// The case, as its mirror-relative path without the `.einmo` suffix.
+    pub case: String,
+    /// One entry per `# flagged:` line, newest first, each as written
+    /// (reason, then the time it was raised). Empty if the file carries
+    /// none; a single explanatory entry if the file cannot be read.
+    pub notes: Vec<String>,
+}
+
+/// Every flag in the suite with what it says ([`count_flagged`] with the
+/// reasons read). A flagged file that cannot be parsed is still reported,
+/// with a note saying so: a flag must not vanish because its file is
+/// damaged.
+///
+/// # Errors
+///
+/// Returns an error if a flagged sink cannot be walked.
+pub fn raised_flags(config: &TestConfig) -> Result<Vec<RaisedFlag>> {
+    let mut out = Vec::new();
+    for flagged in count_flagged(config)? {
+        let path = config.flagged_dir(flagged.stage).join(&flagged.rel_path);
+        let notes = match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| crate::EinmoFile::parse(&bytes).map_err(|e| e.to_string()))
+        {
+            Ok(file) => file
+                .advisory()
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.strip_prefix("# flagged:"))
+                .map(|note| note.trim().to_string())
+                .collect(),
+            Err(why) => vec![format!("(the flagged file cannot be read: {why})")],
+        };
+        let rel = flagged.rel_path.to_string_lossy();
+        out.push(RaisedFlag {
+            stage: flagged.stage,
+            case: rel.strip_suffix(".einmo").unwrap_or(&rel).to_string(),
+            notes,
+        });
+    }
+    Ok(out)
+}
+
 /// A test suite bound to one work directory and configuration.
 #[derive(Debug)]
 pub struct EinmoTestRunner {
@@ -5005,6 +5058,45 @@ mod tests {
     fn count_flagged_is_zero_for_a_suite_with_no_flags() {
         let (_tmp, suite0) = suite();
         assert_eq!(count_flagged(suite0.config()).unwrap(), Vec::new());
+    }
+
+    /// A flag is reported with what it says, newest note first; one whose
+    /// file is damaged is still reported.
+    #[test]
+    fn raised_flags_carry_their_reasons_and_survive_a_damaged_file() {
+        let (_tmp, config) = checked_case();
+        let scan = || {
+            crate::suite::EinmoSuite::scan(
+                crate::storage::EinmoDirectory::new(config.clone()),
+                None,
+            )
+            .unwrap()
+        };
+        scan()
+            .flag(Stage::Checked, "first look: wrong", None, None)
+            .unwrap();
+        promote_with(&config, Stage::Output, Stage::Checked, "checker");
+        scan()
+            .flag(Stage::Checked, "second look: still wrong", None, None)
+            .unwrap();
+        let damaged = config.flagged_dir(Stage::Output).join("sub/z.foo.einmo");
+        ensure_parent_dir(&damaged).unwrap();
+        std::fs::write(&damaged, "not an envelope").unwrap();
+
+        let flags = raised_flags(&config).unwrap();
+        assert_eq!(flags.len(), 2, "{flags:?}");
+        let checked = flags.iter().find(|f| f.stage == Stage::Checked).unwrap();
+        assert_eq!(checked.case, "a.foo");
+        assert_eq!(checked.notes.len(), 2, "{:?}", checked.notes);
+        assert!(checked.notes[0].starts_with("second look: still wrong "));
+        assert!(checked.notes[1].starts_with("first look: wrong "));
+        let output = flags.iter().find(|f| f.stage == Stage::Output).unwrap();
+        assert_eq!(output.case, "sub/z.foo");
+        assert!(
+            output.notes[0].contains("cannot be read"),
+            "{:?}",
+            output.notes
+        );
     }
 
     #[test]

@@ -308,6 +308,9 @@ pub struct ReviewItem {
     pub differing: bool,
     /// The reviewer's current decision for this case, if any.
     pub decision: Option<Decision>,
+    /// Every flag raised on this case and still standing, with what each
+    /// says ([`crate::raised_flags`]). The notes are unsigned.
+    pub flags: Vec<crate::RaisedFlag>,
 }
 
 /// Key custody, held separately from [`EinmoReview`] (`EIMP-1` §S.4). A
@@ -543,6 +546,7 @@ impl EinmoReview {
         let directory = EinmoDirectory::new(self.config.clone());
         let suite = EinmoSuite::scan(directory, self.opts.filter.as_deref())?;
         let decisions = self.decisions.read().expect("decisions lock poisoned");
+        let raised = crate::raised_flags(&self.config)?;
         let mut items: Vec<ReviewItem> = Vec::new();
         for case in suite.cases() {
             // EIMP-7 §S.6: differing is scoped to output-vs-checked only,
@@ -564,11 +568,17 @@ impl EinmoReview {
             let stages = case.stages()?;
             let id = case.id().clone();
             let decision = decisions.get(&id).cloned();
+            let flags = raised
+                .iter()
+                .filter(|flag| flag.case == id.as_str())
+                .cloned()
+                .collect();
             items.push(ReviewItem {
                 id,
                 stages,
                 differing,
                 decision,
+                flags,
             });
         }
         if self.opts.mode == ReviewMode::Random {

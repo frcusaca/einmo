@@ -48,6 +48,9 @@
   .badge.diff { background: var(--yellow); color: #000; }
   .badge.missing { background: var(--red); color: #fff; }
   .badge.decided { background: var(--blue); color: #fff; }
+  .badge.flagged { background: var(--red); color: #fff; margin-left: 4px; }
+  .flag-notes { display: none; padding: 6px 12px; background: #3a1420; border-bottom: 1px solid var(--red); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .flag-notes.visible { display: block; }
 
   .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
   .panes { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); overflow: hidden; }
@@ -83,7 +86,7 @@
 
   /* Shown at the top, and never taking a click: at the bottom right it lay
      over the diff / plan / refresh buttons, even while invisible. */
-  .toast { position: fixed; top: 44px; right: 16px; pointer-events: none; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; font-size: 13px; z-index: 200; opacity: 0; transition: opacity 0.3s; }
+  .toast { position: fixed; top: 44px; right: 16px; max-width: 60vw; pointer-events: none; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; font-size: 13px; z-index: 200; opacity: 0; transition: opacity 0.3s; }
   .toast.visible { opacity: 1; }
 
   .event-log { position: fixed; bottom: 0; left: 0; right: 0; height: 24px; pointer-events: none; background: var(--surface); border-top: 1px solid var(--border); padding: 4px 16px; font-size: 11px; color: var(--dim); font-family: var(--mono); max-height: 24px; overflow: hidden; }
@@ -98,6 +101,7 @@
 <div id="app" style="flex-direction: row;">
   <div class="case-list" id="case-list"></div>
   <div class="main">
+    <div class="flag-notes" id="flag-notes"></div>
     <div class="panes" id="panes">
       <div class="pane"><div class="pane-header">input</div><div class="pane-body" id="pane-input">select a case</div></div>
       <div class="pane"><div class="pane-header">output</div><div class="pane-body" id="pane-output"></div></div>
@@ -184,11 +188,15 @@ async function api(method, path, body) {
   return j;
 }
 
-function toast(msg, ms = 2000) {
+// A message stays long enough to be read: two seconds, and longer for a
+// longer one (a refusal can run to several lines), up to fifteen.
+let toastTimer = null;
+function toast(msg, ms = Math.min(15000, Math.max(2000, msg.length * 70))) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('visible');
-  setTimeout(() => el.classList.remove('visible'), ms);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('visible'), ms);
 }
 
 async function init() {
@@ -240,7 +248,8 @@ function renderCaseList() {
     if (hasDecision) badge = `<span class="badge decided">${c.decision}</span>`;
     else if (differing) badge = '<span class="badge diff">diff</span>';
     else badge = '<span class="badge ok">ok</span>';
-    div.innerHTML = `<span class="id">${escHtml(visible(c.id))}</span>${badge}`;
+    if (c.flags && c.flags.length) badge += '<span class="badge flagged">flagged</span>';
+    div.innerHTML = `<span class="id">${escHtml(visible(c.id))}</span><span>${badge}</span>`;
     div.onclick = () => selectCase(i);
     el.appendChild(div);
   });
@@ -257,6 +266,17 @@ async function selectCase(idx) {
   renderCaseList();
   const c = cases[idx];
   if (!c) return;
+
+  // What a flag on this case says, above everything else: it is someone's
+  // message about the case. The text is unsigned, and is shown as written.
+  const notes = document.getElementById('flag-notes');
+  const lines = [];
+  for (const flag of (c.flags || [])) {
+    if (flag.notes.length === 0) lines.push(`FLAGGED from ${flag.stage} (no reason recorded)`);
+    for (const note of flag.notes) lines.push(`FLAGGED from ${flag.stage} (unsigned note): ${visible(note)}`);
+  }
+  notes.textContent = lines.join('\n');
+  if (lines.length) notes.classList.add('visible'); else notes.classList.remove('visible');
 
   const inputPane = document.getElementById('pane-input');
   inputPane.textContent = '(the input appears here once the case has a result)';
@@ -435,7 +455,11 @@ function closePlan() {
 async function executePlan() {
   const confirm = document.getElementById('plan-confirm').value.trim();
   if (confirm !== 'PROMOTE') { toast('type PROMOTE to confirm'); return; }
-  const passphrase = document.getElementById('plan-passphrase').value || undefined;
+  const field = document.getElementById('plan-passphrase');
+  const passphrase = field.value || undefined;
+  // Used once, whether or not the execution succeeds: a refused attempt
+  // must not leave the passphrase sitting in the page.
+  field.value = '';
   try {
     const body = { confirm: 'PROMOTE' };
     if (passphrase) body.passphrase = passphrase;
