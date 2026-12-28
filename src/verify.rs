@@ -433,6 +433,57 @@ mod tests {
         assert_eq!(file.advisory(), None);
     }
 
+    /// Damage of any shape — bytes replaced, removed, inserted, runs
+    /// duplicated, pieces of the file spliced into itself, invalid UTF-8 —
+    /// is an error or a rejection, never a crash, and never a file that
+    /// verifies with different content. (A fixed pseudo-random sequence, so
+    /// a failure reproduces.)
+    #[test]
+    fn a_damaged_artifact_is_rejected_and_never_crashes_the_reader() {
+        let bytes = twice_signed_bytes();
+        let original = verify_bytes(&bytes).unwrap();
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound.max(1) as u64) as usize
+        };
+        let mut accepted = 0;
+        for _ in 0..6000 {
+            let mut damaged = bytes.clone();
+            for _ in 0..=next(3) {
+                let at = next(damaged.len());
+                let run = 1 + next(24);
+                let end = (at + run).min(damaged.len());
+                match next(5) {
+                    0 => damaged[at] = next(256) as u8,
+                    1 => {
+                        damaged.drain(at..end);
+                    }
+                    2 => damaged.insert(at, next(256) as u8),
+                    3 => {
+                        let piece = damaged[at..end].to_vec();
+                        let to = next(damaged.len());
+                        damaged.splice(to..to, piece);
+                    }
+                    _ => damaged.truncate(at),
+                }
+                if damaged.is_empty() {
+                    break;
+                }
+            }
+            if let Ok(file) = verify_bytes(&damaged) {
+                accepted += 1;
+                assert_eq!(file.metadata(), original.metadata());
+                assert_eq!(file.sections(), original.sections());
+            }
+        }
+        // Damage confined to the last stamp's unsigned fields, or to
+        // trailing blank space, is all that can be accepted.
+        assert!(accepted < 600, "{accepted} of 6000 damaged files verified");
+    }
+
     /// An envelope nothing signs does not verify: not with no stamps at
     /// all, and not with only the two certification stamps, which sign
     /// keys and no content.

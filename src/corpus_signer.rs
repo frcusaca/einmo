@@ -705,6 +705,50 @@ mod tests {
         assert_eq!(sig.collation_id(), "path-bytes");
     }
 
+    /// Every byte of the seal file outside the signature, and a spread of
+    /// bytes inside it, is tried: changed, the seal must stop verifying.
+    /// So must a seal moved to another stage holding the same files.
+    #[test]
+    fn every_part_of_the_seal_file_is_covered() {
+        let tmp = suite_with_output(&[("a.foo.einmo", b"A"), ("b.foo.einmo", b"B")]);
+        let signer = CorpusSigner::new(tmp.path(), Collation::DEFAULT);
+        signer
+            .sign(Stage::Output, &KeySource::from_passphrase("sealer"))
+            .unwrap();
+        signer.verify(Stage::Output).unwrap();
+        let path = tmp.path().join("output/.section.sig");
+        let original = fs::read(&path).unwrap();
+        let text = String::from_utf8(original.clone()).unwrap();
+        let signature_at = text.find("\"signature\":\"").unwrap() + "\"signature\":\"".len();
+        let signature_end = signature_at + text[signature_at..].find('"').unwrap();
+        let positions: Vec<usize> = (0..original.len())
+            .filter(|i| {
+                !(signature_at..signature_end).contains(i) || (i - signature_at).is_multiple_of(997)
+            })
+            .collect();
+        assert!(positions.len() > 100, "{}", positions.len());
+        for i in positions {
+            let other = if original[i] == b'0' { b'1' } else { b'0' };
+            let mut changed = original.clone();
+            changed[i] = other;
+            fs::write(&path, &changed).unwrap();
+            assert!(
+                signer.verify(Stage::Output).is_err(),
+                "byte {i} of the seal file can be changed unnoticed: {:?}",
+                &text[i.saturating_sub(20)..(i + 20).min(text.len())]
+            );
+        }
+        fs::write(&path, &original).unwrap();
+        signer.verify(Stage::Output).unwrap();
+
+        // The same files, and the same seal, under another stage's name.
+        for name in ["a.foo.einmo", "b.foo.einmo", ".section.sig"] {
+            let from = tmp.path().join("output").join(name);
+            write_artifact(&tmp.path().join("checked"), name, &fs::read(from).unwrap());
+        }
+        assert!(signer.verify(Stage::Checked).is_err());
+    }
+
     // ---- manifest determinism ----
 
     #[test]
