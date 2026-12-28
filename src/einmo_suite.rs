@@ -1014,13 +1014,30 @@ pub fn count_flagged(config: &TestConfig) -> Result<Vec<FlaggedArtifact>> {
 #[derive(Debug)]
 pub struct EinmoTestRunner {
     config: TestConfig,
+    /// The suite's checkout — commit and uncommitted-changes hash — asked
+    /// of git once and used for every case this runner generates.
+    checkout: std::sync::OnceLock<(String, String)>,
 }
 
 impl EinmoTestRunner {
     /// Bind a suite to `config`.
     #[must_use]
     pub fn new(config: TestConfig) -> Self {
-        EinmoTestRunner { config }
+        EinmoTestRunner {
+            config,
+            checkout: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The `producer` and `producer-diff` of the suite's checkout, read
+    /// once per runner. Asked per case, a run recorded whatever the tree
+    /// was as each case happened to finish — and paid for two git
+    /// processes, one hashing the whole uncommitted diff, every time.
+    fn checkout(&self) -> &(String, String) {
+        self.checkout.get_or_init(|| {
+            let work_dir = self.config.work_dir();
+            (git_commit_sha(work_dir), git_diff_sha(work_dir))
+        })
     }
 
     /// The suite's configuration.
@@ -1856,8 +1873,8 @@ impl EinmoTestRunner {
         let metadata = Metadata {
             test: input_rel.to_string_lossy().into_owned(),
             suite: self.config.suite_name().to_string(),
-            producer: git_commit_sha(self.config.work_dir()),
-            producer_diff: git_diff_sha(self.config.work_dir()),
+            producer: self.checkout().0.clone(),
+            producer_diff: self.checkout().1.clone(),
             generated: crate::signature::now_iso8601(),
             status: Status::OutputError,
             status_detail: "TEST IN PROGRESS — if you see this file, the test harness crashed during evaluation. Escalate to human or other agents for support.".into(),
@@ -2073,8 +2090,8 @@ impl EinmoTestRunner {
         let metadata = Metadata {
             test: input_rel.to_string_lossy().into_owned(),
             suite: self.config.suite_name().to_string(),
-            producer: git_commit_sha(self.config.work_dir()),
-            producer_diff: git_diff_sha(self.config.work_dir()),
+            producer: self.checkout().0.clone(),
+            producer_diff: self.checkout().1.clone(),
             generated: crate::signature::now_iso8601(),
             status,
             status_detail,
@@ -5701,6 +5718,55 @@ mod tests {
 
         std::fs::write(tmp.path().join("tracked.txt"), "two\n").unwrap();
         assert!(git_diff_sha(&suite).starts_with("sha256:"));
+    }
+
+    /// One run describes one checkout: git is asked once per runner, so
+    /// every case of a run carries the same `producer` and
+    /// `producer-diff` even if the tree changes while it runs. A new
+    /// runner asks again.
+    #[test]
+    fn every_case_of_a_run_records_the_same_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(tmp.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git on this machine
+        }
+        std::fs::write(tmp.path().join("tracked.txt"), "one\n").unwrap();
+        git(&["add", "tracked.txt"]).unwrap();
+        git(&["commit", "-q", "-m", "first"]).unwrap();
+
+        let runner = runner_with(&tmp, |c| c);
+        write_inputs(&runner, &["a", "b", "c"], "x\n");
+        let diff_of = |runner: &EinmoTestRunner, name: &str| {
+            runner.evaluate(Path::new(name), &Echo).unwrap();
+            let path = runner
+                .config()
+                .stage_dir(Stage::Generated)
+                .join(format!("{name}.einmo"));
+            EinmoFile::from_file(&path)
+                .unwrap()
+                .metadata()
+                .producer_diff
+                .clone()
+        };
+        let first = diff_of(&runner, "a.foo");
+        std::fs::write(tmp.path().join("tracked.txt"), "two\n").unwrap();
+        assert_eq!(diff_of(&runner, "b.foo"), first, "same run, same checkout");
+
+        let later = runner_with(&tmp, |c| c);
+        // A case not generated yet: an unchanged one is left as it was.
+        let seen_later = diff_of(&later, "c.foo");
+        assert!(seen_later.starts_with("sha256:"), "{seen_later}");
+        assert_ne!(seen_later, first, "a new run sees the tree as it is now");
     }
 
     #[test]
