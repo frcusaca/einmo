@@ -690,6 +690,24 @@ mod tests {
 
     // ---- key derivation determinism ----
 
+    /// Golden vector: the exact SLH-DSA public key a fixed passphrase
+    /// derives. The relationship test below would still pass if a dependency
+    /// bump changed key generation consistently — and every existing
+    /// `.section.sig` would stop verifying. This fails instead. Do not update
+    /// the expected value to go green; find what changed the derivation.
+    ///
+    /// Unlike the Ed25519 vectors in `signature.rs`, this value has NOT been
+    /// reproduced with a second SLH-DSA implementation: it pins this crate's
+    /// behavior, and says nothing about FIPS 205 conformance.
+    #[test]
+    fn golden_vector_passphrase_to_slh_dsa_public_key() {
+        let (_, pk) = derive_slh_keypair("einmo golden vector passphrase");
+        assert_eq!(
+            hex::encode(pk.into_bytes()),
+            "70bb628409c78ff6c21a7ccdcc855b541ded35854c76b386553d9940194283a70eb24b77f60acfc89770ac11660894b0cc57edf759b35e762bcfe5272fca3a6d"
+        );
+    }
+
     #[test]
     fn same_passphrase_derives_the_same_slh_dsa_keypair_every_time() {
         let (_, pk1) = derive_slh_keypair("a review passphrase");

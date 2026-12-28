@@ -123,6 +123,54 @@ fn run_suite(lang: &str, dir: &Path, evaluator: &dyn Evaluator) {
     }
 }
 
+/// The committed fixtures are einmo's oldest real artifacts: signed in July
+/// and August 2026 by earlier einmo builds (`produced_by` names 0.1.0 and
+/// 0.0.5). Every one must still verify, byte for byte, and must still carry
+/// the key the default configuration derives.
+///
+/// This is the corpus-level golden vector. The unit vectors in
+/// `einmo::signature` pin how a key is derived today; this pins that what was
+/// signed *then* is still accepted *now* — the property any change to
+/// einmo's cryptography or envelope parsing has to preserve (`EIMP-91`).
+/// Nothing is generated or written: it reads what is committed.
+#[test]
+fn every_committed_fixture_still_verifies_under_the_keys_that_signed_it() {
+    /// The well-known empty-passphrase key, as hex.
+    const COMPUTER_KEY: &str = "5b846599cda83acb9a67774f4d6970a396e0efb72cb508e544ef3c94c90e4853";
+
+    let mut verified = 0;
+    for suite in [tier_dir("day.1"), python_suite_dir()] {
+        for stage in ["output", "checked"] {
+            let dir = suite.join(stage);
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_none_or(|ext| ext != "einmo") {
+                    continue;
+                }
+                let file = EinmoFile::from_file(&path)
+                    .unwrap_or_else(|e| panic!("{} no longer verifies: {e}", path.display()));
+                let output_stamp = file
+                    .stamps()
+                    .entries()
+                    .iter()
+                    .find(|stamp| stamp.key() == "stage:output")
+                    .unwrap_or_else(|| panic!("{} has no stage:output stamp", path.display()));
+                assert_eq!(
+                    output_stamp.pubkey_hex(),
+                    COMPUTER_KEY,
+                    "{}: the baseline was accepted under the default key",
+                    path.display()
+                );
+                verified += 1;
+            }
+        }
+    }
+    assert_eq!(
+        verified, 32,
+        "two suites of eight cases, two committed stages each"
+    );
+}
+
 /// Crash-crumb defense must survive a stack overflow in the evaluator.
 ///
 /// This re-spawns the test binary as a child with `EINMO_ZWEIMOMO_CRASH_CHILD`,

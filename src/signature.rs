@@ -746,6 +746,82 @@ impl Stamps {
 mod tests {
     use super::*;
 
+    // ---- Golden vectors ----
+    //
+    // The tests below pin *exact bytes*, not relationships. Every other test
+    // in this module would still pass if a dependency bump changed what
+    // Argon2id or Ed25519 produce, so long as it changed consistently — and
+    // every artifact ever signed would silently stop verifying. These fail
+    // instead. They are also the safety net for any later change to how keys
+    // are derived or stamps are made (`EIMP-91`): a refactor that is meant to
+    // be behavior-neutral must leave them untouched.
+    //
+    // If one fails, the signed corpus is at stake. Do not update the expected
+    // value to go green; find what changed the derivation.
+    //
+    // The Argon2id and Ed25519 values were reproduced independently on
+    // 2026-12-28 with the reference Argon2 implementation (`argon2-cffi`) and
+    // OpenSSL's Ed25519 (`cryptography`), from the parameters in this file.
+    // They are einmo's, not an artifact of the Rust crates it happens to use.
+
+    /// `""` → the well-known computer key. The same value appears in every
+    /// default-signed artifact in `zweimomo/suites/`, signed in July 2026.
+    #[test]
+    fn golden_vector_the_computer_key() {
+        let (_, vk) = derive_keypair("");
+        assert_eq!(
+            hex::encode(vk.to_bytes()),
+            "5b846599cda83acb9a67774f4d6970a396e0efb72cb508e544ef3c94c90e4853"
+        );
+    }
+
+    /// The stock compiled key — the root of every stock-build stamp chain.
+    #[test]
+    fn golden_vector_the_stock_compiled_key() {
+        let (_, vk) = compiled_keypair();
+        assert_eq!(
+            hex::encode(vk.to_bytes()),
+            "a5e456f9286268d2c0ab99878bfff84c7a24e14ad14bf51e696d2f5ddf37a6fa"
+        );
+    }
+
+    /// A non-empty passphrase → its seed, public key, and the signature it
+    /// makes over a fixed message. Ed25519 signing is deterministic, so the
+    /// signature bytes are as fixed as the key.
+    #[test]
+    fn golden_vector_passphrase_to_seed_key_and_signature() {
+        const PASSPHRASE: &str = "einmo golden vector passphrase";
+        const MESSAGE: &[u8] = b"einmo golden vector message";
+
+        assert_eq!(
+            hex::encode(derive_seed(PASSPHRASE, SALT)),
+            "78b854f43f8e0ae09097e6cea6a64fc476a97e16acd104f8075695369e086f76"
+        );
+        let (sk, vk) = derive_keypair(PASSPHRASE);
+        assert_eq!(
+            hex::encode(vk.to_bytes()),
+            "5c4ceb034bf4b8ed5e969819764d640fd107cdba8609dc9acb3347722c3eb5c5"
+        );
+        assert_eq!(
+            B64.encode(sk.sign(MESSAGE).to_bytes()),
+            "/IeTvmjdYk4zpfKC8B3TcxpwGvPzhEZ56sQGhQBnurz7pMAh1CBRt3NoaVFgVd6M5S6nogihClNuPtV/VcB8Dw=="
+        );
+    }
+
+    /// The salt is part of the derivation: the same passphrase under another
+    /// domain yields an unrelated seed. Pinned so the two key systems
+    /// (`corpus_signer` uses its own salt) can never silently converge.
+    #[test]
+    fn golden_vector_the_salt_separates_domains() {
+        assert_eq!(
+            hex::encode(derive_seed(
+                "einmo golden vector passphrase",
+                b"another-domain"
+            )),
+            "814dbe5ef625704c56e7dca01e843cda294ddb18e6140539a6736f9672d4587b"
+        );
+    }
+
     // A trivial "body" standing in for the pre-STAMPS bytes of a file.
     fn sample_body() -> Vec<u8> {
         b"#einmo 1\ntest-body-content\nSEP\n".to_vec()

@@ -360,7 +360,8 @@ No production format change begins before this decision.
 
 ## Test Plan
 
-- **Golden vectors per suite** — fixed passphrase → fixed public key; fixed
+- **Golden vectors per suite** (the legacy suite's already exist — see Last
+  Updated) — fixed passphrase → fixed public key; fixed
   message → signature that verifies; committed as fixtures. For the legacy
   suite these are written in Phase 0, before any code moves, so the refactor
   behind the internal trait is proven behavior-neutral.
@@ -476,6 +477,17 @@ published format has users.
   - RFC 9106 (Argon2); CNSA 2.0.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Recorded that the legacy golden vectors §Test Plan calls for now
+exist on `jia`, written ahead of this EIMP as ordinary regression tests (no
+behavior change, no plan box checked): `signature::tests::golden_vector_*`
+(computer key, stock compiled key, passphrase → seed/public key/signature,
+salt domain separation — reproduced independently with `argon2-cffi` and
+OpenSSL Ed25519), `corpus_signer::tests::golden_vector_passphrase_to_slh_dsa_public_key`
+(not independently reproduced), and the `zweimomo` test
+`every_committed_fixture_still_verifies_under_the_keys_that_signed_it`.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
