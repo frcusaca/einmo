@@ -1174,18 +1174,31 @@ pub fn private_socket_path() -> std::io::Result<std::path::PathBuf> {
 
 const REVIEW_DHTML: &str = include_str!("dhtml/review.html");
 
-async fn serve_review_dhtml() -> impl IntoResponse {
+/// What the browser is told about the review page. A person types a
+/// signing passphrase into this page, so it is confined: it may talk only
+/// to the server that sent it, may not be framed by another page (where a
+/// click could be steered), is not cached, and sends no referrer.
+///
+/// `'unsafe-inline'` is there because the page's script and styles are in
+/// the page itself; nothing is loaded from anywhere else.
+const REVIEW_PAGE_HEADERS: [(header::HeaderName, &str); 5] = [
+    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
     (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        REVIEW_DHTML,
-    )
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+         connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    ),
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::REFERRER_POLICY, "no-referrer"),
+    (header::CACHE_CONTROL, "no-store"),
+];
+
+async fn serve_review_dhtml() -> impl IntoResponse {
+    (REVIEW_PAGE_HEADERS, REVIEW_DHTML)
 }
 
 async fn serve_review_dhtml_root() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        REVIEW_DHTML,
-    )
+    (REVIEW_PAGE_HEADERS, REVIEW_DHTML)
 }
 
 #[cfg(test)]
@@ -1570,6 +1583,44 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         assert_ne!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
+
+    /// The page a passphrase is typed into is confined by its headers, and
+    /// loads nothing from anywhere but itself.
+    #[tokio::test]
+    async fn the_review_page_is_served_confined() {
+        let app = router(Arc::new(AppState::default()));
+        for path in ["/", "/review/0000000000000000"] {
+            let req = Request::get(path).body(Body::empty()).unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{path}");
+            let header = |name: header::HeaderName| {
+                resp.headers()
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let policy = header(header::CONTENT_SECURITY_POLICY);
+            for part in [
+                "default-src 'none'",
+                "connect-src 'self'",
+                "frame-ancestors 'none'",
+                "base-uri 'none'",
+                "form-action 'none'",
+            ] {
+                assert!(policy.contains(part), "{path}: {policy}");
+            }
+            assert_eq!(header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+            assert_eq!(header(header::REFERRER_POLICY), "no-referrer");
+            assert_eq!(header(header::CACHE_CONTROL), "no-store");
+            assert!(header(header::CONTENT_TYPE).starts_with("text/html"));
+        }
+        // The policy forbids loading anything from elsewhere; the page
+        // must not try to.
+        for needs_elsewhere in ["src=\"http", "href=\"http", "@import", "url("] {
+            assert!(!REVIEW_DHTML.contains(needs_elsewhere), "{needs_elsewhere}");
+        }
     }
 
     #[tokio::test]
