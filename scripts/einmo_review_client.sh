@@ -365,9 +365,9 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             if [[ -n "$undo_error" ]]; then
                 echo "   undo failed: $undo_error"
             elif [[ -n "$current_decision" ]]; then
-                echo "   undone: $base is untouched again"
+                echo "   undone: $id is untouched again"
             else
-                echo "   nothing to undo: $base had no pending decision"
+                echo "   nothing to undo: $id had no pending decision"
             fi
             idx=$(( idx + 1 ))
             ;;
@@ -378,7 +378,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             if [[ -n "$put_error" ]]; then
                 echo "   decision failed: $put_error"
             else
-                echo "   decided: promote $base to checked (applied at end of pass)"
+                echo "   decided: promote $id to checked (applied at end of pass)"
             fi
             idx=$(( idx + 1 ))
             ;;
@@ -389,7 +389,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             if [[ -n "$put_error" ]]; then
                 echo "   decision failed: $put_error"
             else
-                echo "   decided: promote $base to verified (applied at end of pass)"
+                echo "   decided: promote $id to verified (applied at end of pass)"
             fi
             idx=$(( idx + 1 ))
             ;;
@@ -404,7 +404,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
                 if [[ -n "$flag_error" ]]; then
                     echo "   flag failed: $flag_error"
                 else
-                    echo "   flagged $default_flag_stage/$base"
+                    echo "   flagged $default_flag_stage/$id"
                 fi
             fi
             idx=$(( idx + 1 ))
@@ -418,7 +418,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
                 if [[ -n "$retract_error" ]]; then
                     echo "   kick failed: $retract_error"
                 else
-                    echo "   kicked $default_retract_stage/$base (cascades to verified if applicable)"
+                    echo "   kicked $default_retract_stage/$id (cascades to verified if applicable)"
                 fi
             fi
             idx=$(( idx + 1 ))
