@@ -1118,10 +1118,14 @@ fn find_crate_wise_toml(work_dir: &Path) -> Option<PathBuf> {
     // directory, so `einmo verify .` run from inside the suite would never
     // look above it — and a restriction set in the repository's own
     // `einmo.toml` would apply or not depending on where the command ran.
-    let work_dir = work_dir
-        .canonicalize()
-        .or_else(|_| std::path::absolute(work_dir))
-        .unwrap_or_else(|_| work_dir.to_path_buf());
+    let cwd = std::env::current_dir().unwrap_or_default();
+    find_crate_wise_toml_from(work_dir, &cwd)
+}
+
+/// [`find_crate_wise_toml`] with the current directory given explicitly.
+fn find_crate_wise_toml_from(work_dir: &Path, cwd: &Path) -> Option<PathBuf> {
+    let anchored = cwd.join(work_dir); // `join` keeps an absolute work_dir as is
+    let work_dir = anchored.canonicalize().unwrap_or(anchored);
     let mut dir = work_dir.parent()?;
     loop {
         let candidate = dir.join("einmo.toml");
@@ -1580,18 +1584,22 @@ mod tests {
         .unwrap();
         let suite = root.join("tests").join("suite");
         std::fs::create_dir_all(&suite).unwrap();
-        // A relative spelling of the same directory: `parent()` of it never
-        // reaches the root, so only resolving the path first can find the file.
-        let relative = suite.join("..").join("suite").join(".");
+        // The defect: `einmo verify suite` run from `tests/`, and `einmo
+        // verify .` run from the suite itself. `Path::parent` of "suite" is
+        // "" and of "." is None, so the search never left the current
+        // directory.
+        let found = Some(root.join("einmo.toml"));
         assert_eq!(
-            find_crate_wise_toml(&relative),
-            Some(root.join("einmo.toml"))
+            find_crate_wise_toml_from(Path::new("suite"), &root.join("tests")),
+            found
         );
+        assert_eq!(find_crate_wise_toml_from(Path::new("."), &suite), found);
         assert_eq!(
-            find_crate_wise_toml(Path::new(".")),
-            find_crate_wise_toml(&std::env::current_dir().unwrap())
+            find_crate_wise_toml_from(Path::new("tests/suite"), &root),
+            found
         );
-        let c = TestConfig::new(&relative, crate::einmo_suite::ValidationLevel::Verified);
+        assert_eq!(find_crate_wise_toml_from(&suite, Path::new("/")), found);
+        let c = TestConfig::new(&suite, crate::einmo_suite::ValidationLevel::Verified);
         assert_eq!(c.reviewer_key_prefix(), Some("abcd"));
     }
 
