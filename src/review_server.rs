@@ -2370,6 +2370,52 @@ mod tests {
         assert!(tmp.path().join("checked/a.foo.einmo").exists());
     }
 
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    /// The passphrase refusal is about `execute` and nothing else: another
+    /// POST whose body happens to carry a field of that name goes through.
+    #[tokio::test]
+    async fn router_tcp_inspects_only_execute_for_a_passphrase() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router_tcp(state, "s3cr3t-token".to_string(), false);
+        let req = Request::post(format!("/einmo/{session}/cases/a.foo/claim"))
+            .header("authorization", "Bearer s3cr3t-token")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({"passphrase": "not for execute"})).unwrap(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_ne!(resp.status(), StatusCode::FORBIDDEN);
+        assert!(resp.status().is_success(), "{}", resp.status());
+    }
+
+    /// An `execute` body of ordinary size — here 8 KiB — is read and
+    /// passed on; only one past the 1 MiB limit is refused as unreadable.
+    #[tokio::test]
+    async fn router_tcp_reads_an_execute_body_up_to_its_limit() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router_tcp(state, "s3cr3t-token".to_string(), false);
+        let execute = |padding: usize| {
+            Request::post(format!("/einmo/{session}/execute"))
+                .header("authorization", "Bearer s3cr3t-token")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    "{{\"confirm\": \"PROMOTE\"{}}}",
+                    " ".repeat(padding)
+                )))
+                .unwrap()
+        };
+        let resp = app.clone().oneshot(execute(8 * 1024)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = app.oneshot(execute(1024 * 1024 + 1)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
     /// The explicit, separate opt-in lifts the refusal — on the caller's own
     /// informed judgment, never implied merely by requesting TCP.
     #[tokio::test]

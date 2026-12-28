@@ -313,6 +313,15 @@ impl std::fmt::Debug for Journal {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_debug_form_names_the_session() {
+        let (_guard, _tmp, session) = scratch_env();
+        let journal = Journal::open(&session, JournalLevel::Terse);
+        let shown = format!("{journal:?}");
+        assert!(shown.contains("Journal"), "{shown}");
+        assert!(shown.contains(&session), "{shown}");
+    }
+
     /// Serializes every test that touches the process-global
     /// `EINMO_JOURNAL_DIR`, so parallel `cargo test` threads cannot race on
     /// it (same discipline as `einmo_suite.rs`'s own `ENV_LOCK`). Held for
