@@ -98,6 +98,32 @@ the argument for *when* the format work lands — a published crate with users
 makes every signed-format change a migration, so the protocol gate is cheaper
 before `EIMP-4` uploads than after.
 
+### Decisions awaiting the maintainer
+
+Collected 2026-12-28 so they survive the session that raised them. Each is a
+change to the signed format, to a default, or to an EIMP's status — none is
+an agent's to make. "Recommendation" is the drafting agent's, with its
+reason; evidence is in `EIMP-41.workfile.evidence-ledger.md` under the D
+number given.
+
+| # | Decision | Recommendation | Unblocks |
+|---|---|---|---|
+| 1 | **A new stamp format** (`EIMP-91`): a stamp that signs its own stage name, timestamp, producer and suite identity, names its algorithm, and is a composite of ML-DSA-65 and Ed25519 | Accept. It is the only cure for D31 (a `checked` signature re-labelled `verified`) and D36 (a review replayed in another suite), and it is pillar 4. ML-DSA-65 rather than -87 because RFC 10073 pairs only -65 with Ed25519; both candidate libraries pass NIST's sample vectors | Pillars 1, 3, 4; the shared protocol gate with `EIMP-81`, `-02`, `-12`, `-22` |
+| 2 | **Evidence a person was present** (`EIMP-02`): a hardware authenticator's touch-gated signature; meanwhile a per-reviewer key-derivation salt | Accept the hardware path; decide the salt with decision 1, since it changes derived keys. Today a reviewer's passphrase can be guessed offline (D29) | Pillar 1 |
+| 3 | **Should the verified gate fail when no `reviewer_key_prefix` is configured?** Today any non-public key passes | Yes, before first publication: otherwise "verified" means only "not the computer key" | Pillar 1 |
+| 4 | `EIMP-12` (agent identity, delegation, the signed review claim) | Accept in principle; it shares decision 1's format change | Pillar 3 |
+| 5 | `EIMP-22` (coverage view, prediction prompts, rendered perspectives, review record) | First confirm or correct its reading of "comprehensively check their understanding" | Pillar 2 |
+| 6 | **Should a suite name be mandatory?** `[suite] name` is opt-in (D36) | Decide with decision 1, which binds suite identity into the stamp | Pillar 1 |
+| 7 | **Should the checked and verified gates compare each artifact's signed INPUT with `input/`?** Only the output gate does, by regenerating | Yes — it is cheap and closes "input edited after review" without an evaluator; but it bends "each gate checks one link" | Pillar 1 |
+| 8 | **A command that resolves a flag.** Today the flagged copy is deleted by hand (D41) | Add one; deleting files inside a stage directory by hand sits badly with "never hand-edit" | Pillar 3 |
+| 9 | **Evaluator error wording**: drop the `evaluator exited N:` prefix the `--command` path adds | Yes; it is why the Python demo's output gate fails when run from the CLI | Demo suites agree across both paths |
+| 10 | Should `verified_source = "interactive"`, a required seal, or named checkers become defaults? Should a short passphrase or an unopened promotion be refused rather than warned about? | Interactive-only: yes. The others: keep opt-in until decision 1 lands | Pillars 1, 2 |
+| 11 | Upgrade `ed25519-dalek` to the 3.x line now, or with decision 1 (D26) | With decision 1: one cryptographic change, reviewed once | Clean advisory audit |
+| 12 | README §"Current integrity claims and boundaries" wording | Maintainer's to word; it gates `EIMP-41` | `EIMP-41` complete |
+| 13 | Sign-off on `EIMP-1` and `EIMP-01` | — | `EIMP-4` (publication), `EIMP-22` |
+| 14 | `einmo-tools`: a third published crate, or folded into `einmo`; and `0.0.6` or `0.0.7` as the first published version | Fold in unless something else will depend on it; publish as `0.0.7` after decision 3 | `EIMP-4` |
+| 15 | Add CI (none exists): fmt, clippy, tests, `cargo audit` | Yes | Regressions like D39(b) caught before push |
+
 ## The jia-sprint (current)
 
 **Goal**: a functioning einmo library and review system, ready for foolish to
@@ -212,6 +238,12 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (6)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"North star" gains "Decisions awaiting the maintainer": the
+fifteen open decisions, each with a recommendation, its evidence, and what it
+unblocks. No status changed.
 
 **Date**: 2026-12-28 (5)
 **Updated By**: Claude Code (Fable 5.2)
