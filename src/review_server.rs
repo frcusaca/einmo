@@ -656,6 +656,19 @@ pub struct PlanResponse {
     /// what was served, not what a person read.
     #[serde(default)]
     pub unopened: Vec<String>,
+    /// Pending promotions whose source records an evaluator error rather
+    /// than a normal result ([`EinmoReview::error_promotions`]). Advisory.
+    #[serde(default)]
+    pub evaluator_errors: Vec<EvaluatorErrorResponse>,
+}
+
+/// One pending promotion of a result that records an evaluator error.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EvaluatorErrorResponse {
+    /// The case.
+    pub id: String,
+    /// Its recorded status: `input-error` or `output-error`.
+    pub status: String,
 }
 
 async fn get_plan(
@@ -669,8 +682,17 @@ async fn get_plan(
         .iter()
         .map(|id| id.as_str().to_string())
         .collect();
+    let evaluator_errors = review
+        .error_promotions()
+        .into_iter()
+        .map(|(id, status)| EvaluatorErrorResponse {
+            id: id.as_str().to_string(),
+            status: status.to_string(),
+        })
+        .collect();
     Ok(Json(PlanResponse {
         unopened,
+        evaluator_errors,
         actions: plan.actions.into_iter().map(Into::into).collect(),
         claims: plan.claims.into_iter().map(Into::into).collect(),
     }))
@@ -1500,6 +1522,7 @@ mod tests {
         assert!(REVIEW_DHTML.contains("function visible(s)"));
         assert!(REVIEW_DHTML.contains("${visible(s[1])}"));
         assert!(REVIEW_DHTML.contains("escHtml(visible(text))"));
+        assert!(REVIEW_DHTML.contains("plan.evaluator_errors"));
     }
 
     #[tokio::test]
@@ -2204,6 +2227,69 @@ mod tests {
         );
         let plan: PlanResponse = body_json(app.oneshot(plan_req()).await.unwrap()).await;
         assert!(plan.unopened.is_empty(), "{:?}", plan.unopened);
+    }
+
+    /// The plan names a pending promotion whose result records an
+    /// evaluator error, so the page can tell the signer.
+    #[tokio::test]
+    async fn plan_names_promotions_of_results_that_record_an_evaluator_error() {
+        struct Refusing;
+        impl crate::einmo_suite::Evaluator for Refusing {
+            fn evaluate(&self, source: &str) -> std::result::Result<Vec<String>, String> {
+                if source.contains("bad") {
+                    Err("cannot parse".to_string())
+                } else {
+                    Ok(vec![source.to_string()])
+                }
+            }
+        }
+        let ctx = test_context();
+        write_input(ctx.path(), "a.foo", "bad input");
+        write_input(ctx.path(), "b.foo", "fine");
+        let config =
+            crate::config::TestConfig::new(ctx.path(), crate::einmo_suite::ValidationLevel::Output);
+        crate::einmo_suite::EinmoTestRunner::new(config.clone())
+            .evaluate_all(&Refusing)
+            .unwrap();
+        crate::suite::EinmoSuite::scan(crate::storage::EinmoDirectory::new(config), None)
+            .unwrap()
+            .promote(
+                Stage::Generated,
+                Stage::Output,
+                &crate::config::KeySource::from_passphrase(""),
+                None,
+                None,
+            )
+            .unwrap();
+
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(ctx.path());
+        let app = router(state);
+        for id in ["a.foo", "b.foo"] {
+            let req = Request::put(format!("/einmo/{session}/cases/{id}/decision"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&serde_json::json!({"kind": "promote", "to": "checked"}))
+                        .unwrap(),
+                ))
+                .unwrap();
+            assert_eq!(
+                app.clone().oneshot(req).await.unwrap().status(),
+                StatusCode::OK
+            );
+        }
+        let req = Request::get(format!("/einmo/{session}/plan"))
+            .body(Body::empty())
+            .unwrap();
+        let plan: PlanResponse = body_json(app.oneshot(req).await.unwrap()).await;
+        assert_eq!(plan.actions.len(), 2);
+        assert_eq!(
+            plan.evaluator_errors,
+            [EvaluatorErrorResponse {
+                id: "a.foo".to_string(),
+                status: "input-error".to_string(),
+            }]
+        );
     }
 
     #[tokio::test]

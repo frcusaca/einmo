@@ -919,6 +919,34 @@ impl EinmoReview {
         unopened
     }
 
+    /// The pending promotions whose source records an evaluator error
+    /// (`input-error`, `output-error`) rather than a normal result, with
+    /// that status. Sorted by id.
+    ///
+    /// Advisory, like [`unopened_promotions`](Self::unopened_promotions):
+    /// such a result can be exactly what is meant to be signed, but the
+    /// person signing should be told it is one. A source that cannot be
+    /// read is left out here; `execute` refuses it.
+    #[must_use]
+    pub fn error_promotions(&self) -> Vec<(EinmoId, crate::format::Status)> {
+        let mut errors: Vec<(EinmoId, crate::format::Status)> = self
+            .plan()
+            .actions
+            .into_iter()
+            .filter_map(|action| match action {
+                PlannedAction::Promote { id, to } => {
+                    let from = source_stage_for_promote(&self.config, &id, to)?;
+                    let path = id.to_stage_path(self.config.work_dir(), from);
+                    let status = EinmoFile::from_file(&path).ok()?.metadata().status;
+                    (status != crate::format::Status::Normal).then_some((id, status))
+                }
+                PlannedAction::Retract { .. } | PlannedAction::Flag { .. } => None,
+            })
+            .collect();
+        errors.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        errors
+    }
+
     /// A preview of what [`EinmoReview::execute`] would do right now.
     #[must_use]
     pub fn plan(&self) -> ExecutionPlan {

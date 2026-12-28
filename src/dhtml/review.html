@@ -335,6 +335,14 @@ async function showPlan() {
       plan.unopened.map(id => '  ' + escHtml(id)).join('<br>');
     el.appendChild(warn);
   }
+  if (plan.evaluator_errors && plan.evaluator_errors.length > 0) {
+    const warn = document.createElement('div');
+    warn.className = 'action';
+    warn.style.color = 'var(--yellow)';
+    warn.innerHTML = `<strong>${plan.evaluator_errors.length} promotion(s) are of results that record an evaluator error, not a normal result:</strong><br>` +
+      plan.evaluator_errors.map(e => '  ' + escHtml(e.id) + ' (' + escHtml(e.status) + ')').join('<br>');
+    el.appendChild(warn);
+  }
   const claimsEl = document.getElementById('plan-claims');
   if (plan.claims && plan.claims.length > 0) {
     claimsEl.style.display = 'block';

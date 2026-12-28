@@ -324,6 +324,9 @@ a result can be exactly what is meant to be verified, but nobody should
 sign one unknowingly. The same information is available to a program as
 `EinmoSuite::promotion_preview`, which signs nothing.
 
+In a review session the plan carries the same list as `evaluator_errors`
+(`EinmoReview::error_promotions`), and the review page shows it.
+
 `promote`, `flag` and `retract` also print a note when a review session is
 live on the suite they are about to change.
 
@@ -2263,6 +2266,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (43)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The review plan's `evaluator_errors`.
 
 **Date**: 2026-12-28 (42)
 **Updated By**: Claude Code (Fable 5.2)
