@@ -64,6 +64,7 @@ pub use config::{
     KeyCascadeInputs, KeySource, Perspective, PerspectiveOf, StageDirs, TestConfig,
     resolve_stage_key,
 };
+pub use config::{MIN_KEY_PREFIX_HEX, key_prefix_weakness};
 pub use corpus_signer::{CorpusSigner, SectionDigest, SectionManifest, SectionSig};
 pub use einmo_suite::{
     EinmoTestRunner, Evaluator, FailurePolicy, FileResult, Problem, SuiteIntegrity, TestResults,

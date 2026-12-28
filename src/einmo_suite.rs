@@ -334,6 +334,15 @@ pub enum Problem {
         found: u32,
         supported: u32,
     },
+    /// A configured key prefix is too weak to name a key
+    /// ([`crate::config::key_prefix_weakness`]): anyone can generate keys
+    /// until one matches it. The gate that relies on the setting fails.
+    WeakKeyPrefix {
+        level: ValidationLevel,
+        setting: &'static str,
+        prefix: String,
+        why: String,
+    },
     /// Checker keys are configured
     /// ([`TestConfig::with_required_checker_keys`]) and this `checked/`
     /// artifact has no `stage:checked` stamp from one of them. `found` lists
@@ -377,6 +386,7 @@ impl Problem {
             Problem::RightMissingEntirely { .. } => "right-missing-entirely",
             Problem::SectionDifference { .. } => "section-difference",
             Problem::SignatureDoesNotVerify { .. } => "signature-does-not-verify",
+            Problem::WeakKeyPrefix { .. } => "weak-key-prefix",
             Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
@@ -425,6 +435,7 @@ impl Problem {
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
             },
             Problem::MissingIdentifiedChecker { .. } => ValidationLevel::Checked,
+            Problem::WeakKeyPrefix { level, .. } => *level,
             Problem::SignedByUnexpectedKey { .. }
             | Problem::MissingVerifiedAttestation { .. }
             | Problem::MissingExpectedReviewer { .. }
@@ -442,7 +453,7 @@ impl Problem {
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Problem::EmptySuite => None,
+            Problem::EmptySuite | Problem::WeakKeyPrefix { .. } => None,
             Problem::ExtraneousInputFile { path }
             | Problem::ArtifactUnsound { path, .. }
             | Problem::OrphanedStageArtifact { path, .. }
@@ -490,6 +501,10 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::WeakKeyPrefix { .. } => {
+                "set it to the full 64-character public key (at least 32 characters): \
+                 `einmo census <suite> --json` prints every signing key in full"
             }
             Problem::WrittenByNewerEinmo { .. } => {
                 "upgrade einmo, then run this gate again. Do NOT regenerate or re-promote: \
@@ -591,6 +606,15 @@ impl std::fmt::Display for Problem {
                 "{}/{}: signature invalid: {detail}",
                 stage.dir_name(),
                 path.display()
+            ),
+            Problem::WeakKeyPrefix {
+                setting,
+                prefix,
+                why,
+                ..
+            } => write!(
+                f,
+                "einmo.toml: {setting} = {prefix:?} {why} — it does not name a key"
             ),
             Problem::WrittenByNewerEinmo {
                 stage,
@@ -694,6 +718,17 @@ struct AttestationPolicyResult {
     public_key_offenders: Vec<String>,
     expected_reviewer_match: Option<bool>,
     final_verdict: bool,
+}
+
+/// The gate problem for a configured key prefix too weak to name a key, if
+/// it is one ([`crate::config::key_prefix_weakness`]).
+fn weak_prefix(level: ValidationLevel, setting: &'static str, prefix: &str) -> Option<Problem> {
+    crate::config::key_prefix_weakness(prefix).map(|why| Problem::WeakKeyPrefix {
+        level,
+        setting,
+        prefix: prefix.to_string(),
+        why,
+    })
 }
 
 fn evaluate_verified_attestation(
@@ -1084,6 +1119,13 @@ impl EinmoTestRunner {
         // einmo.toml, and each derivation is a deliberate Argon2id cost.
         let classifier = crate::census::SignerClassifier::new(&self.config);
         let mut out = Vec::new();
+        if let Some(prefix) = &expected_prefix {
+            out.extend(weak_prefix(
+                ValidationLevel::Verified,
+                "reviewer_key_prefix",
+                prefix,
+            ));
+        }
         for rel in present {
             let path = dir.join(&rel);
             let Ok(file) = EinmoFile::from_file(&path) else {
@@ -1136,6 +1178,14 @@ impl EinmoTestRunner {
             return Ok(Vec::new());
         }
         let classifier = crate::census::SignerClassifier::new(&self.config);
+        let weak: Vec<Problem> = self
+            .config
+            .required_checker_keys()
+            .iter()
+            .filter_map(|prefix| {
+                weak_prefix(ValidationLevel::Checked, "checker_key_prefixes", prefix)
+            })
+            .collect();
         let dir = self.config.stage_dir(Stage::Checked);
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
@@ -1161,7 +1211,7 @@ impl EinmoTestRunner {
             }
         }
         out.sort_by(|x, y| x.path().cmp(&y.path()));
-        Ok(out)
+        Ok(weak.into_iter().chain(out).collect())
     }
 
     /// Is `verified/` sealed by the required key? Asked only when a sealer is
@@ -1171,6 +1221,11 @@ impl EinmoTestRunner {
         let Some(expected) = self.config.required_section_signer() else {
             return Ok(Vec::new());
         };
+        if let Some(weak) =
+            weak_prefix(ValidationLevel::Verified, "section_signer_prefix", expected)
+        {
+            return Ok(vec![weak]);
+        }
         let path = PathBuf::from(".section.sig");
         let signer = crate::corpus_signer::CorpusSigner::for_suite(&self.config)?;
         let found = match signer.sealed_by(Stage::Verified) {
@@ -2371,6 +2426,53 @@ mod tests {
         );
     }
 
+    // ---- a key prefix must be too long to brute-force ----
+
+    /// A reviewer prefix of a few characters names no one: a matching key can
+    /// be generated in seconds. The verified gate must fail on the setting
+    /// itself, even when the signer on the artifact does match it.
+    #[test]
+    fn a_short_reviewer_prefix_fails_the_verified_gate_even_when_it_matches() {
+        let (_tmp, config) = verified_case(); // verified by "a-private-reviewer"
+        let key = full_key("a-private-reviewer");
+
+        let short = config.clone().with_reviewer_key_prefix(&key[..6]);
+        let problems = verified_problems(&short);
+        assert_eq!(kinds(&problems), ["weak-key-prefix"]);
+        assert_eq!(problems[0].level(), ValidationLevel::Verified);
+        let text = format!("{} {}", problems[0], problems[0].remedy());
+        assert!(text.contains("reviewer_key_prefix"), "{text}");
+        assert!(text.contains("6 hex character(s)"), "{text}");
+        assert!(text.contains("full 64-character public key"), "{text}");
+
+        for enough in [&key[..32], &key[..]] {
+            let named = config.clone().with_reviewer_key_prefix(enough);
+            assert!(verified_problems(&named).is_empty(), "{enough}");
+        }
+    }
+
+    #[test]
+    fn a_short_sealer_prefix_fails_the_verified_gate_even_when_it_matches() {
+        let (_tmp, config) = verified_case();
+        let sealer = seal(&config, "the-sealer");
+        let short = config.clone().with_required_section_signer(&sealer[..12]);
+        assert_eq!(kinds(&verified_problems(&short)), ["weak-key-prefix"]);
+        let full = config.with_required_section_signer(sealer);
+        assert!(verified_problems(&full).is_empty());
+    }
+
+    #[test]
+    fn a_short_checker_prefix_fails_the_checked_gate_even_when_it_matches() {
+        let (_tmp, config) = checked_case(); // checked by "checker"
+        let key = full_key("checker");
+        let short = config.clone().with_required_checker_keys([&key[..8]]);
+        let problems = checked_problems(&short);
+        assert_eq!(kinds(&problems), ["weak-key-prefix"]);
+        assert_eq!(problems[0].level(), ValidationLevel::Checked);
+        // The verified gate is not the checked gate's link.
+        assert!(!kinds(&verified_problems(&short)).contains(&"weak-key-prefix"));
+    }
+
     // ---- opt-in: who vouched at the checked stage ----
 
     fn checked_problems(config: &TestConfig) -> Vec<Problem> {
@@ -2404,14 +2506,14 @@ mod tests {
     #[test]
     fn a_listed_checker_satisfies_the_checked_gate() {
         let (_tmp, config) = checked_case(); // checked by "checker"
-        let listed = config.with_required_checker_keys([&full_key("checker")[..16]]);
+        let listed = config.with_required_checker_keys([&full_key("checker")[..32]]);
         assert!(checked_problems(&listed).is_empty());
     }
 
     #[test]
     fn an_unlisted_checker_fails_the_checked_gate_and_is_named() {
         let (_tmp, config) = checked_case(); // checked by "checker"
-        let listed = config.with_required_checker_keys([&full_key("someone-else")[..16]]);
+        let listed = config.with_required_checker_keys([&full_key("someone-else")[..32]]);
         let problems = checked_problems(&listed);
         assert_eq!(kinds(&problems), ["missing-identified-checker"]);
         assert_eq!(problems[0].level(), ValidationLevel::Checked);
@@ -2430,8 +2532,8 @@ mod tests {
         let (_tmp, config) = checked_case(); // checked by "checker"
         promote_with(&config, Stage::Output, Stage::Checked, "a-bystander");
         let listed = config.with_required_checker_keys([
-            full_key("agent-one")[..16].to_string(),
-            full_key("checker")[..16].to_string(),
+            full_key("agent-one")[..32].to_string(),
+            full_key("checker")[..32].to_string(),
         ]);
         assert!(checked_problems(&listed).is_empty());
     }
@@ -2447,7 +2549,7 @@ mod tests {
         promote_generated_to_output(&config);
         promote_with(&config, Stage::Output, Stage::Checked, "");
         let computer = full_key("");
-        let listed = config.clone().with_required_checker_keys([&computer[..16]]);
+        let listed = config.clone().with_required_checker_keys([&computer[..32]]);
         assert_eq!(
             kinds(&checked_problems(&listed)),
             ["missing-identified-checker"]
@@ -2460,10 +2562,10 @@ mod tests {
             &config,
             &format!(
                 "[signing]\nchecked = \"team-dev-shared\"\nchecker_key_prefixes = [\"{}\"]\n",
-                &shared[..16]
+                &shared[..32]
             ),
         );
-        assert_eq!(on_disk.required_checker_keys(), [shared[..16].to_string()]);
+        assert_eq!(on_disk.required_checker_keys(), [shared[..32].to_string()]);
         assert_eq!(
             kinds(&checked_problems(&on_disk)),
             ["missing-identified-checker"]
@@ -2482,7 +2584,7 @@ mod tests {
             let on_disk = with_einmo_toml(&config, toml);
             assert_eq!(
                 kinds(&checked_problems(&on_disk)),
-                ["missing-identified-checker"],
+                ["weak-key-prefix", "missing-identified-checker"],
                 "{toml}"
             );
         }
@@ -2493,7 +2595,7 @@ mod tests {
     #[test]
     fn listing_checkers_does_not_change_the_verified_gate() {
         let (_tmp, config) = verified_case();
-        let listed = config.with_required_checker_keys([&full_key("someone-else")[..16]]);
+        let listed = config.with_required_checker_keys([&full_key("someone-else")[..32]]);
         assert!(verified_problems(&listed).is_empty());
     }
 
@@ -2555,7 +2657,7 @@ mod tests {
     #[test]
     fn a_required_seal_that_is_absent_fails_the_verified_gate() {
         let (_tmp, config) = verified_case();
-        let required = config.with_required_section_signer("abcd");
+        let required = config.with_required_section_signer("ab".repeat(16));
         assert_eq!(
             kinds(&verified_problems(&required)),
             ["section-seal-missing"]
@@ -2566,7 +2668,7 @@ mod tests {
     fn a_seal_by_the_required_key_passes() {
         let (_tmp, config) = verified_case();
         let sealer = seal(&config, "the-sealer");
-        let required = config.with_required_section_signer(&sealer[..16]);
+        let required = config.with_required_section_signer(&sealer[..32]);
         assert!(verified_problems(&required).is_empty());
     }
 
@@ -2576,10 +2678,10 @@ mod tests {
         let sealer = seal(&config, "the-sealer");
         let other = seal(&config, "someone-else");
         assert_ne!(sealer, other);
-        let required = config.with_required_section_signer(&sealer[..16]);
+        let required = config.with_required_section_signer(&sealer[..32]);
         let problems = verified_problems(&required);
         assert_eq!(kinds(&problems), ["section-sealed-by-unexpected-key"]);
-        assert!(problems[0].to_string().contains(&sealer[..16]));
+        assert!(problems[0].to_string().contains(&sealer[..32]));
     }
 
     /// The seal covers the stage as it stands. Anything that changes
@@ -2589,7 +2691,7 @@ mod tests {
     fn a_change_after_sealing_breaks_the_seal() {
         let (_tmp, config) = verified_case();
         let sealer = seal(&config, "the-sealer");
-        let required = config.clone().with_required_section_signer(&sealer[..16]);
+        let required = config.clone().with_required_section_signer(&sealer[..32]);
         assert!(verified_problems(&required).is_empty());
 
         promote_with(
@@ -2629,7 +2731,7 @@ mod tests {
             "a-private-reviewer",
         );
         let sealer = seal(&config, "the-sealer");
-        let required = config.clone().with_required_section_signer(&sealer[..16]);
+        let required = config.clone().with_required_section_signer(&sealer[..32]);
         assert!(verified_problems(&required).is_empty());
 
         std::fs::remove_file(config.stage_dir(Stage::Verified).join("b.foo.einmo")).unwrap();
@@ -2641,7 +2743,7 @@ mod tests {
     fn a_seal_by_a_publicly_known_key_fails_even_when_named() {
         let (_tmp, config) = verified_case();
         let empty = seal(&config, "");
-        let named = config.clone().with_required_section_signer(&empty[..16]);
+        let named = config.clone().with_required_section_signer(&empty[..32]);
         assert_eq!(
             kinds(&verified_problems(&named)),
             ["section-sealed-by-publicly-known-key"]
@@ -2652,10 +2754,10 @@ mod tests {
             &config,
             &format!(
                 "[signing]\nchecked = \"written-down\"\nsection_signer_prefix = \"{}\"\n",
-                &stored[..16]
+                &stored[..32]
             ),
         );
-        assert_eq!(on_disk.required_section_signer(), Some(&stored[..16]));
+        assert_eq!(on_disk.required_section_signer(), Some(&stored[..32]));
         assert_eq!(
             kinds(&verified_problems(&on_disk)),
             ["section-sealed-by-publicly-known-key"]
@@ -2673,7 +2775,7 @@ mod tests {
         assert!(text.contains("slh_dsa_sha2_256s"), "{text}");
         std::fs::write(&path, text.replace("slh_dsa_sha2_256s", "ml_dsa_87")).unwrap();
 
-        let required = config.with_required_section_signer(&sealer[..16]);
+        let required = config.with_required_section_signer(&sealer[..32]);
         let problems = verified_problems(&required);
         assert_eq!(kinds(&problems), ["section-seal-algorithm-unknown"]);
         let text = format!("{} {}", problems[0], problems[0].remedy());
@@ -2688,10 +2790,7 @@ mod tests {
         let (_tmp, config) = verified_case();
         seal(&config, "the-sealer");
         let required = config.with_required_section_signer("");
-        assert_eq!(
-            kinds(&verified_problems(&required)),
-            ["section-sealed-by-unexpected-key"]
-        );
+        assert_eq!(kinds(&verified_problems(&required)), ["weak-key-prefix"]);
     }
 
     /// `config`, re-read from disk after `einmo.toml` was written.
@@ -2798,7 +2897,7 @@ mod tests {
     }
 
     fn signer_prefix(passphrase: &str) -> String {
-        crate::signature::StageKeypair::derive(passphrase).pubkey_hex()[..16].to_string()
+        crate::signature::StageKeypair::derive(passphrase).pubkey_hex()[..32].to_string()
     }
 
     fn suite() -> (tempfile::TempDir, EinmoTestRunner) {

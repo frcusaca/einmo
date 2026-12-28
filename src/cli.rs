@@ -1334,7 +1334,7 @@ fn cmd_seal(args: SealArgs) -> Result<ExitCode> {
         );
         println!(
             "to require this sealer, set `[signing] section_signer_prefix = \"{}\"`",
-            &sig.pubkey_hex()[..16]
+            sig.pubkey_hex()
         );
         println!("any later change to {stage}/ breaks the seal; seal last");
     }
@@ -1421,6 +1421,29 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
         }
         None => {
             out.push_str("no reviewer key configured: no key can be reported as a reviewer's\n")
+        }
+    }
+    let configured_prefixes = config
+        .reviewer_key_prefix()
+        .map(|prefix| ("reviewer_key_prefix", prefix))
+        .into_iter()
+        .chain(
+            config
+                .required_section_signer()
+                .map(|prefix| ("section_signer_prefix", prefix)),
+        )
+        .chain(
+            config
+                .required_checker_keys()
+                .iter()
+                .map(|prefix| ("checker_key_prefixes", prefix.as_str())),
+        );
+    for (setting, prefix) in configured_prefixes {
+        if let Some(why) = crate::config::key_prefix_weakness(prefix) {
+            let _ = writeln!(
+                out,
+                "WARNING: {setting} = {prefix:?} {why}; the gate that uses it fails"
+            );
         }
     }
     for stage in &census.stages {

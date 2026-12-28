@@ -226,7 +226,8 @@ einmo seal my_suite verified --interactive     # after every reviewer has signed
 
 ```toml
 [signing]
-section_signer_prefix = "0cd971d216443c0c"     # printed by `einmo seal`
+# the full key, as printed by `einmo seal`
+section_signer_prefix = "0cd971d216443c0c8a53f0e7b2d1964ce5a07b3f1d28c6490fbe7a215d3c8e60"
 ```
 
 With `section_signer_prefix` set (or `TestConfig::with_required_section_signer`),
@@ -1129,7 +1130,7 @@ generated = ""        # the generation stage's key (default: empty = computer ke
 output    = ""        # the baseline stage's key
 checked   = "..."     # the review stage's key
 # verified is DELIBERATELY NOT SET -- it falls through to an interactive prompt
-reviewer_key_prefix = "a1b2c3"
+reviewer_key_prefix = "a1b2c3f606f19132f950c9aab64407f7fc1ebc706ecf5ec4cfd8c04ec357a7d2"
 verified_source = "interactive"   # optional: see below
 ```
 
@@ -1142,11 +1143,32 @@ emergent rather than enforced — see "The Three-Role Key Model" above.
 Stage *directory names* are not configurable from `einmo.toml`; only the keys
 are.
 
+#### How long a key prefix must be
+
+`reviewer_key_prefix`, `section_signer_prefix` and `checker_key_prefixes` are
+matched against the start of a signer's public key. Give the **full
+64-character key**; einmo accepts no fewer than 32 characters, in lowercase
+hex.
+
+The reason is that a short prefix does not name a key. Anyone can generate
+key pairs until one happens to begin with it, and then holds a key the gate
+accepts as the named one. The six-character example this README used to show
+was matched in seven seconds on one machine; every extra character multiplies
+the work by 16, and 32 characters (128 bits) puts it out of reach.
+
+A shorter or non-hex prefix makes the gate that uses it fail with
+`weak-key-prefix`, whether or not any signer matches, and `einmo census`
+prints a warning. `einmo census <suite> --json` lists every signing key in
+full.
+
 #### `checker_key_prefixes` — naming who may vouch at the checked stage
 
 ```toml
 [signing]
-checker_key_prefixes = ["5e5851e32e9b0761", "a1b2c3d4e5f60718"]
+checker_key_prefixes = [
+  "5e5851e32e9b07614c2fa80d93b7e615f20a4c8d7b3e1906a5d4f2c8b7e30a19",
+  "a1b2c3f606f19132f950c9aab64407f7fc1ebc706ecf5ec4cfd8c04ec357a7d2",
+]
 ```
 
 By default the checked gate does not judge who signed: the `output to
@@ -1969,6 +1991,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (12)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"How long a key prefix must be": configured key prefixes
+must be at least 32 lowercase hex characters, and why. Replaced the short
+prefixes in the `[signing]` examples with full keys.
 
 **Date**: 2026-12-28 (11)
 **Updated By**: Claude Code (Fable 5.2)

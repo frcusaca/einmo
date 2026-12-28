@@ -116,6 +116,38 @@ impl std::fmt::Debug for Perspective {
     }
 }
 
+/// The fewest hex characters of a public key that a configured key prefix
+/// (`reviewer_key_prefix`, `section_signer_prefix`, `checker_key_prefixes`)
+/// may give: 32, which is 128 bits.
+///
+/// A prefix is matched with `starts_with`, so anyone who can generate keys
+/// until one happens to begin with the prefix has a key the gate accepts as
+/// the named one. Each hex character multiplies that work by 16. Six
+/// characters took seven seconds on one machine; 32 puts it out of reach.
+/// The full 64-character key is better still, and costs nothing.
+pub const MIN_KEY_PREFIX_HEX: usize = 32;
+
+/// Why `prefix` is too weak to name a key, or `None` if it is acceptable:
+/// at least [`MIN_KEY_PREFIX_HEX`] characters, all lowercase hex (the form
+/// einmo prints keys in — anything else can never match).
+#[must_use]
+pub fn key_prefix_weakness(prefix: &str) -> Option<String> {
+    if !prefix
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Some("is not lowercase hex, so it can match no key".to_string());
+    }
+    if prefix.len() < MIN_KEY_PREFIX_HEX {
+        return Some(format!(
+            "has {} hex character(s); fewer than {MIN_KEY_PREFIX_HEX} lets anyone generate \
+             keys until one matches",
+            prefix.len()
+        ));
+    }
+    None
+}
+
 /// A test-suite configuration.
 ///
 /// Constructed via [`TestConfig::new`] / [`TestConfig::default_for`] and refined
@@ -1330,6 +1362,26 @@ mod tests {
             };
             let key = resolve_stage_key(stage, &inputs, &c, || panic!("no prompt")).unwrap();
             assert_eq!(key.passphrase(), "agent-key");
+        }
+    }
+
+    #[test]
+    fn a_key_prefix_must_be_long_enough_that_it_cannot_be_ground() {
+        let full = "a1b2c3f606f19132f950c9aab64407f7fc1ebc706ecf5ec4cfd8c04ec357a7d2";
+        assert!(key_prefix_weakness(full).is_none());
+        assert!(key_prefix_weakness(&full[..MIN_KEY_PREFIX_HEX]).is_none());
+        let short = key_prefix_weakness(&full[..MIN_KEY_PREFIX_HEX - 1]).unwrap();
+        assert!(short.contains("31 hex character(s)"), "{short}");
+        assert!(key_prefix_weakness("a1b2c3").is_some());
+        assert!(key_prefix_weakness("").is_some());
+        // Uppercase or non-hex can never match a printed key.
+        for bad in [&full.to_uppercase()[..], "zz", &format!("{}g", &full[..40])] {
+            assert!(
+                key_prefix_weakness(bad)
+                    .unwrap()
+                    .contains("not lowercase hex"),
+                "{bad}"
+            );
         }
     }
 
