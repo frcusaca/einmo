@@ -2426,6 +2426,82 @@ mod tests {
         );
     }
 
+    // ---- a human's stamp cannot be moved to something they did not sign ----
+
+    /// Two cases, both checked, only `a` attested by the human.
+    fn one_attested_one_not() -> (tempfile::TempDir, TestConfig) {
+        let (tmp, runner) = suite();
+        let config = runner
+            .config()
+            .clone()
+            .with_validation_level(ValidationLevel::Verified);
+        std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
+        std::fs::write(config.input_path().join("b.foo"), "{7;}").unwrap();
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        promote_with(&config, Stage::Output, Stage::Checked, "checker");
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-private-reviewer",
+        );
+        std::fs::remove_file(config.stage_dir(Stage::Verified).join("b.foo.einmo")).unwrap();
+        (tmp, config)
+    }
+
+    /// The forgery an agent would try first: take the reviewer's real
+    /// `stage:verified` stamp from a case they attested and append it to a
+    /// case they never saw. The stamp signs the bytes before it, so it
+    /// cannot verify anywhere else.
+    #[test]
+    fn a_reviewers_stamp_moved_to_another_case_does_not_verify() {
+        let (_tmp, config) = one_attested_one_not();
+        let attested =
+            std::fs::read_to_string(config.stage_dir(Stage::Verified).join("a.foo.einmo")).unwrap();
+        let stamp = attested
+            .lines()
+            .rev()
+            .find(|line| line.contains("\"key\":\"stage:verified\""))
+            .expect("the reviewer's stamp line");
+        let unattested =
+            std::fs::read_to_string(config.stage_dir(Stage::Checked).join("b.foo.einmo")).unwrap();
+        std::fs::write(
+            config.stage_dir(Stage::Verified).join("b.foo.einmo"),
+            format!("{}\n{stamp}\n", unattested.trim_end_matches('\n')),
+        )
+        .unwrap();
+
+        let problems = verified_problems(&config);
+        assert_eq!(kinds(&problems), ["signature-does-not-verify"]);
+        assert!(problems[0].to_string().contains("verified/b.foo.einmo"));
+    }
+
+    /// Nor can a whole attested artifact stand in for a different case.
+    #[test]
+    fn an_attested_artifact_copied_over_another_case_fails_the_gate() {
+        let (_tmp, config) = one_attested_one_not();
+        let verified = config.stage_dir(Stage::Verified);
+        std::fs::copy(verified.join("a.foo.einmo"), verified.join("b.foo.einmo")).unwrap();
+        let problems = verified_problems(&config);
+        assert!(!problems.is_empty());
+        assert!(
+            problems
+                .iter()
+                .all(|p| p.to_string().contains("b.foo.einmo")),
+            "{problems:?}"
+        );
+    }
+
+    /// And simply leaving the case out of verified/ is a failure, not a pass.
+    #[test]
+    fn a_case_absent_from_verified_fails_the_gate() {
+        let (_tmp, config) = one_attested_one_not();
+        let problems = verified_problems(&config);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].to_string().contains("b.foo.einmo"));
+    }
+
     // ---- a key prefix must be too long to brute-force ----
 
     /// A reviewer prefix of a few characters names no one: a matching key can
