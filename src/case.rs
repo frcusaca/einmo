@@ -355,7 +355,9 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
                 && theirs.status == ours.status
                 && theirs.status_detail == ours.status_detail
                 && theirs.reference == ours.reference;
-            if sections_same && claims_same {
+            // Nor is a destination carrying unsigned text co-signed: the
+            // text would sit under the new signature looking vouched for.
+            if sections_same && claims_same && existing.advisory().is_none() {
                 let my_pubkey = key.pubkey_hex();
                 if existing
                     .stamps()
@@ -386,6 +388,9 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         // the source's own (already verified) stamp
         // chain forward and append exactly one new destination stamp.
         let mut file = src_file;
+        // The advisory block is unsigned and belongs to a flagged sink; it
+        // is never carried into a stage under a new signature.
+        file.clear_advisory();
         file.append_stage_stamp_with(to.stamp_key(), key);
         let bytes = file.serialize()?;
         self.storage

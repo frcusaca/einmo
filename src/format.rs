@@ -413,6 +413,11 @@ impl EinmoFile {
         self.advisory = Some(advisory.into());
     }
 
+    /// Drop the unsigned advisory block. Nothing signed changes.
+    pub(crate) fn clear_advisory(&mut self) {
+        self.advisory = None;
+    }
+
     /// The exact file bytes **before the first stamp line** — the message the
     /// generation chain and every stage stamp cover.
     ///

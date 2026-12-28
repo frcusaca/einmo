@@ -1164,7 +1164,7 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
             );
         }
         if let Some(adv) = file.advisory() {
-            println!("advisory: {adv}");
+            println!("advisory (UNSIGNED: anyone can add or change this text): {adv}");
         }
     }
     Ok(ExitCode::SUCCESS)

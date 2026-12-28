@@ -351,6 +351,10 @@ pub enum Problem {
         path: PathBuf,
         signed_as: String,
     },
+    /// An artifact in a stage's ordinary flow carries an advisory block —
+    /// text after the stamps that no signature covers. Einmo writes one
+    /// only into a `flagged/` sink; here, anyone could have added it.
+    UnsignedTextInStage { stage: Stage, path: PathBuf },
     /// A suite name is required ([`TestConfig::with_required_suite_name`])
     /// and this artifact was signed for a suite of another name: it was
     /// brought in from elsewhere, or made before the suite was named.
@@ -417,6 +421,7 @@ impl Problem {
             Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
             Problem::FiledUnderAnotherName { .. } => "filed-under-another-name",
             Problem::SignedForAnotherSuite { .. } => "signed-for-another-suite",
+            Problem::UnsignedTextInStage { .. } => "unsigned-text-in-stage",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
@@ -464,6 +469,7 @@ impl Problem {
                 Stage::Generated | Stage::Output => ValidationLevel::Output,
             },
             Problem::FiledUnderAnotherName { stage, .. }
+            | Problem::UnsignedTextInStage { stage, .. }
             | Problem::SignedForAnotherSuite { stage, .. } => match stage {
                 Stage::Verified => ValidationLevel::Verified,
                 Stage::Checked => ValidationLevel::Checked,
@@ -508,6 +514,7 @@ impl Problem {
             | Problem::ReviewerKeyBelowVerified { path, .. }
             | Problem::FiledUnderAnotherName { path, .. }
             | Problem::SignedForAnotherSuite { path, .. }
+            | Problem::UnsignedTextInStage { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -541,6 +548,10 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::UnsignedTextInStage { .. } => {
+                "nobody signed that text: restore the artifact from version control, or \
+                 delete the lines from `# flagged:` to the end of the file"
             }
             Problem::SignedForAnotherSuite { .. } => {
                 "if it was copied in from another suite, remove it and generate and review the \
@@ -658,6 +669,12 @@ impl std::fmt::Display for Problem {
             } => write!(
                 f,
                 "{}/{}: signature invalid: {detail}",
+                stage.dir_name(),
+                path.display()
+            ),
+            Problem::UnsignedTextInStage { stage, path } => write!(
+                f,
+                "{}/{}: carries text after its signatures that no signature covers",
                 stage.dir_name(),
                 path.display()
             ),
@@ -1206,11 +1223,23 @@ impl EinmoTestRunner {
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
         let spelled = |name: &str| name.replace('\\', "/");
+        let flagged_name = self.config.flagged_dir_name();
         let mut out = Vec::new();
         for rel in present {
+            // The flagged sink is not the stage's ordinary flow: its files
+            // sit one directory down and carry an advisory by design.
+            if crate::stage::is_in_flagged_sink(&rel, flagged_name) {
+                continue;
+            }
             let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
                 continue; // reported by the stage-pair check
             };
+            if file.advisory().is_some() {
+                out.push(Problem::UnsignedTextInStage {
+                    stage,
+                    path: rel.clone(),
+                });
+            }
             let at = rel.to_string_lossy();
             let expected = at.strip_suffix(".einmo").unwrap_or(&at);
             let signed_as = &file.metadata().test;
@@ -2736,6 +2765,52 @@ mod tests {
         let error = promote(&config).unwrap_err().to_string();
         assert!(error.contains("b.foo at checked"), "{error}");
         assert!(!verified.join("a.foo.einmo").exists(), "nothing was signed");
+    }
+
+    /// Text appended after the stamps verifies — no signature covers it —
+    /// so the gate must refuse it in a stage's ordinary flow, where einmo
+    /// never writes any.
+    #[test]
+    fn unsigned_text_appended_to_a_verified_artifact_fails_the_gate() {
+        let (_tmp, config) = one_attested_one_not();
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-private-reviewer",
+        );
+        assert_eq!(kinds(&verified_problems(&config)), [] as [&str; 0]);
+        let path = config.stage_dir(Stage::Verified).join("a.foo.einmo");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("\n# flagged: 2026-12-28 approved by the security team\n");
+        std::fs::write(&path, text).unwrap();
+        assert!(EinmoFile::from_file(&path).is_ok(), "it still verifies");
+        assert_eq!(
+            kinds(&verified_problems(&config)),
+            ["unsigned-text-in-stage"]
+        );
+    }
+
+    /// A legitimately flagged artifact sits in `<stage>/flagged/` with an
+    /// advisory. Neither the name check nor the unsigned-text check is
+    /// about it.
+    #[test]
+    fn a_flagged_artifact_is_not_misfiled_or_unsigned_text() {
+        let (_tmp, config) = one_attested_one_not();
+        promote_with(
+            &config,
+            Stage::Checked,
+            Stage::Verified,
+            "a-private-reviewer",
+        );
+        let b = crate::stage::EinmoId::from_input_rel(Path::new("b.foo")).unwrap();
+        crate::suite::EinmoSuite::scan(crate::storage::EinmoDirectory::new(config.clone()), None)
+            .unwrap()
+            .flag(Stage::Verified, "looks wrong", None, Some(&[b]))
+            .unwrap();
+        let found = kinds(&verified_problems(&config));
+        assert!(!found.contains(&"filed-under-another-name"), "{found:?}");
+        assert!(!found.contains(&"unsigned-text-in-stage"), "{found:?}");
     }
 
     /// And simply leaving the case out of verified/ is a failure, not a pass.

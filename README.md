@@ -234,6 +234,18 @@ The name is a setting in a file in the repository. It stops artifacts being
 brought in from elsewhere; it does not stop someone who can edit
 `einmo.toml` from renaming the suite to match them.
 
+### Unsigned text after the signatures
+
+A flagged artifact ends with an advisory block (`# flagged: …`) that no
+signature covers — it is a note, written into a `flagged/` sink. Because it
+is unsigned, the same text can be appended to any artifact without breaking
+a signature. So:
+
+- a gate fails with `unsigned-text-in-stage` when an artifact in a stage's
+  ordinary flow (not its `flagged/` sink) carries one;
+- `einmo show` labels the block `UNSIGNED`;
+- promotion never carries the block into the destination.
+
 ### What promotion refuses to sign
 
 `einmo promote` reads every artifact it is about to sign **before signing
@@ -2100,6 +2112,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (21)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"Unsigned text after the signatures"
+(`unsigned-text-in-stage`).
 
 **Date**: 2026-12-28 (20)
 **Updated By**: Claude Code (Fable 5.2)
