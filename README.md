@@ -356,6 +356,12 @@ signed.
 
 The browser review page does the same for the bodies and diffs it shows.
 
+The page's own script can be run against a live server without a browser:
+`node scripts/review_page_check.js src/dhtml/review.html <socket> <session>`
+opens every case, decides, shows the plan and executes it, and fails if the
+page reports an error or cannot show a case. It checks the page's logic and
+requests, not its layout or keyboard handling.
+
 ### The path must be a suite
 
 Every command that takes a suite directory refuses a path that does not
@@ -2291,6 +2297,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (49)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `scripts/review_page_check.js`.
 
 **Date**: 2026-12-28 (48)
 **Updated By**: Claude Code (Fable 5.2)

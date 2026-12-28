@@ -208,6 +208,9 @@ cat > "$DIFF_HELPER" << 'DIFFEOF'
 #!/usr/bin/env bash
 set -euo pipefail
 SOCKET="$1" SESSION="$2" CASE_ID="$3" OUTFILE="$4"
+# The id as ONE path segment: a case in a sub-directory, or with # ? % or a
+# space in its name, is otherwise a different request (or a different case).
+CASE_ID="$(jq -rn --arg v "$CASE_ID" '$v|@uri')"
 json="$(curl -sS --unix-socket "$SOCKET" \
     "http://einmo-review-client/einmo/$SESSION/cases/$CASE_ID/diff/output/checked" \
     2>/dev/null || true)"
@@ -262,7 +265,11 @@ while (( idx < ${#ids[@]} )); do
     # verified body, each a separate GET — the server's single-flight
     # cache means re-fetching the same artifact across a session is cheap
     # after the first read.
-    detail_json="$(api GET "/einmo/$SESSION/cases/$id")"
+    # The id as ONE path segment of every request below: unencoded, a case
+    # in a sub-directory matches no route, `#` and `?` cut the request
+    # short, and `%41` names a different case.
+    eid="$(jq -rn --arg v "$id" '$v|@uri')"
+    detail_json="$(api GET "/einmo/$SESSION/cases/$eid")"
     stages_line="$(echo "$detail_json" | jq -r \
         '.stages | map("\(.[0]):\(.[1] // "—")") | join(" ")')"
     echo "   $stages_line"
@@ -273,7 +280,7 @@ while (( idx < ${#ids[@]} )); do
     declare -A pane=()
     for stage in output checked verified; do
         p="$TMP/$stage--$base"
-        if body_json="$(api GET "/einmo/$SESSION/cases/$id/body/$stage")" \
+        if body_json="$(api GET "/einmo/$SESSION/cases/$eid/body/$stage")" \
             && echo "$body_json" | jq -e '.sections' >/dev/null 2>&1; then
             echo "$body_json" | jq -r '.sections[] | "=== \(.[0]) ===\n\(.[1])"' > "$p"
         else
@@ -353,7 +360,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             # local array to search or splice (EIMP-2.md §5); a bare DELETE
             # is a no-op if nothing was pending, so this is safe to send
             # unconditionally.
-            resp="$(api DELETE "/einmo/$SESSION/cases/$id/decision" "")"
+            resp="$(api DELETE "/einmo/$SESSION/cases/$eid/decision" "")"
             undo_error="$(echo "${resp:-}" | jq -r '.error // empty' 2>/dev/null || true)"
             if [[ -n "$undo_error" ]]; then
                 echo "   undo failed: $undo_error"
@@ -366,7 +373,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             ;;
         c*)
             put_body='{"kind":"promote","to":"checked"}'
-            resp="$(api PUT "/einmo/$SESSION/cases/$id/decision" "$put_body")"
+            resp="$(api PUT "/einmo/$SESSION/cases/$eid/decision" "$put_body")"
             put_error="$(echo "${resp:-}" | jq -r '.error // empty' 2>/dev/null || true)"
             if [[ -n "$put_error" ]]; then
                 echo "   decision failed: $put_error"
@@ -377,7 +384,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             ;;
         v*)
             put_body='{"kind":"promote","to":"verified"}'
-            resp="$(api PUT "/einmo/$SESSION/cases/$id/decision" "$put_body")"
+            resp="$(api PUT "/einmo/$SESSION/cases/$eid/decision" "$put_body")"
             put_error="$(echo "${resp:-}" | jq -r '.error // empty' 2>/dev/null || true)"
             if [[ -n "$put_error" ]]; then
                 echo "   decision failed: $put_error"
@@ -392,7 +399,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             else
                 read -r -p "   flag $default_flag_stage — reason: " reason </dev/tty || reason=""
                 flag_body="$(jq -n --arg reason "$reason" '{reason: $reason}')"
-                resp="$(api POST "/einmo/$SESSION/cases/$id/flag/$default_flag_stage" "$flag_body")"
+                resp="$(api POST "/einmo/$SESSION/cases/$eid/flag/$default_flag_stage" "$flag_body")"
                 flag_error="$(echo "${resp:-}" | jq -r '.error // empty' 2>/dev/null || true)"
                 if [[ -n "$flag_error" ]]; then
                     echo "   flag failed: $flag_error"
@@ -406,7 +413,7 @@ nnoremap <silent> \\D :call EinmoReviewToggleDiffAll()<CR>"
             if [[ -z "$default_retract_stage" ]]; then
                 echo "   nothing to kick: not currently checked or verified"
             else
-                resp="$(api POST "/einmo/$SESSION/cases/$id/retract/$default_retract_stage" "")"
+                resp="$(api POST "/einmo/$SESSION/cases/$eid/retract/$default_retract_stage" "")"
                 retract_error="$(echo "${resp:-}" | jq -r '.error // empty' 2>/dev/null || true)"
                 if [[ -n "$retract_error" ]]; then
                     echo "   kick failed: $retract_error"

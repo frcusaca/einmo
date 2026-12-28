@@ -1523,6 +1523,53 @@ mod tests {
         assert!(REVIEW_DHTML.contains("${visible(s[1])}"));
         assert!(REVIEW_DHTML.contains("escHtml(visible(text))"));
         assert!(REVIEW_DHTML.contains("plan.evaluator_errors"));
+        // Every request names its case as one encoded path segment.
+        assert!(!REVIEW_DHTML.contains("/cases/${c.id}"));
+        assert!(REVIEW_DHTML.contains("encodeURIComponent(c.id)"));
+        // And an answer with no body is not parsed as JSON.
+        assert!(REVIEW_DHTML.contains("await r.text()"));
+    }
+
+    /// A case in a sub-directory, or whose name holds `#`, `?`, `%` or a
+    /// space, is reached by its id percent-encoded as ONE path segment —
+    /// which is how the review page asks for it.
+    #[tokio::test]
+    async fn a_case_is_reached_by_its_encoded_id_whatever_its_name() {
+        let ctx = test_context();
+        let names = [
+            "sub/deep.foo",
+            "h#ash.foo",
+            "q?mark.foo",
+            "pct%41.foo",
+            "sp ace.foo",
+        ];
+        std::fs::create_dir_all(ctx.path().join("input/sub")).unwrap();
+        for name in names {
+            write_input(ctx.path(), name, "{1+1;}");
+        }
+        generate_and_accept(ctx.path());
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(ctx.path());
+        let app = router(state);
+        for (name, encoded) in names.iter().zip([
+            "sub%2Fdeep.foo",
+            "h%23ash.foo",
+            "q%3Fmark.foo",
+            "pct%2541.foo",
+            "sp%20ace.foo",
+        ]) {
+            let req = Request::get(format!("/einmo/{session}/cases/{encoded}/body/output"))
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{name}");
+        }
+        // Unencoded, `%41` is the letter A: a different case, which this
+        // suite does not have.
+        let req = Request::get(format!("/einmo/{session}/cases/pct%41.foo/body/output"))
+            .body(Body::empty())
+            .unwrap();
+        assert_ne!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
     }
 
     #[tokio::test]
