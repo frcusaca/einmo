@@ -139,16 +139,9 @@ impl<S: EinmoStorage> EinmoSuite<S> {
             };
             let effect = match case.read(ArtifactLocation::Stage(to)) {
                 Ok(None) => PromotionEffect::New,
-                // The sections alone: the destination's copy carries one
-                // more stamp than its source by construction.
-                Ok(Some(existing))
-                    if existing.sections().len() == source.sections().len()
-                        && existing
-                            .sections()
-                            .iter()
-                            .zip(source.sections())
-                            .all(|(e, s)| e.name() == s.name() && e.body() == s.body()) =>
-                {
+                // The promotion's own rule, so the preview cannot call
+                // "same content" what the promotion then replaces.
+                Ok(Some(existing)) if crate::case::same_promoted_content(&existing, &source) => {
                     PromotionEffect::SameContent
                 }
                 // Different, or present but unreadable: either way what
@@ -568,6 +561,24 @@ mod tests {
         storage
             .write(&id("d.foo"), at(Stage::Output), &signed_bytes("d.foo", "4"))
             .unwrap();
+        // e: verified holds the same sections under an unsigned note. The
+        // promotion replaces such a copy, so the preview must not call it
+        // the same.
+        let noted = {
+            let mut file = crate::verify::verify_bytes(&also_signed_at(
+                Stage::Verified,
+                &checked("e.foo", "5"),
+            ))
+            .unwrap();
+            file.set_advisory("# flagged: a note nobody signed".to_string());
+            file.serialize().unwrap()
+        };
+        storage
+            .write(&id("e.foo"), at(Stage::Checked), &checked("e.foo", "5"))
+            .unwrap();
+        storage
+            .write(&id("e.foo"), at(Stage::Verified), &noted)
+            .unwrap();
 
         let suite = EinmoSuite::scan(storage, None).unwrap();
         let preview = suite
@@ -579,6 +590,7 @@ mod tests {
                 (id("a.foo"), PromotionEffect::New, Status::Normal),
                 (id("b.foo"), PromotionEffect::Replaces, Status::Normal),
                 (id("c.foo"), PromotionEffect::SameContent, Status::Normal),
+                (id("e.foo"), PromotionEffect::Replaces, Status::Normal),
             ]
         );
         let only_b = suite

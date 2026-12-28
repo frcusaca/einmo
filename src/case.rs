@@ -352,48 +352,32 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
             }
         };
 
-        if let Some(existing) = existing {
-            let sections_same = crate::einmo_suite::body_sections(&existing, None)
-                == crate::einmo_suite::body_sections(&src_file, None);
-            // Co-signing signs the DESTINATION's bytes. Its sections are
-            // the ones just compared; what it says about itself must be
-            // what the source says too, or the new stamp would vouch for a
-            // case name, suite, status or reference nobody promoted. (When
-            // and from which commit it was generated may differ: the same
-            // content regenerated is still the same content.)
-            let (theirs, ours) = (existing.metadata(), src_file.metadata());
-            let claims_same = theirs.test == ours.test
-                && theirs.suite == ours.suite
-                && theirs.status == ours.status
-                && theirs.status_detail == ours.status_detail
-                && theirs.reference == ours.reference;
-            // Nor is a destination carrying unsigned text co-signed: the
-            // text would sit under the new signature looking vouched for.
-            if sections_same && claims_same && existing.advisory().is_none() {
-                let my_pubkey = key.pubkey_hex();
-                if existing
-                    .stamps()
-                    .has_stage_stamp_from(to.stamp_key(), &my_pubkey)
-                {
-                    // True no-op: destination already reflects this exact
-                    // content, already signed by this exact key.
-                    return Ok(PromoteOutcome::AlreadySigned {
-                        non_human,
-                        passphrase_score: None,
-                    });
-                }
-                // Content matches, new signer: append onto the EXISTING
-                // file, preserving every prior stamp.
-                let mut appended = existing;
-                appended.append_stage_stamp_with(to.stamp_key(), key);
-                let bytes = appended.serialize()?;
-                self.storage
-                    .write(&self.id, ArtifactLocation::Stage(to), &bytes)?;
-                return Ok(PromoteOutcome::CoSigned {
+        if let Some(existing) = existing
+            && same_promoted_content(&existing, &src_file)
+        {
+            let my_pubkey = key.pubkey_hex();
+            if existing
+                .stamps()
+                .has_stage_stamp_from(to.stamp_key(), &my_pubkey)
+            {
+                // True no-op: destination already reflects this exact
+                // content, already signed by this exact key.
+                return Ok(PromoteOutcome::AlreadySigned {
                     non_human,
                     passphrase_score: None,
                 });
             }
+            // Content matches, new signer: append onto the EXISTING
+            // file, preserving every prior stamp.
+            let mut appended = existing;
+            appended.append_stage_stamp_with(to.stamp_key(), key);
+            let bytes = appended.serialize()?;
+            self.storage
+                .write(&self.id, ArtifactLocation::Stage(to), &bytes)?;
+            return Ok(PromoteOutcome::CoSigned {
+                non_human,
+                passphrase_score: None,
+            });
         }
 
         // Absent or genuinely different content: a fresh baseline — carry
@@ -570,6 +554,29 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         }
         Ok(retracted)
     }
+}
+
+/// Whether promoting `source` onto `existing` keeps `existing` (adding a
+/// signature to it, or doing nothing) rather than replacing it. The one
+/// rule, used by the promotion and by the preview shown before it.
+pub(crate) fn same_promoted_content(existing: &EinmoFile, source: &EinmoFile) -> bool {
+    let sections_same = crate::einmo_suite::body_sections(existing, None)
+        == crate::einmo_suite::body_sections(source, None);
+    // Co-signing signs the DESTINATION's bytes. Its sections are the ones
+    // just compared; what it says about itself must be what the source says
+    // too, or the new stamp would vouch for a case name, suite, status or
+    // reference nobody promoted. (When and from which commit it was
+    // generated may differ: the same content regenerated is still the same
+    // content.)
+    let (theirs, ours) = (existing.metadata(), source.metadata());
+    let claims_same = theirs.test == ours.test
+        && theirs.suite == ours.suite
+        && theirs.status == ours.status
+        && theirs.status_detail == ours.status_detail
+        && theirs.reference == ours.reference;
+    // Nor is a destination carrying unsigned text co-signed: the text would
+    // sit under the new signature looking vouched for.
+    sections_same && claims_same && existing.advisory().is_none()
 }
 
 #[cfg(test)]

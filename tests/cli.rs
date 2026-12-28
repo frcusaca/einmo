@@ -1040,6 +1040,34 @@ fn list_json_quotes_an_awkward_case_name() {
     assert_eq!(names, ["a.txt.einmo", "b.txt.einmo", "quo\"te.txt.einmo"]);
 }
 
+/// With both `--stdin-passphrase` and `-`, standard input is the
+/// passphrase line and then the file names — in that order. Read the other
+/// way round, the passphrase is taken for a case name and printed in the
+/// refusal.
+#[test]
+fn stdin_carries_the_passphrase_line_then_the_file_names() {
+    let suite = Suite::at_checked();
+    let phrase = "a long phrase only the reviewer knows";
+    let ran = suite.run_with_stdin(
+        &[
+            "promote",
+            "checked",
+            "to",
+            "verified",
+            ".",
+            "-",
+            "--stdin-passphrase",
+        ],
+        &format!("{phrase}\na.txt\n"),
+    );
+    assert_eq!(ran.code, 0, "{}\n{}", ran.out, ran.err);
+    assert!(!ran.err.contains(phrase), "{}", ran.err);
+    assert!(!ran.out.contains(phrase), "{}", ran.out);
+    assert!(ran.out.contains("promoted 1 file(s)"), "{}", ran.out);
+    assert!(suite.exists("verified/a.txt.einmo"));
+    assert!(!suite.exists("verified/b.txt.einmo"));
+}
+
 #[test]
 fn seal_and_census_report_the_seal_and_who_signed() {
     let suite = Suite::at_checked();

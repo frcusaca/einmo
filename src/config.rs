@@ -1532,6 +1532,8 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                 "ignore_catastrophe_crumbs" => v
                     .as_array()
                     .is_some_and(|items| items.iter().all(toml::Value::is_str)),
+                // A negative `parallel` has always meant "one at a time".
+                "parallel" => v.is_integer(),
                 _ => v.as_integer().is_some_and(|n| n >= 0),
             };
             if !fits {
@@ -1871,6 +1873,7 @@ mod tests {
         // A `[suite]` value of the wrong type is an error too.
         for toml in [
             "[suite]\nparallel = \"4\"\n",
+            "[suite]\nparallel = 1.5\n",
             "[suite]\nduration_limit = \"5\"\n",
             "[suite]\nsuite_duration_limit = -1\n",
             "[suite]\nwalk_depth_limit = 2.5\n",

@@ -681,6 +681,14 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     if let Some(limit) = args.walk_depth_limit {
         config = config.with_walk_depth_limit(limit);
     }
+    // Standard input is read in the order it is documented: the passphrase
+    // line first, then any file names. Reading the names first would take
+    // the passphrase for a case name — and print it in the refusal.
+    let stdin_passphrase = if args.stdin_passphrase {
+        Some(read_stdin_line()?)
+    } else {
+        None
+    };
     let files = resolve_files(positional_files)?;
     let ids = files_ref_to_ids(&files, &config)?;
     require_named_at(ids.as_deref(), from, &config, "promote")?;
@@ -691,7 +699,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
         let preview = suite.promotion_preview(from, to, args.filter.as_deref(), ids.as_deref())?;
         eprint!("{}", attestation_preview(&work_dir, from, &preview));
     }
-    let key = resolve_promotion_key(to, &args, &config)?;
+    let key = resolve_promotion_key(to, &args, &config, stdin_passphrase)?;
     let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
 
     // Warn on any non-human verified attestation and print passphrase score if available.
@@ -761,7 +769,7 @@ fn attestation_preview(
             Replaces => "REPLACES a different verified result",
             SameContent => "same content",
         };
-        let _ = writeln!(out, "  {id}  ({what})");
+        let _ = writeln!(out, "  {}  ({what})", visible_text(id.as_str()));
     }
     if preview.len() > SHOWN {
         let _ = writeln!(
@@ -784,7 +792,7 @@ fn attestation_preview(
             errors.len()
         );
         for (id, _, status) in errors.iter().take(SHOWN) {
-            let _ = writeln!(out, "  {id}  ({status})");
+            let _ = writeln!(out, "  {}  ({status})", visible_text(id.as_str()));
         }
         if errors.len() > SHOWN {
             let _ = writeln!(out, "  … and {} more", errors.len() - SHOWN);
@@ -795,12 +803,12 @@ fn attestation_preview(
 
 /// Resolve the destination stage's key (only `* to verified` truly needs one;
 /// the `output to checked`/config defaults resolve without a prompt).
-fn resolve_promotion_key(to: Stage, args: &PromoteArgs, config: &TestConfig) -> Result<KeySource> {
-    let stdin_line = if args.stdin_passphrase {
-        Some(read_stdin_line()?)
-    } else {
-        None
-    };
+fn resolve_promotion_key(
+    to: Stage,
+    args: &PromoteArgs,
+    config: &TestConfig,
+    stdin_line: Option<String>,
+) -> Result<KeySource> {
     let env_pass = std::env::var("EINMO_PASSPHRASE").ok();
     let inputs = KeyCascadeInputs {
         cli_passphrase: args.passphrase.as_deref(),
@@ -1032,16 +1040,37 @@ fn differing_sections_diff(
 /// terminal show something other than what was signed.
 ///
 /// Line feeds and tabs are kept. Other C0 controls and DEL become their
-/// control pictures (`␛`, `␍`, …); C1 controls and the invisible or
-/// direction-changing format characters become `\u{…}`.
+/// control pictures (`␛`, `␍`, …). C1 controls become `\u{…}`, and so do
+/// the characters that are invisible, change direction, or are a space
+/// that is not the space: soft hyphen, fillers, bidirectional marks and
+/// overrides, zero-width and odd-width spaces, tag characters. The same
+/// set is in `visible` in `src/dhtml/review.html`.
+///
+/// Not covered, and not coverable by replacing characters: combining
+/// marks, look-alike letters of another script, emoji variation selectors,
+/// and the two ways of composing an accented letter.
 fn visible_text(text: &str) -> std::borrow::Cow<'_, str> {
     let acts = |c: char| {
         (c.is_control() && c != '\n' && c != '\t')
             || matches!(c,
-                '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{2069}'
-                | '\u{feff}')
+                '\u{a0}'
+                | '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{1680}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{2000}'..='\u{200f}'
+                | '\u{2028}'..='\u{202f}'
+                | '\u{205f}'..='\u{206f}'
+                | '\u{2800}'
+                | '\u{3000}'
+                | '\u{3164}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}')
     };
     if !text.chars().any(acts) {
         return std::borrow::Cow::Borrowed(text);
@@ -1624,7 +1653,12 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
                     format!("{}:{}", s.dir_name(), mark)
                 })
                 .collect();
-            println!("{}\t{}\t{}", row.rel, row.state.word(), marks.join(" "));
+            println!(
+                "{}\t{}\t{}",
+                visible_text(&row.rel.to_string()),
+                row.state.word(),
+                marks.join(" ")
+            );
         }
     }
     if !args.json {
@@ -1927,12 +1961,16 @@ struct CommandEvaluator {
 /// Kill every process in the group `pgid`. Asked of the system's `kill`:
 /// the standard library can signal only the one child it started, and the
 /// shell's own children hold the output pipe open.
-fn kill_process_group(pgid: u32) {
-    let _ = std::process::Command::new("kill")
+///
+/// Returns whether the signal was sent. It is not when there is no `kill`
+/// to run, or when the group is already gone.
+fn kill_process_group(pgid: u32) -> bool {
+    std::process::Command::new("kill")
         .args(["-KILL", "--", &format!("-{pgid}")])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status();
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 impl crate::einmo_suite::Evaluator for CommandEvaluator {
@@ -1969,8 +2007,17 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
                 scope.spawn(move || {
                     use std::sync::mpsc::RecvTimeoutError::Timeout;
                     if wait_for_finish.recv_timeout(limit) == Err(Timeout) {
-                        timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
-                        kill_process_group(pgid);
+                        // Only an evaluator einmo did stop is reported as
+                        // stopped: if the signal could not be sent, its
+                        // output — should it ever end — is its own.
+                        if kill_process_group(pgid) {
+                            timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
+                        } else {
+                            eprintln!(
+                                "einmo: warning: the evaluator reached its time limit but \
+                                 could not be stopped (is `kill` on PATH?); waiting for it"
+                            );
+                        }
                     }
                 });
             }
@@ -2428,6 +2475,14 @@ mod tests {
         assert_eq!(visible_text("x\u{9b}2K"), "x\\u{9b}2K");
         assert_eq!(visible_text("ab\u{202e}dc"), "ab\\u{202e}dc");
         assert_eq!(visible_text("a\u{200b}b\u{feff}"), "a\\u{200b}b\\u{feff}");
+        // A space that is not the space, a soft hyphen, an Arabic letter
+        // mark, a deprecated format character, a tag character.
+        assert_eq!(visible_text("1\u{a0}000"), "1\\u{a0}000");
+        assert_eq!(
+            visible_text("a\u{ad}b\u{61c}c\u{206a}d\u{3000}e"),
+            "a\\u{ad}b\\u{61c}c\\u{206a}d\\u{3000}e"
+        );
+        assert_eq!(visible_text("ok\u{e0041}"), "ok\\u{e0041}");
         // Ordinary text — including line feeds, tabs and non-Latin text —
         // is untouched, and not copied.
         let plain = "line one\n\tindented ✓ 结果 café\n";

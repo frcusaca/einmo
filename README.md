@@ -341,7 +341,11 @@ A result is reviewed by reading it. `einmo compare --diff`, `einmo show`
 and `einmo body` (when writing to a terminal) show any character a terminal
 would act on instead of sending it: an escape sequence appears as `␛[2K`, a
 carriage return as `␍`, a right-to-left override or zero-width character as
-`\u{202e}`. Otherwise a result could erase and rewrite its own line on
+`\u{202e}`, a no-break space as `\u{a0}`. Case names in `einmo list` are
+shown the same way. This cannot catch everything: a combining mark, a
+look-alike letter from another script, or an accented letter composed two
+different ways still looks the same on screen — `einmo compare` is what
+tells such results apart. Otherwise a result could erase and rewrite its own line on
 screen, and the reviewer would approve text that was never signed.
 `einmo body` piped to a program or a file writes the bytes exactly as
 signed.
@@ -2283,6 +2287,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (47)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"What a reviewer is shown cannot drive the terminal" — the
+wider character set and what it cannot cover.
 
 **Date**: 2026-12-28 (46)
 **Updated By**: Claude Code (Fable 5.2)
