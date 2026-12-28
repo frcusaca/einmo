@@ -717,9 +717,11 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
                 promoted.rel_path.display()
             );
         }
-        if let Some(score) = promoted.passphrase_score {
-            println!("passphrase score: {score:.4}");
-        }
+    }
+    // One passphrase signed the whole batch, so the score is one number:
+    // it was printed once per file.
+    if let Some(score) = report.promoted.iter().find_map(|p| p.passphrase_score) {
+        println!("passphrase score: {score:.4}");
     }
     if args.json {
         println!(
