@@ -2687,6 +2687,42 @@ mod tests {
         assert!(!kinds(&verified_problems(&same)).contains(&"signed-for-another-suite"),);
     }
 
+    /// Promotion refuses to add a signature to an artifact filed under
+    /// another case's name or signed for another suite — and signs nothing
+    /// else in the batch either.
+    #[test]
+    fn promotion_signs_nothing_when_a_source_is_not_the_cases_own() {
+        let promote = |config: &TestConfig| {
+            crate::suite::EinmoSuite::scan(
+                crate::storage::EinmoDirectory::new(config.clone()),
+                None,
+            )
+            .unwrap()
+            .promote(
+                Stage::Checked,
+                Stage::Verified,
+                &crate::config::KeySource::from_passphrase("a-private-reviewer"),
+                None,
+                None,
+            )
+        };
+        let (_tmp, config) = one_attested_one_not();
+        let verified = config.stage_dir(Stage::Verified);
+        std::fs::remove_dir_all(&verified).unwrap();
+
+        let other = config.clone().with_required_suite_name("acme/other");
+        let error = promote(&other).unwrap_err().to_string();
+        assert!(error.contains("signed for the suite"), "{error}");
+        assert!(!verified.join("a.foo.einmo").exists());
+
+        // b sorts after a: a is fine, b is a's artifact under b's name.
+        let checked = config.stage_dir(Stage::Checked);
+        std::fs::copy(checked.join("a.foo.einmo"), checked.join("b.foo.einmo")).unwrap();
+        let error = promote(&config).unwrap_err().to_string();
+        assert!(error.contains("signed as the case `a.foo`"), "{error}");
+        assert!(!verified.join("a.foo.einmo").exists(), "nothing was signed");
+    }
+
     /// And simply leaving the case out of verified/ is a failure, not a pass.
     #[test]
     fn a_case_absent_from_verified_fails_the_gate() {

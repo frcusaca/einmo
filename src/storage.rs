@@ -59,6 +59,12 @@ pub trait EinmoStorage {
     /// Any I/O failure other than "does not exist".
     fn remove(&self, id: &EinmoId, at: ArtifactLocation) -> Result<()>;
 
+    /// The suite name every artifact must be signed for, if the suite is
+    /// named ([`TestConfig::with_required_suite_name`]). `None` by default.
+    fn required_suite_name(&self) -> Option<&str> {
+        None
+    }
+
     /// Every case id with something at `at` — an input file, or a stage
     /// artifact. Building the full cross-stage union is the caller's job
     /// (`EinmoSuite`, a later phase), not this trait's.
@@ -118,6 +124,10 @@ impl EinmoStorage for EinmoDirectory {
     fn write(&self, id: &EinmoId, at: ArtifactLocation, bytes: &[u8]) -> Result<()> {
         let path = self.artifact_path(id, at);
         crate::stage::write_artifact(self.config().work_dir(), &path, bytes)
+    }
+
+    fn required_suite_name(&self) -> Option<&str> {
+        self.config().required_suite_name()
     }
 
     fn remove(&self, id: &EinmoId, at: ArtifactLocation) -> Result<()> {

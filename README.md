@@ -234,6 +234,14 @@ The name is a setting in a file in the repository. It stops artifacts being
 brought in from elsewhere; it does not stop someone who can edit
 `einmo.toml` from renaming the suite to match them.
 
+### What promotion refuses to sign
+
+`einmo promote` reads every artifact it is about to sign **before signing
+any**, and stops — having signed nothing — if one of them does not verify,
+was signed as a different case, or (with `[suite] name` set) was signed for
+a different suite. The error names the case. A batch that fails leaves the
+destination stage as it was.
+
 ### An artifact written by a newer einmo
 
 The first line of every artifact declares its format version (`#einmo 1 …`).
@@ -2092,6 +2100,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (20)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"What promotion refuses to sign".
 
 **Date**: 2026-12-28 (19)
 **Updated By**: Claude Code (Fable 5.2)

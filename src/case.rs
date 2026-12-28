@@ -326,16 +326,7 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         }
         let non_human = to == Stage::Verified && is_computer_key(&key.pubkey_hex());
 
-        let src_bytes = self
-            .storage
-            .read(&self.id, ArtifactLocation::Stage(from))?
-            .ok_or_else(|| {
-                EinmoError::Verification(format!(
-                    "{}: no artifact at the {from} stage to promote",
-                    self.id
-                ))
-            })?;
-        let src_file = verify_bytes(&src_bytes)?; // verify-on-inspect the source
+        let src_file = self.promotable_source(from)?;
 
         let existing = match classify_optional_bytes(
             self.storage.read(&self.id, ArtifactLocation::Stage(to))?,
@@ -391,6 +382,55 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
             non_human,
             passphrase_score: None,
         })
+    }
+
+    /// Read and verify the artifact a promotion from `from` would sign, and
+    /// refuse one that is not this case's own: signed under another case's
+    /// name, or — when the suite is named — for another suite. Every
+    /// signature on such a file is genuine, so verification alone lets a
+    /// promotion add a new one to content filed where it does not belong.
+    ///
+    /// # Errors
+    /// [`EinmoError::Verification`] if the source is absent, fails
+    /// verify-on-inspect, or is not this case's own.
+    pub(crate) fn promotable_source(&self, from: Stage) -> Result<EinmoFile> {
+        let src_bytes = self
+            .storage
+            .read(&self.id, ArtifactLocation::Stage(from))?
+            .ok_or_else(|| {
+                EinmoError::Verification(format!(
+                    "{}: no artifact at the {from} stage to promote",
+                    self.id
+                ))
+            })?;
+        // verify-on-inspect the source, and say WHICH case failed: a batch
+        // promotion reports one error for many files.
+        let file = verify_bytes(&src_bytes).map_err(|error| match error {
+            EinmoError::Verification(detail) => {
+                EinmoError::Verification(format!("{} at {from}: {detail}", self.id))
+            }
+            other => other,
+        })?;
+        let spelled = |name: &str| name.replace('\\', "/");
+        let signed_as = &file.metadata().test;
+        if spelled(signed_as) != spelled(self.id.as_str()) {
+            return Err(EinmoError::Verification(format!(
+                "{}: the {from} artifact was signed as the case `{signed_as}`, not as this \
+                 one; nothing was signed",
+                self.id
+            )));
+        }
+        if let Some(expected) = self.storage.required_suite_name()
+            && file.metadata().suite != expected
+        {
+            return Err(EinmoError::Verification(format!(
+                "{}: the {from} artifact was signed for the suite `{}`, but this suite is \
+                 `{expected}`; nothing was signed",
+                self.id,
+                file.metadata().suite
+            )));
+        }
+        Ok(file)
     }
 
     /// Move this case's `stage` artifact into `stage`'s nested flagged
