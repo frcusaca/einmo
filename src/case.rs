@@ -343,7 +343,19 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         if let Some(existing) = existing {
             let sections_same = crate::einmo_suite::body_sections(&existing, None)
                 == crate::einmo_suite::body_sections(&src_file, None);
-            if sections_same {
+            // Co-signing signs the DESTINATION's bytes. Its sections are
+            // the ones just compared; what it says about itself must be
+            // what the source says too, or the new stamp would vouch for a
+            // case name, suite, status or reference nobody promoted. (When
+            // and from which commit it was generated may differ: the same
+            // content regenerated is still the same content.)
+            let (theirs, ours) = (existing.metadata(), src_file.metadata());
+            let claims_same = theirs.test == ours.test
+                && theirs.suite == ours.suite
+                && theirs.status == ours.status
+                && theirs.status_detail == ours.status_detail
+                && theirs.reference == ours.reference;
+            if sections_same && claims_same {
                 let my_pubkey = key.pubkey_hex();
                 if existing
                     .stamps()
@@ -540,6 +552,10 @@ mod tests {
     /// crate build by hand (e.g. `transitions.rs`'s `write_output`) — no
     /// filesystem, so it can be handed straight to any `EinmoStorage`.
     fn signed_bytes(rel: &str, output: &str, comments: &str) -> Vec<u8> {
+        signed_bytes_for_suite(rel, "s", output, comments)
+    }
+
+    fn signed_bytes_for_suite(rel: &str, suite: &str, output: &str, comments: &str) -> Vec<u8> {
         let bodies = vec![
             Section::new("INPUT", "{5;}"),
             Section::new("OUTPUT", output),
@@ -547,7 +563,7 @@ mod tests {
         ];
         let meta = Metadata {
             test: rel.into(),
-            suite: "s".into(),
+            suite: suite.into(),
             producer: "abc".into(),
             producer_diff: String::new(),
             generated: "2026-07-11T07:00:00Z".into(),
@@ -566,6 +582,42 @@ mod tests {
         let (stage, _) = derive_keypair("");
         file.set_stamps(Stamps::generate(&file.signed_prefix(), &configured, &stage));
         file.serialize().unwrap()
+    }
+
+    /// A destination whose sections match but which says something else
+    /// about itself — here, that it belongs to another suite — is not
+    /// co-signed. The promoter's stamp goes on what they promoted.
+    #[test]
+    fn promote_does_not_cosign_a_destination_that_claims_another_suite() {
+        let storage = InMemoryStorage::new();
+        let case_id = id("a.foo");
+        storage
+            .write(
+                &case_id,
+                ArtifactLocation::Stage(Stage::Output),
+                &signed_bytes("a.foo", "5", ""),
+            )
+            .unwrap();
+        storage
+            .write(
+                &case_id,
+                ArtifactLocation::Stage(Stage::Checked),
+                &signed_bytes_for_suite("a.foo", "another", "5", ""),
+            )
+            .unwrap();
+        let case = EinmoCase::new(case_id, &storage);
+        let outcome = case
+            .promote(Stage::Output, Stage::Checked, &derive("signer"))
+            .unwrap();
+        assert!(
+            matches!(outcome, PromoteOutcome::Promoted { .. }),
+            "{outcome:?}"
+        );
+        let checked = case
+            .read(ArtifactLocation::Stage(Stage::Checked))
+            .unwrap()
+            .unwrap();
+        assert_eq!(checked.metadata().suite, "s");
     }
 
     fn id(rel: &str) -> EinmoId {
