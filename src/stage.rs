@@ -507,7 +507,7 @@ pub fn write_artifact(suite_root: &Path, path: &Path, bytes: &[u8]) -> Result<()
 /// component under `suite_root`) is a symlink. Components that do not exist
 /// yet are fine. A `path` outside `suite_root` is checked in its final
 /// component only.
-fn refuse_symlinked_path(suite_root: &Path, path: &Path) -> Result<()> {
+pub(crate) fn refuse_symlinked_path(suite_root: &Path, path: &Path) -> Result<()> {
     let is_symlink = |p: &Path| {
         p.symlink_metadata()
             .is_ok_and(|meta| meta.file_type().is_symlink())
@@ -612,6 +612,22 @@ mod tests {
             .join("a.einmo");
         assert!(write_artifact(&suite, &path, b"x").is_err());
         assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+    }
+
+    /// Deleting is refused through a symlinked directory too; a link at the
+    /// artifact's own path is simply removed, which touches nothing outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_directory_is_refused_but_a_final_link_is_only_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(&outside).unwrap();
+        let suite = tmp.path().join("suite");
+        std::fs::create_dir_all(suite.join("checked")).unwrap();
+        symlink(&outside, &suite.join("checked").join("sub"));
+        let inside_link = suite.join("checked").join("sub").join("a.einmo");
+        assert!(refuse_symlinked_path(&suite, inside_link.parent().unwrap()).is_err());
+        assert!(refuse_symlinked_path(&suite, &suite.join("checked")).is_ok());
     }
 
     /// The stage directory itself may be a symlink: that is the user's own

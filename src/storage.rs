@@ -122,6 +122,11 @@ impl EinmoStorage for EinmoDirectory {
 
     fn remove(&self, id: &EinmoId, at: ArtifactLocation) -> Result<()> {
         let path = self.artifact_path(id, at);
+        // Removing a link at the artifact's own path removes only the link.
+        // A symlinked DIRECTORY above it would delete a file elsewhere.
+        if let Some(parent) = path.parent() {
+            crate::stage::refuse_symlinked_path(self.config().work_dir(), parent)?;
+        }
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
