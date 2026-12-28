@@ -188,10 +188,33 @@ impl Metadata {
         let mut reference = String::new();
         let mut sections = None;
 
+        // One meaning per file. A repeated key would be read as its last
+        // value here while a person reading the file sees the first; both
+        // are signed, so the signature settles nothing between them.
+        let mut seen: Vec<&str> = Vec::new();
         for line in block.lines() {
             let Some((key, value)) = line.split_once(':') else {
                 continue;
             };
+            if matches!(
+                key,
+                "test"
+                    | "suite"
+                    | "producer"
+                    | "producer-diff"
+                    | "generated"
+                    | "status"
+                    | "status-detail"
+                    | "reference"
+                    | "sections"
+            ) {
+                if seen.contains(&key) {
+                    return Err(EinmoError::Parse(format!(
+                        "metadata key `{key}` appears more than once"
+                    )));
+                }
+                seen.push(key);
+            }
             let value = value.trim_start_matches(' ');
             match key {
                 "test" => test = Some(value.to_string()),
@@ -203,13 +226,25 @@ impl Metadata {
                 "status-detail" => status_detail = unescape_line(value),
                 "reference" => reference = value.to_string(),
                 "sections" => {
-                    sections = Some(
-                        value
-                            .split(',')
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>(),
-                    );
+                    let names = value
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>();
+                    // A section is looked up by name, which finds the first.
+                    // A second one of the same name would be signed, never
+                    // compared, and easy to miss.
+                    if let Some(repeated) = names
+                        .iter()
+                        .enumerate()
+                        .find(|(i, name)| names[..*i].contains(name))
+                        .map(|(_, name)| name)
+                    {
+                        return Err(EinmoError::Parse(format!(
+                            "section `{repeated}` is declared more than once"
+                        )));
+                    }
+                    sections = Some(names);
                 }
                 _ => {}
             }
@@ -851,6 +886,30 @@ mod tests {
         assert!(EinmoFile::parse(b"no newline at all").is_err());
         assert!(EinmoFile::parse(b"#wrong 1 encoding=utf-8 separator=X\nbody").is_err());
         assert!(EinmoFile::parse(b"#einmo 9 encoding=utf-8 separator=X\nbody").is_err());
+    }
+
+    /// Two sections of one name: lookups find the first, so the second
+    /// would ride along signed but never compared.
+    #[test]
+    fn a_section_declared_twice_is_refused() {
+        let file = "#einmo 1 encoding=utf-8 separator=X\ntest: t\nsuite: s\nproducer: p\n\
+                    generated: g\nstatus: normal\n\
+                    sections: INPUT, OUTPUT, OUTPUT, STAMPSXinXshownXhiddenX";
+        let error = EinmoFile::parse(file.as_bytes()).unwrap_err().to_string();
+        assert!(
+            error.contains("`OUTPUT` is declared more than once"),
+            "{error}"
+        );
+    }
+
+    /// A repeated metadata key reads as its last value; a person sees the
+    /// first.
+    #[test]
+    fn a_metadata_key_given_twice_is_refused() {
+        let file = "#einmo 1 encoding=utf-8 separator=X\ntest: shown\ntest: used\nsuite: s\n\
+                    producer: p\ngenerated: g\nstatus: normal\nsections: INPUT, STAMPSXinX";
+        let error = EinmoFile::parse(file.as_bytes()).unwrap_err().to_string();
+        assert!(error.contains("`test` appears more than once"), "{error}");
     }
 
     /// An artifact from a newer einmo is refused, but as *newer* — never in
