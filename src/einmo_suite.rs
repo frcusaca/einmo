@@ -2370,7 +2370,12 @@ pub(crate) fn git_commit_sha() -> String {
 
 /// The SHA-256 of the current `git diff`, or empty when the tree is clean.
 pub(crate) fn git_diff_sha() -> String {
-    match run_git(&["diff"]) {
+    diff_sha(run_git(&["diff"]).as_deref())
+}
+
+/// `sha256:<hex>` of a diff's text; empty when there is no diff.
+fn diff_sha(diff: Option<&str>) -> String {
+    match diff {
         Some(diff) if !diff.is_empty() => {
             use sha2::{Digest, Sha256};
             let mut hasher = Sha256::new();
@@ -5174,6 +5179,325 @@ mod tests {
             final_content.contains("hello"),
             "real output should have input content"
         );
+    }
+
+    // ---- tests added for mutants that survived (2026-12-28) ----
+
+    fn runner_with(
+        tmp: &tempfile::TempDir,
+        configure: impl FnOnce(TestConfig) -> TestConfig,
+    ) -> EinmoTestRunner {
+        let config = configure(TestConfig::new(tmp.path(), ValidationLevel::Output));
+        config.ensure_stage_dirs().unwrap();
+        std::fs::create_dir_all(config.input_path()).unwrap();
+        EinmoTestRunner::new(config)
+    }
+
+    fn write_inputs(runner: &EinmoTestRunner, names: &[&str], content: &str) {
+        for name in names {
+            std::fs::write(
+                runner.config().input_path().join(format!("{name}.foo")),
+                content,
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_problem_names_the_path_it_is_about() {
+        let path = PathBuf::from("a.foo.einmo");
+        let problem = Problem::UnsignedTextInStage {
+            stage: Stage::Verified,
+            path: path.clone(),
+        };
+        assert_eq!(problem.path(), Some(path.as_path()));
+        assert_eq!(Problem::EmptySuite.path(), None);
+    }
+
+    /// The positive case: generated, accepted as the baseline, generated
+    /// again unchanged. Every other test of this function asserts `false`.
+    #[test]
+    fn a_clean_promoted_suite_is_all_written_and_verified() {
+        let (_tmp, runner) = suite();
+        write_inputs(&runner, &["a", "b"], "{5;}");
+        let first = runner.evaluate_all(&Echo).unwrap();
+        assert!(!first.all_output_written_and_verified(), "no baseline yet");
+        promote_generated_to_output(runner.config());
+        let second = runner.evaluate_all(&Echo).unwrap();
+        assert!(second.all_output_written_and_verified());
+    }
+
+    /// Ignoring one crumb ignores that crumb: a list naming some other case
+    /// leaves this one detected. Either spelling of the case works.
+    #[test]
+    fn only_the_named_crumb_is_ignored() {
+        let outcome = |ignore: &str| {
+            let tmp = tempfile::tempdir().unwrap();
+            let runner = runner_with(&tmp, |c| {
+                c.with_ignore_catastrophe_crumbs(vec![PathBuf::from(ignore)])
+            });
+            write_inputs(&runner, &["a"], "{5;}");
+            plant_crumb(&runner, "a.foo", "{5;}");
+            let results = runner.evaluate_all(&Echo).unwrap();
+            results.files[0].ignored
+        };
+        assert!(!outcome("other.foo.einmo"), "another case's name");
+        assert!(outcome("a.foo.einmo"), "the artifact's name");
+        assert!(outcome("a.foo"), "the input's name");
+    }
+
+    /// One thread at a time (the path a single-core machine takes): the
+    /// per-test limit fails a slow case and leaves a fast one alone, and a
+    /// generous suite limit skips nothing.
+    #[test]
+    fn the_serial_path_enforces_limits_only_when_exceeded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = runner_with(&tmp, |c| {
+            c.with_parallel(Some(1))
+                .with_duration_limit(std::time::Duration::from_millis(10))
+        });
+        write_inputs(&runner, &["slow"], "x");
+        let results = runner
+            .evaluate_all(&SlowEvaluator(std::time::Duration::from_millis(100)))
+            .unwrap();
+        assert_eq!(results.files[0].status, Status::OutputError);
+        let detail = results.files[0].detail.as_deref().unwrap();
+        assert!(detail.contains("EINMO_DURATION_LIMIT"), "{detail}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let generous = std::time::Duration::from_secs(600);
+        let runner = runner_with(&tmp, |c| {
+            c.with_parallel(Some(1))
+                .with_duration_limit(generous)
+                .with_suite_duration_limit(generous)
+        });
+        write_inputs(&runner, &["a", "b", "c"], "x");
+        let results = runner.evaluate_all(&Echo).unwrap();
+        assert_eq!(results.files.len(), 3);
+        for file in &results.files {
+            assert_eq!(file.status, Status::Normal, "{:?}", file.detail);
+            assert!(file.written_and_verified);
+        }
+        assert!(results.correspondence_failures.is_empty());
+    }
+
+    /// The message for an exhausted suite budget counts exactly the cases
+    /// that were not run.
+    #[test]
+    fn the_suite_limit_message_counts_exactly_the_cases_not_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = runner_with(&tmp, |c| {
+            c.with_parallel(Some(1))
+                .with_suite_duration_limit(std::time::Duration::from_millis(60))
+        });
+        write_inputs(&runner, &["a", "b", "c", "d"], "x");
+        let results = runner
+            .evaluate_all(&SlowEvaluator(std::time::Duration::from_millis(150)))
+            .unwrap();
+        let message = &results.correspondence_failures[0];
+        let skipped: usize = message
+            .split("skipped ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no count in {message:?}"));
+        assert!(skipped >= 1, "{message}");
+        assert_eq!(results.files.len() + skipped, 4, "{message}");
+    }
+
+    /// Several threads: a generous suite limit stops nothing, and one that
+    /// has already passed stops every case not yet started.
+    #[test]
+    fn the_parallel_path_honours_the_suite_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = runner_with(&tmp, |c| {
+            c.with_parallel(Some(4))
+                .with_suite_duration_limit(std::time::Duration::from_secs(600))
+        });
+        write_inputs(&runner, &["a", "b", "c", "d", "e", "f"], "x");
+        let results = runner.evaluate_all(&Echo).unwrap();
+        assert_eq!(results.files.len(), 6);
+        assert!(results.correspondence_failures.is_empty());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = runner_with(&tmp, |c| {
+            c.with_parallel(Some(4))
+                .with_suite_duration_limit(std::time::Duration::ZERO)
+        });
+        write_inputs(&runner, &["a", "b", "c", "d", "e", "f"], "x");
+        let results = runner.evaluate_all(&Echo).unwrap();
+        assert!(results.files.is_empty(), "{:?}", results.files);
+        let message = &results.correspondence_failures[0];
+        assert!(message.contains("skipped 6 remaining tests"), "{message}");
+    }
+
+    /// A required correspondence leaves out the ignored crumb paths — in
+    /// either spelling — and nothing else.
+    #[test]
+    fn an_ignored_crumb_path_is_left_out_of_a_required_correspondence_and_nothing_else_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = runner_with(&tmp, |c| {
+            c.require_correspondence(Stage::Output, Stage::Checked)
+                .with_ignore_catastrophe_crumbs(vec![
+                    PathBuf::from("a.foo.einmo"),
+                    PathBuf::from("c.foo"),
+                ])
+        });
+        let config = runner.config().clone();
+        write_inputs(&runner, &["a", "b", "x"], "one");
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        promote_with(&config, Stage::Output, Stage::Checked, "checker");
+        let agreed = runner.evaluate_all(&Echo).unwrap();
+        assert!(
+            agreed.correspondence_failures.is_empty(),
+            "{:?}",
+            agreed.correspondence_failures
+        );
+
+        // Three cases change after the check, and three new ones appear.
+        write_inputs(&runner, &["a", "b", "x"], "two");
+        write_inputs(&runner, &["c", "d", "e"], "new");
+        runner.evaluate_all(&Echo).unwrap();
+        promote_generated_to_output(&config);
+        let results = runner.evaluate_all(&Echo).unwrap();
+        assert_eq!(
+            results.correspondence_failures.len(),
+            1,
+            "{:?}",
+            results.correspondence_failures
+        );
+        let message = &results.correspondence_failures[0];
+        assert!(
+            message
+                .starts_with("output vs checked: 2 differing, 2 only-in-output, 0 only-in-checked"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn evaluate_all_inline_writes_one_generated_artifact_per_pair() {
+        let (_tmp, runner) = suite();
+        let results = runner
+            .evaluate_all_inline(&[("one.foo", "alpha"), ("two.foo", "!bad")], &Echo)
+            .unwrap();
+        assert_eq!(results.files.len(), 2);
+        assert_eq!(results.files[0].status, Status::Normal);
+        assert_eq!(results.files[1].status, Status::InputError);
+        let generated = runner.config().stage_dir(Stage::Generated);
+        let written = EinmoFile::from_file(&generated.join("one.foo.einmo")).unwrap();
+        assert_eq!(written.section("INPUT").unwrap().body(), "alpha");
+        assert!(generated.join("two.foo.einmo").exists());
+    }
+
+    /// Generating again with nothing changed restores the artifact already
+    /// there, byte for byte — it is not re-signed with a new time. Changed
+    /// content is a fresh write.
+    #[test]
+    fn regenerating_unchanged_content_restores_the_existing_artifact_byte_for_byte() {
+        let (_tmp, runner) = suite();
+        write_inputs(&runner, &["a"], "{5;}");
+        runner.evaluate_all(&Echo).unwrap();
+        let path = runner
+            .config()
+            .stage_dir(Stage::Generated)
+            .join("a.foo.einmo");
+        let first = EinmoFile::from_file(&path).unwrap();
+
+        // The same artifact as an earlier run would have left it: same
+        // content, same key, an older `generated:` time.
+        let mut metadata = first.metadata().clone();
+        metadata.generated = "2020-01-01T00:00:00Z".into();
+        let mut older = EinmoFile::new(
+            "utf-8",
+            first.separator(),
+            metadata,
+            first.sections().to_vec(),
+            Stamps::new(),
+        );
+        let (configured, _) = derive_keypair("");
+        let (signer, _) = derive_keypair("");
+        older.set_stamps(Stamps::generate_for_stage(
+            &older.signed_prefix(),
+            &configured,
+            Stage::Generated.stamp_key(),
+            &signer,
+        ));
+        let older_bytes = older.serialize().unwrap();
+        std::fs::write(&path, &older_bytes).unwrap();
+
+        runner.evaluate_all(&Echo).unwrap();
+        assert!(
+            std::fs::read(&path).unwrap() == older_bytes,
+            "unchanged content must be restored, not signed again"
+        );
+
+        write_inputs(&runner, &["a"], "{6;}");
+        runner.evaluate_all(&Echo).unwrap();
+        let fresh = EinmoFile::from_file(&path).unwrap();
+        assert_ne!(fresh.metadata().generated, "2020-01-01T00:00:00Z");
+        assert_eq!(fresh.section("INPUT").unwrap().body(), "{6;}");
+    }
+
+    #[test]
+    fn a_panic_message_is_recovered_from_either_string_form() {
+        let literal: Box<dyn std::any::Any + Send> = Box::new("a literal");
+        assert_eq!(panic_message(&literal), "a literal");
+        let owned: Box<dyn std::any::Any + Send> = Box::new(String::from("an owned string"));
+        assert_eq!(panic_message(&owned), "an owned string");
+        let other: Box<dyn std::any::Any + Send> = Box::new(7u8);
+        assert_eq!(panic_message(&other), "unknown panic");
+    }
+
+    /// Every line of the diff ends with exactly one newline, including a
+    /// last line the compared text left unterminated.
+    #[test]
+    fn the_unified_diff_ends_every_line_exactly_once() {
+        assert_eq!(
+            deterministic_unified_diff("a\nb\n", "a\nc"),
+            "--- reference\n+++ dependent\n a\n-b\n+c\n"
+        );
+    }
+
+    #[test]
+    fn diff_sha_is_empty_for_no_diff_and_a_tagged_sha256_otherwise() {
+        assert_eq!(diff_sha(None), "");
+        assert_eq!(diff_sha(Some("")), "");
+        assert_eq!(
+            diff_sha(Some("abc")),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(git_diff_sha(), diff_sha(run_git(&["diff"]).as_deref()));
+    }
+
+    #[test]
+    fn run_git_returns_trimmed_output_or_none() {
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return; // no git on this machine
+        }
+        let version = run_git(&["--version"]).expect("git --version succeeds");
+        assert!(version.starts_with("git version"), "{version}");
+        assert_eq!(version, version.trim());
+        assert_eq!(run_git(&["no-such-subcommand-einmo"]), None);
+    }
+
+    /// The `producer:` recorded in an artifact is the current commit, or
+    /// the word `unknown` outside a repository — never empty.
+    #[test]
+    fn the_producer_is_the_current_commit_or_unknown() {
+        let sha = git_commit_sha();
+        match run_git(&["rev-parse", "--short", "HEAD"]) {
+            Some(expected) => {
+                assert_eq!(sha, expected);
+                assert!(!sha.is_empty());
+                assert!(sha.chars().all(|c| c.is_ascii_hexdigit()), "{sha}");
+            }
+            None => assert_eq!(sha, "unknown"),
+        }
     }
 
     // ---- Feature F: duration limit tests ----
