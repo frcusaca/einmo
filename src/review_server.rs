@@ -74,6 +74,10 @@ impl IntoResponse for ApiError {
             ApiError::Einmo(crate::error::EinmoError::InvalidId(_)) => StatusCode::BAD_REQUEST,
             ApiError::Einmo(crate::error::EinmoError::NoKey(_)) => StatusCode::BAD_REQUEST,
             ApiError::Einmo(crate::error::EinmoError::Config(_)) => StatusCode::BAD_REQUEST,
+            // Text the client sent (a flag's reason) cannot be written.
+            ApiError::Einmo(crate::error::EinmoError::SeparatorCollision { .. }) => {
+                StatusCode::BAD_REQUEST
+            }
             ApiError::Einmo(crate::error::EinmoError::Verification(_)) => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
@@ -1444,6 +1448,27 @@ mod tests {
                 .iter()
                 .all(|(name, status)| name != "output" || status.is_none())
         );
+    }
+
+    /// A reason that cannot be written is the client's mistake, said so,
+    /// and the case stays where it was.
+    #[tokio::test]
+    async fn flag_endpoint_400s_on_a_reason_containing_the_separator() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+        let reason = format!("see {}here", crate::format::DEFAULT_SEPARATOR);
+        let req = Request::post(format!("/einmo/{session}/cases/a.foo/flag/output"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "reason": reason })).unwrap(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert!(tmp.path().join("output/a.foo.einmo").exists());
+        assert!(!tmp.path().join("output/flagged/a.foo.einmo").exists());
     }
 
     #[tokio::test]
