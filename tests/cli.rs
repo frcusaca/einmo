@@ -1040,6 +1040,68 @@ fn list_json_quotes_an_awkward_case_name() {
     assert_eq!(names, ["a.txt.einmo", "b.txt.einmo", "quo\"te.txt.einmo"]);
 }
 
+/// An evaluator under a time limit runs in a process group of its own,
+/// out of reach of Ctrl-C and of a `kill` aimed at einmo. So einmo answers
+/// for it: interrupted or asked to terminate, it stops the evaluator
+/// before it goes, and exits as a shell reports that signal.
+#[test]
+fn stopping_einmo_under_a_time_limit_stops_the_evaluator_too() {
+    for (signal, code, seconds) in [("-INT", 130, "86411"), ("-TERM", 143, "86413")] {
+        let suite = Suite::new();
+        std::fs::write(
+            suite.path().join("einmo.toml"),
+            "[suite]\nduration_limit = 3600\nparallel = 1\n",
+        )
+        .unwrap();
+        let evaluator = format!("sleep {seconds}");
+        let sleepers = || {
+            let found = Command::new("pgrep")
+                .args(["-fx", &evaluator])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&found.stdout).lines().count()
+        };
+        let einmo = Command::new(env!("CARGO_BIN_EXE_einmo"))
+            .args(["generate", ".", "--command", &evaluator])
+            .current_dir(suite.path())
+            .env("EINMO_JOURNAL_DIR", suite.journal.path())
+            .env_remove("EINMO_PARALLEL")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        while sleepers() == 0 {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(30),
+                "the evaluator never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let sent = Command::new("kill")
+            .args([signal, &einmo.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        let output = einmo.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{signal}: {err}");
+        assert!(
+            err.contains("stopped 1 running evaluator"),
+            "{signal}: {err}"
+        );
+        let gone = std::time::Instant::now();
+        while sleepers() != 0 {
+            assert!(
+                gone.elapsed() < std::time::Duration::from_secs(10),
+                "{signal}: the evaluator outlived einmo"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
 /// `list` says which cases are flagged and what each flag says: a flag is
 /// someone's message about the case, and a listing that leaves it out
 /// hides the one thing waiting for an answer. An escape sequence in the

@@ -865,6 +865,11 @@ exceeded the limit. An evaluator written in Rust against the `Evaluator`
 trait runs inside einmo and cannot be interrupted: there the limit only
 labels a case after it returns.
 
+Such an evaluator runs in a process group of its own, which Ctrl-C at the
+terminal does not reach. einmo answers for it: interrupted, or asked to
+terminate, it stops every evaluator it has running and exits with the
+status a shell reports for that signal (130, 143).
+
 einmo records text. Output that is not valid UTF-8 is recorded as an error
 for that case, naming the offset of the first bad byte; einmo never replaces
 bytes to make output readable, because it would then sign something the
@@ -2352,6 +2357,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (55)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Interrupting einmo under a time limit stops its evaluators.
 
 **Date**: 2026-12-28 (54)
 **Updated By**: Claude Code (Fable 5.2)

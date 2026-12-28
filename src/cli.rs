@@ -2066,6 +2066,88 @@ fn kill_process_group(pgid: u32) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// The process groups of the evaluators running now under a time limit.
+static RUNNING_GROUPS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// One evaluator's process group, listed in [`RUNNING_GROUPS`] for as long
+/// as this value lives.
+///
+/// An evaluator under a time limit runs in a process group of its own, so
+/// that the limit can end everything it started. The price is that the
+/// terminal's Ctrl-C, which goes to einmo's group, no longer reaches it —
+/// and nor does a `kill` of einmo. So the first such evaluator starts a
+/// watcher: when einmo is interrupted or asked to terminate, the watcher
+/// ends every listed group and then einmo itself, with the exit status a
+/// shell reports for that signal.
+struct RunningGroup(u32);
+
+impl RunningGroup {
+    fn enter(pgid: u32) -> Self {
+        static WATCHER: std::sync::Once = std::sync::Once::new();
+        WATCHER.call_once(|| {
+            // If the watcher cannot be started the run goes on as it did
+            // before there was one: the limit still applies.
+            let _ = std::thread::Builder::new()
+                .name("einmo-interrupt".to_string())
+                .spawn(stop_evaluators_when_interrupted);
+        });
+        if let Ok(mut groups) = RUNNING_GROUPS.lock() {
+            groups.push(pgid);
+        }
+        RunningGroup(pgid)
+    }
+}
+
+impl Drop for RunningGroup {
+    fn drop(&mut self) {
+        if let Ok(mut groups) = RUNNING_GROUPS.lock()
+            && let Some(at) = groups.iter().position(|pgid| *pgid == self.0)
+        {
+            groups.swap_remove(at);
+        }
+    }
+}
+
+/// Wait for an interrupt or a request to terminate; then end every running
+/// evaluator group and exit. Never returns otherwise.
+fn stop_evaluators_when_interrupted() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+    else {
+        return;
+    };
+    let number = runtime.block_on(async {
+        let (Ok(mut interrupt), Ok(mut terminate)) = (
+            signal(SignalKind::interrupt()),
+            signal(SignalKind::terminate()),
+        ) else {
+            return None;
+        };
+        tokio::select! {
+            _ = interrupt.recv() => Some(SignalKind::interrupt().as_raw_value()),
+            _ = terminate.recv() => Some(SignalKind::terminate().as_raw_value()),
+        }
+    });
+    let Some(number) = number else {
+        return;
+    };
+    let groups = RUNNING_GROUPS
+        .lock()
+        .map(|groups| groups.clone())
+        .unwrap_or_default();
+    for pgid in &groups {
+        let _ = kill_process_group(*pgid);
+    }
+    eprintln!(
+        "einmo: interrupted; stopped {} running evaluator(s)",
+        groups.len()
+    );
+    // What a shell reports for a process ended by this signal.
+    std::process::exit(128 + number);
+}
+
 /// Read `pipe` to its end on another thread, reporting on a channel.
 fn read_in_background<R: std::io::Read + Send + 'static>(
     pipe: Option<R>,
@@ -2103,6 +2185,9 @@ impl crate::einmo_suite::Evaluator for CommandEvaluator {
             .spawn()
             .map_err(|e| format!("evaluator command failed: {e}"))?;
         let pgid = child.id();
+        // A group of its own is out of reach of Ctrl-C at the terminal, so
+        // while it runs einmo answers for it: interrupted, einmo stops it.
+        let _answered_for = self.limit.is_some().then(|| RunningGroup::enter(pgid));
         // The input is written, and each output read, from its own thread.
         // Written first and read after, an evaluator that answers as it
         // reads (`cat`) fills its output pipe, stops reading, and einmo —
