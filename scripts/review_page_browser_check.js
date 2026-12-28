@@ -67,7 +67,7 @@ const { chromium } = require('playwright-core');
   await page.keyboard.press('u'); await settle();
   check((await text('#toast')).startsWith('undone'), `after "u": ${JSON.stringify(await text('#toast'))}`);
   await page.keyboard.press('d'); await settle();
-  check((await text('#pane-output')).includes('nothing at checked yet'), 'diff of an unchecked case is not explained');
+  check((await text('#pane-checked')).includes('nothing at checked yet'), 'diff of an unchecked case is not explained');
   await page.keyboard.press('d'); await settle();
 
   // 5. Decide every case with the button (nothing may lie over it), then the plan.
@@ -88,7 +88,8 @@ const { chromium } = require('playwright-core');
   await page.click('#case-list .case-item >> nth=0'); await settle();
   check((await text('#pane-checked')).includes('=== OUTPUT ==='), 'the checked pane does not show the promoted result');
   await page.keyboard.press('d'); await settle();
-  check((await page.$$('#pane-output .diff-line')).length > 0, 'no diff lines after promotion');
+  check((await page.$$('#pane-checked .diff-line')).length > 0, 'no diff lines after promotion');
+  check((await text('#pane-checked')).includes('already reads the same as output'), 'an unchanged stage is not called unchanged');
   await page.keyboard.press('d'); await settle();
 
   // 6. A reload keeps working (the token is kept for this tab).

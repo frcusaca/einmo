@@ -371,36 +371,49 @@ async function claimCurrent() {
   }
 }
 
+// The diff view answers the question a promotion asks: what would change
+// at this stage if the stage before it were promoted into it? The checked
+// pane shows checked -> output, the verified pane verified -> checked:
+// `-` is what stands there now, `+` is what would replace it.
+const DIFF_PAIRS = [['checked', 'output'], ['verified', 'checked']];
+
 async function toggleDiff() {
   if (currentIdx < 0) return;
-  diffMode = !diffMode;
-  if (!diffMode) { await selectCase(currentIdx); return; }
+  const idx = currentIdx;
+  if (diffMode) { await selectCase(idx); return; }
   // selectCase clears the mode; this is the one place that sets it.
-  const c = cases[currentIdx];
-  const pane = document.getElementById('pane-output');
-  if (!isAt(c, 'checked')) {
-    pane.textContent = '(nothing at checked yet to compare the output with)';
-    return;
-  }
-  pane.textContent = 'loading diff…';
-  try {
-    const hunks = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/diff/output/checked`);
-    let html = '';
-    for (const sec of hunks.sections) {
-      html += `=== ${sec.name} ===\n`;
-      for (const line of sec.lines) {
-        // Wire shape is `{"tag":"equal"|"removed"|"added","text":"..."}`
-        // (`DiffLineResponse`'s `#[serde(tag = "tag", rename_all =
-        // "lowercase")]` in review_server.rs) -- not a per-variant key.
-        const cls = line.tag;
-        const text = line.text;
-        const prefix = line.tag === 'equal' ? ' ' : line.tag === 'removed' ? '-' : '+';
-        html += `<div class="diff-line ${cls}">${prefix} ${escHtml(visible(text))}</div>`;
+  diffMode = true;
+  const c = cases[idx];
+  for (const [stage, source] of DIFF_PAIRS) {
+    const pane = document.getElementById(`pane-${stage}`);
+    if (!isAt(c, source)) { pane.textContent = `(nothing at ${source} to promote here)`; continue; }
+    if (!isAt(c, stage)) { pane.textContent = `(nothing at ${stage} yet: promoting ${source} would add all of it)`; continue; }
+    pane.textContent = 'loading diff…';
+    let html;
+    try {
+      const hunks = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/diff/${stage}/${source}`);
+      let changed = 0;
+      html = '';
+      for (const sec of hunks.sections) {
+        html += `=== ${escHtml(sec.name)} ===\n`;
+        for (const line of sec.lines) {
+          // Wire shape is `{"tag":"equal"|"removed"|"added","text":"..."}`
+          // (`DiffLineResponse` in review_server.rs).
+          const cls = line.tag === 'removed' || line.tag === 'added' ? line.tag : 'equal';
+          if (cls !== 'equal') changed += 1;
+          const prefix = cls === 'equal' ? ' ' : cls === 'removed' ? '-' : '+';
+          html += `<div class="diff-line ${cls}">${prefix} ${escHtml(visible(line.text))}</div>`;
+        }
       }
+      const head = changed === 0
+        ? `(${stage} already reads the same as ${source})`
+        : `(${changed} line(s) would change: - is ${stage} now, + is ${source})`;
+      html = `${escHtml(head)}\n\n${html}`;
+    } catch (e) {
+      html = escHtml(`diff error: ${e.message}`);
     }
+    if (currentIdx !== idx || cases[idx] !== c || !diffMode) return;
     pane.innerHTML = html;
-  } catch (e) {
-    pane.textContent = `diff error: ${e.message}`;
   }
 }
 

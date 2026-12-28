@@ -373,6 +373,11 @@ Keys: `c` checked, `v` verified, `f` flag, `u` undo, `d` diff, `p` plan,
 arrows or `j` to move, `Esc` to close the plan. None of them executes
 anything; kick, which removes an artifact at once, is a button only.
 
+The diff view (`d`) answers what a promotion asks: the checked pane shows
+what promoting `output` would change there, the verified pane what
+promoting `checked` would change — `-` is what stands at the stage now, `+`
+what would replace it — and a stage that already reads the same says so.
+
 A case with a flag standing on it is marked `flagged` in the page's list,
 and what the flag says is shown above the case. `einmo list` and the vim
 client show the same:
@@ -2333,6 +2338,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (52)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The review page's diff view.
 
 **Date**: 2026-12-28 (51)
 **Updated By**: Claude Code (Fable 5.2)
