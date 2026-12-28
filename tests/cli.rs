@@ -940,6 +940,12 @@ fn a_verified_promotion_first_says_what_it_will_sign() {
         "{}",
         second.err
     );
+    assert_eq!(
+        second.out.matches("passphrase score:").count(),
+        1,
+        "one passphrase, one score: {}",
+        second.out
+    );
     assert!(
         second
             .err
