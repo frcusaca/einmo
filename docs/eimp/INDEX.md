@@ -119,6 +119,35 @@ prompt), and a handful judged equivalent, each named in the ledger. Only two
 of the seven batches were re-run in full after their tests were added; the
 others were confirmed by re-applying a sample by hand.
 
+### What trying to break it by hand found (2026-12-28)
+
+After the mutation campaign, einmo's binary was fed awkward and hostile
+input by hand in scratch suites, and the day's changes were then read by a
+second agent that was given the diff and not the conclusions. Each finding
+below was seen with the real binary before it was fixed; the evidence
+ledger entries are D56–D77 in `EIMP-41.workfile.evidence-ledger.md`.
+
+| What went wrong | Now | Ledger |
+|---|---|---|
+| A gate passed with a case missing: a file name containing a backslash (Linux) or a newline was generated under one name and looked for under another | Such a name is refused, naming the file | D56, D74 |
+| A misspelt `einmo.toml` setting silently removed the reviewer requirement and the verified gate passed | An unknown section or key, or a value of the wrong type, stops every gate | D57 |
+| An `einmo.toml` in any directory above a suite could supply the verified passphrase unnoticed | Announced at signing; how far up to look is decision 17 | D58 |
+| A result could make the reviewer's screen show something other than what was signed (escape sequences, direction overrides, invisible characters) | Shown as visible marks in the terminal and on the review page | D62, D75 |
+| The reviewer was asked for a passphrase before being told what it would sign | The cases are listed first, with what each does at `verified` and which record an evaluator error; a suite that changes during the prompt is not signed | D63, D68, D76 |
+| Evaluator output that was not valid UTF-8 was altered, then signed | Refused for that case | D69 |
+| `generate --command` hung for ever on an input larger than a pipe; the time limits labelled or silently dropped cases instead of limiting | Fixed; a limit stops the evaluator; a run cut short fails and says so | D70–D72, D77 |
+| Commands reported success over nothing: a mistyped suite path, a named case not at the stage, a stage directory given as the suite | Refused | D60, D61, D64 |
+| The signed `producer` field named a commit of whichever repository einmo was run from | The suite's own checkout | D65, D66 |
+
+One of the second agent's findings was a regression made the same day: a
+change of order that could print a passphrase read from standard input. It
+was fixed before any release. That is the argument for having every batch
+of changes read by someone who did not write it.
+
+What this does not show: none of it was run on Windows or macOS, the review
+page was not opened in a browser, and nobody outside this session has tried
+to break einmo.
+
 ### Decisions awaiting the maintainer
 
 Collected 2026-12-28 so they survive the session that raised them. Each is a
@@ -261,6 +290,11 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (10)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New subsection "What trying to break it by hand found" —
+a summary table of ledger entries D56–D77. No status changed.
 
 **Date**: 2026-12-28 (9)
 **Updated By**: Claude Code (Fable 5.2)
