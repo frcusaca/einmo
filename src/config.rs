@@ -1436,6 +1436,11 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
         }
     }
 
+    if value.get("suite").is_some_and(|v| !v.is_table()) {
+        return Err(EinmoError::Config(
+            "`suite` must be a table: write `[suite]`".to_string(),
+        ));
+    }
     if let Some(suite) = value.get("suite").and_then(|v| v.as_table()) {
         // A name of the wrong type, ignored, would leave the gate holding
         // artifacts to no suite at all.
@@ -1450,6 +1455,30 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                             .to_string(),
                     ));
                 }
+            }
+        }
+        // A value of the wrong type is an error, as in `[signing]`: read as
+        // "not set", a limit or an ignore list would simply not apply.
+        for (key, kind) in [
+            ("parallel", "a whole number"),
+            ("walk_depth_limit", "a whole number"),
+            ("duration_limit", "a whole number (seconds)"),
+            ("suite_duration_limit", "a whole number (seconds)"),
+            ("rerun_catastrophes", "true or false"),
+            ("ignore_catastrophe_crumbs", "a list of strings"),
+        ] {
+            let Some(v) = suite.get(key) else { continue };
+            let fits = match key {
+                "rerun_catastrophes" => v.is_bool(),
+                "ignore_catastrophe_crumbs" => v
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(toml::Value::is_str)),
+                _ => v.as_integer().is_some_and(|n| n >= 0),
+            };
+            if !fits {
+                return Err(EinmoError::Config(format!(
+                    "[suite] {key} must be {kind}, found {v}"
+                )));
             }
         }
         if let Some(v) = suite.get("parallel").and_then(|v| v.as_integer()) {
@@ -1779,6 +1808,21 @@ mod tests {
                 error.contains("not a setting einmo knows"),
                 "{toml}: {error}"
             );
+        }
+        // A `[suite]` value of the wrong type is an error too.
+        for toml in [
+            "[suite]\nparallel = \"4\"\n",
+            "[suite]\nduration_limit = \"5\"\n",
+            "[suite]\nsuite_duration_limit = -1\n",
+            "[suite]\nwalk_depth_limit = 2.5\n",
+            "[suite]\nrerun_catastrophes = \"yes\"\n",
+            "[suite]\nignore_catastrophe_crumbs = \"a.foo.einmo\"\n",
+            "[suite]\nignore_catastrophe_crumbs = [1]\n",
+            "suite = 3\n",
+        ] {
+            let (_tmp, c) = suite_with_toml(toml);
+            let error = c.ensure_readable().unwrap_err().to_string();
+            assert!(error.contains("must be"), "{toml}: {error}");
         }
         // The nearest real name is offered.
         let (_tmp, c) = suite_with_toml("[signing]\nreviewer_key_prefx = \"abab\"\n");
