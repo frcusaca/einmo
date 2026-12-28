@@ -296,6 +296,15 @@ control character — a newline, tab or carriage return — because the name is
 written on one line of the artifact's signed metadata; einmo stops and
 names the file. Nor may it be absolute or contain a `..` component.
 
+### A setting einmo does not know is an error
+
+`einmo.toml` has two sections, `[signing]` and `[suite]`. A section or key
+einmo does not know — `reviewer_key_prefx`, `[sigining]`, or
+`reviewer_key_prefix` written above any section — stops every gate and every
+signing command, naming it and the setting it was probably meant to be.
+Ignored, a misspelt restriction would simply not apply, and the gate would
+pass without it.
+
 ### A stamp's name and what it signs
 
 A stage stamp (`stage:output`, `stage:checked`, `stage:verified`, …) signs
@@ -2202,6 +2211,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (33)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"A setting einmo does not know is an error".
 
 **Date**: 2026-12-28 (32)
 **Updated By**: Claude Code (Fable 5.2)

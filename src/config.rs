@@ -1275,11 +1275,107 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
     }
 }
 
+/// The number of single-character edits between two short names — enough to
+/// offer the setting a misspelt one was probably meant to be.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let substitute = previous + usize::from(x != y);
+            previous = row[j + 1];
+            row[j + 1] = substitute.min(row[j] + 1).min(row[j + 1] + 1);
+        }
+    }
+    row[b.len()]
+}
+
 fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
     let value: toml::Value = content
         .parse()
         .map_err(|e| EinmoError::Config(format!("TOML parse: {e}")))?;
     let mut config = EinmoTomlConfig::default();
+
+    // A name einmo does not know is an error, never "not set": a misspelt
+    // `reviewer_key_prefix`, or one written outside `[signing]`, would
+    // otherwise remove the reviewer requirement and leave the gate green.
+    const SECTIONS: [(&str, &[&str]); 2] = [
+        (
+            "signing",
+            &[
+                "reviewer_key_prefix",
+                "generated",
+                "output",
+                "checked",
+                "verified",
+                "collation",
+                "section_signer_prefix",
+                "checker_key_prefixes",
+                "verified_source",
+            ],
+        ),
+        (
+            "suite",
+            &[
+                "name",
+                "parallel",
+                "walk_depth_limit",
+                "duration_limit",
+                "suite_duration_limit",
+                "rerun_catastrophes",
+                "ignore_catastrophe_crumbs",
+            ],
+        ),
+    ];
+    let unknown = |what: &str, found: &str, known: &[&str]| {
+        let nearest = known
+            .iter()
+            .min_by_key(|name| edit_distance(name, found))
+            .filter(|name| edit_distance(name, found) <= 3)
+            .map(|name| format!(" (did you mean `{name}`?)"))
+            .unwrap_or_default();
+        EinmoError::Config(format!(
+            "{what} `{found}` is not a setting einmo knows{nearest}. An unknown setting is \
+             refused rather than ignored: ignored, a misspelt restriction would simply \
+             not apply"
+        ))
+    };
+    if let Some(top) = value.as_table() {
+        let section_names: Vec<&str> = SECTIONS.iter().map(|(name, _)| *name).collect();
+        let every_key: Vec<&str> = SECTIONS
+            .iter()
+            .flat_map(|(_, keys)| keys.iter().copied())
+            .collect();
+        for (name, entry) in top {
+            let Some((_, keys)) = SECTIONS.iter().find(|(section, _)| section == name) else {
+                // A known key written at the top level belongs in a section.
+                if let Some((section, _)) = SECTIONS
+                    .iter()
+                    .find(|(_, keys)| keys.contains(&name.as_str()))
+                {
+                    return Err(EinmoError::Config(format!(
+                        "`{name}` at the top of the file is not a setting einmo knows: it \
+                         belongs under `[{section}]`"
+                    )));
+                }
+                let known: Vec<&str> = section_names
+                    .iter()
+                    .chain(every_key.iter())
+                    .copied()
+                    .collect();
+                return Err(unknown("section", name, &known));
+            };
+            if let Some(table) = entry.as_table() {
+                for key in table.keys() {
+                    if !keys.contains(&key.as_str()) {
+                        return Err(unknown(&format!("[{name}]"), key, keys));
+                    }
+                }
+            }
+        }
+    }
 
     // A `[signing]` value of the wrong type is an error, never "not set":
     // `reviewer_key_prefix = ["…"]` silently ignored would leave the gate
@@ -1650,6 +1746,58 @@ mod tests {
             let error = c.ensure_readable().unwrap_err().to_string();
             assert!(error.contains("einmo.toml"), "{toml}: {error}");
         }
+    }
+
+    /// A misspelled setting is an error, never "not set". Every one of
+    /// these, read as nothing, left the verified gate requiring no reviewer
+    /// at all — and passing.
+    #[test]
+    fn a_setting_einmo_does_not_know_is_an_error_not_ignored() {
+        for (toml, names) in [
+            (
+                "[signing]\nreviewer_key_prefx = \"abababababababab\"\n",
+                "reviewer_key_prefx",
+            ),
+            (
+                "[sigining]\nreviewer_key_prefix = \"abababababababab\"\n",
+                "sigining",
+            ),
+            (
+                "reviewer_key_prefix = \"abababababababab\"\n",
+                "reviewer_key_prefix",
+            ),
+            ("[suite]\nnmae = \"mine\"\n", "nmae"),
+            (
+                "[signing]\nchecker_key_prefix = [\"abab\"]\n",
+                "checker_key_prefix",
+            ),
+        ] {
+            let (_tmp, c) = suite_with_toml(toml);
+            let error = c.ensure_readable().unwrap_err().to_string();
+            assert!(error.contains(names), "{toml}: {error}");
+            assert!(
+                error.contains("not a setting einmo knows"),
+                "{toml}: {error}"
+            );
+        }
+        // The nearest real name is offered.
+        let (_tmp, c) = suite_with_toml("[signing]\nreviewer_key_prefx = \"abab\"\n");
+        let error = c.ensure_readable().unwrap_err().to_string();
+        assert!(error.contains("reviewer_key_prefix"), "{error}");
+
+        // Every setting einmo does know is accepted.
+        let (_tmp, c) = suite_with_toml(
+            "[signing]\nreviewer_key_prefix = \"abababababababababababababababab\"\n\
+             generated = \"\"\noutput = \"\"\nchecked = \"c\"\nverified = \"v\"\n\
+             collation = \"path-bytes\"\n\
+             section_signer_prefix = \"abababababababababababababababab\"\n\
+             checker_key_prefixes = [\"abababababababababababababababab\"]\n\
+             verified_source = \"any\"\n\
+             [suite]\nname = \"mine\"\nparallel = 2\nwalk_depth_limit = 9\n\
+             duration_limit = 5\nsuite_duration_limit = 50\nrerun_catastrophes = true\n\
+             ignore_catastrophe_crumbs = [\"a.foo.einmo\"]\n",
+        );
+        c.ensure_readable().unwrap();
     }
 
     /// A restriction in the repository's einmo.toml must apply wherever the
