@@ -352,6 +352,15 @@ uses `einmo audit-crypto`, which reports without gating.
 
 ### S.7 — The corpus census
 
+> **Partly exists (2026-12-28).** `einmo census <work_dir> [--json]` and the
+> library's `stamp_census` report, per stage, each signing key with a signer
+> class, and the stamp count per suite — today always the one legacy suite,
+> named `ed25519-argon2id-v1` by the constant `LEGACY_SIGNATURE_SUITE`. It
+> was built ahead of this EIMP because it only reads. What this section adds
+> to it is the per-suite, per-status breakdown, once more than one suite
+> exists. The command is named `census`; `audit-crypto` below is the earlier
+> working name and should be read as the same command.
+
 ```bash
 einmo audit-crypto my_suite [--json]
 ```
@@ -525,6 +534,11 @@ published format has users.
     8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-28 (6)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.7 — noted that a read-only census (`einmo census`) now exists
+and what this EIMP still adds to it.
 
 **Date**: 2026-12-28 (5)
 **Updated By**: Claude Code (Fable 5.2)

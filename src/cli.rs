@@ -71,6 +71,9 @@ enum Command {
     Show(ShowArgs),
     /// List the suite's tests and which stages hold each one.
     List(ListArgs),
+    /// Count who signed each stage, and under which signature suite.
+    /// Read-only: it reports, and judges nothing.
+    Census(CensusArgs),
     /// Print an envelope's signed body sections (verify-on-inspect first).
     Body(BodyArgs),
     /// Compute the SHA-256 of this binary (self-attestation).
@@ -306,6 +309,15 @@ struct ListArgs {
 }
 
 #[derive(Args, Debug)]
+struct CensusArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// Emit machine-readable JSON (one object).
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
 struct BodyArgs {
     /// The `.einmo` file whose body to print.
     file: PathBuf,
@@ -381,6 +393,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         Command::ConfirmSignatures(a) => cmd_confirm(a),
         Command::Show(a) => cmd_show(a),
         Command::List(a) => cmd_list(a),
+        Command::Census(a) => cmd_census(a),
         Command::Body(a) => cmd_body(a),
         Command::SelfCheck(a) => cmd_self_check(a),
         Command::Generate(a) => cmd_generate(a),
@@ -1147,6 +1160,109 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn cmd_census(args: CensusArgs) -> Result<ExitCode> {
+    let config = TestConfig::new(&args.work_dir, ValidationLevel::Output);
+    let census = crate::stamp_census(&config)?;
+    if args.json {
+        println!("{}", census_json(&census, &config));
+    } else {
+        print!("{}", census_text(&census, &config));
+    }
+    // A census reports; it is not a gate. It succeeds whatever it found.
+    Ok(ExitCode::SUCCESS)
+}
+
+fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::Value {
+    let ids = |ids: &[crate::EinmoId]| -> Vec<String> {
+        ids.iter().map(|id| id.as_str().to_string()).collect()
+    };
+    serde_json::json!({
+        "reviewer_key_prefix": config.reviewer_key_prefix(),
+        "stamps_by_suite": census.stamps_by_suite(),
+        "post_quantum_stamps": 0,
+        "stages": census.stages.iter().map(|stage| serde_json::json!({
+            "stage": stage.stage.dir_name(),
+            "artifacts": stage.artifacts,
+            "stamps": stage.stamps,
+            "anonymous_only": stage.anonymous_only,
+            "without_stage_stamp": ids(&stage.without_stage_stamp),
+            "unverifiable": ids(&stage.unverifiable),
+            "signers": stage.signers.iter().map(|signer| serde_json::json!({
+                "pubkey": signer.pubkey_hex,
+                "class": signer.class.word(),
+                "artifacts": signer.artifacts,
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// The census as a person reads it. Every statement is about keys: the
+/// report must never say or imply that a person signed anything.
+fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let by_suite = census.stamps_by_suite();
+    if by_suite.is_empty() {
+        out.push_str("no stamps found\n");
+    }
+    for (suite, stamps) in &by_suite {
+        let _ = writeln!(
+            out,
+            "signature suite {suite}: {stamps} stamp(s), not post-quantum"
+        );
+    }
+    match config.reviewer_key_prefix() {
+        Some(prefix) => {
+            let _ = writeln!(out, "reviewer key prefix configured: {prefix}");
+        }
+        None => {
+            out.push_str("no reviewer key configured: no key can be reported as a reviewer's\n")
+        }
+    }
+    for stage in &census.stages {
+        let _ = writeln!(
+            out,
+            "{}: {} artifact(s)",
+            stage.stage.dir_name(),
+            stage.artifacts
+        );
+        for signer in &stage.signers {
+            let note = match signer.class {
+                crate::SignerClass::Anonymous => {
+                    " (a publicly known key, or one whose passphrase is in einmo.toml: \
+                     anyone can sign with it)"
+                }
+                crate::SignerClass::Reviewer => " (matches the configured reviewer prefix)",
+                crate::SignerClass::Unknown => " (not a key einmo knows; not evidence of a person)",
+            };
+            let _ = writeln!(
+                out,
+                "  {:<9} {:>5} artifact(s)  {}…{note}",
+                signer.class.word(),
+                signer.artifacts,
+                &signer.pubkey_hex[..signer.pubkey_hex.len().min(16)],
+            );
+        }
+        if stage.anonymous_only > 0 {
+            let _ = writeln!(
+                out,
+                "  {} of {} signed only by publicly known keys",
+                stage.anonymous_only, stage.artifacts
+            );
+        }
+        for (label, ids) in [
+            ("without a stage stamp", &stage.without_stage_stamp),
+            ("failing verification (not counted)", &stage.unverifiable),
+        ] {
+            if !ids.is_empty() {
+                let names: Vec<&str> = ids.iter().map(crate::EinmoId::as_str).collect();
+                let _ = writeln!(out, "  {} {label}: {}", ids.len(), names.join(", "));
+            }
+        }
+    }
+    out
+}
+
 fn cmd_self_check(args: SelfCheckArgs) -> Result<ExitCode> {
     let exe = std::env::current_exe().map_err(|e| EinmoError::io("<current_exe>", e))?;
     let hash = sha256_file(&exe)?;
@@ -1327,6 +1443,44 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The census describes keys. It must never say a person signed: einmo
+    /// cannot know that, and `EIMP-41` pins the same boundary in the README.
+    #[test]
+    fn census_text_speaks_of_keys_never_of_people_signing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = TestConfig::new(tmp.path(), ValidationLevel::Output);
+        let alice = "ab".repeat(32);
+        let census = crate::StampCensus {
+            stages: vec![crate::StageCensus {
+                stage: Stage::Verified,
+                artifacts: 3,
+                unverifiable: Vec::new(),
+                without_stage_stamp: Vec::new(),
+                signers: vec![crate::SignerCount {
+                    pubkey_hex: alice,
+                    class: crate::SignerClass::Unknown,
+                    artifacts: 3,
+                }],
+                anonymous_only: 0,
+                stamps: 9,
+            }],
+        };
+        let text = census_text(&census, &config);
+        assert!(text.contains("signature suite ed25519-argon2id-v1: 9 stamp(s), not post-quantum"));
+        assert!(text.contains("no reviewer key configured"));
+        assert!(text.contains("not evidence of a person"));
+        let lower = text.to_lowercase();
+        for claim in ["human", "signed by a person", "reviewed by"] {
+            assert!(
+                !lower.contains(claim),
+                "census must not claim `{claim}`:\n{text}"
+            );
+        }
+        let json = census_json(&census, &config);
+        assert_eq!(json["post_quantum_stamps"], 0);
+        assert_eq!(json["stages"][0]["signers"][0]["class"], "unknown");
+    }
 
     // ---- what a person reads: the verify verdict and the list state ----
 

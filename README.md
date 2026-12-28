@@ -799,6 +799,7 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo retract <work_dir> <stage>` | Withdraw artifacts from `output`, `checked`, or `verified`, cascading forward through everything promoted from them. `generated` is refused — it is rebuilt every run. |
 | `einmo flag <work_dir> <stage>` | Move matching files into that stage's own nested `flagged/` sink with an unsigned advisory line. No stamp. |
 | `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. |
+| `einmo census <work_dir>` | Read-only count of who signed each stage and under which signature suite: per stage, each signing key with a class — `anonymous` (a publicly known key, or one whose passphrase is stored in `einmo.toml`), `reviewer` (matches `reviewer_key_prefix`), or `unknown` (any other key; not evidence of a person). It reports and judges nothing; `--json` for tools. Use it before configuring a reviewer or tightening a gate. |
 | `einmo list <work_dir>` | One line per case: `same` (present in every stage, identical), `incomplete` (the stages holding it agree, but some stage does not hold it yet — the normal state of a suite awaiting its next promotion), or `differ` (two stages hold different results). `--differing` shows everything that is not `same`; `--json` carries both `differing` and `state`. |
 | `einmo verify <work_dir>` | Verify signature integrity across one stage (`--stage`) or all stages (`--all`), and judge the suite at `--level output\|checked\|verified`. `--level output` requires `--command`: it generates first, then compares. |
 | `einmo confirm-signatures <path> <prefix>` | Report which files carry a stamp whose pubkey starts with the prefix. |
@@ -1853,6 +1854,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-28 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added `einmo census` to the CLI table.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

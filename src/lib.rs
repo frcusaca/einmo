@@ -32,6 +32,7 @@
 //! lives in [`verify`] with no filesystem/tty/Argon2 dependency (WASM-ready).
 
 mod case;
+mod census;
 mod cli;
 mod collation;
 mod compare;
@@ -52,6 +53,10 @@ mod transitions;
 mod verify;
 
 pub use case::{EinmoCase, PromoteOutcome, StageAgreement, StagePairAgreement};
+pub use census::{
+    LEGACY_SIGNATURE_SUITE, SignerClass, SignerClassifier, SignerCount, StageCensus, StampCensus,
+    classify_signer, stamp_census,
+};
 pub use cli::cli_main;
 pub use collation::Collation;
 pub use compare::{ComparisonResult, DiffEntry, MatchSections, compare};

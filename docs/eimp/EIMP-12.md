@@ -140,6 +140,14 @@ reviewer, and may be asked for presence when doing so).
 
 ### S.2 — Proposed steady state — delegate, claim, review, respond
 
+> **Partly exists (2026-12-28).** `SignerClass` (`Anonymous`, `Reviewer`,
+> `Unknown`) and `SignerClassifier` are on `jia`, used by the read-only
+> `einmo census`. `Anonymous` there is slightly wider than below: it also
+> covers a key whose passphrase is stored in the suite's `einmo.toml`, since
+> that is as public as the file. There is no `Agent` class yet — that needs
+> delegations — and the gates do not yet use the classifier; they still call
+> `is_computer_key` directly.
+
 Terms:
 
 - **Principal** — a person or organization, identified by a reviewer key,
@@ -382,6 +390,11 @@ binding.
   `COMMENTS` section).
 
 ## Last Updated
+
+**Date**: 2026-12-28 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.2 — noted which signer classes already exist on `jia` (for
+the read-only census) and what is still proposed.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
