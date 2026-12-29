@@ -5,6 +5,47 @@ Copilot, Cursor, and other AI coding assistants) working on **einmo**:
 directory-based, cryptographically signed snapshot testing with a staged
 promotion pipeline.
 
+## The Goal
+
+einmo is to become the state of the art in human-certified verification of
+software. That means four things:
+
+- **Human in the loop, enforced cryptographically.** einmo enforces the
+  human in the loop cryptographically. Where the work is:
+  `docs/eimp/EIMP-02.md`.
+- **Verification a person can actually do.** einmo makes it easier for a
+  human to check, visually and by every sense available, that their
+  understanding of the software is complete and correct. Where the work is:
+  `docs/eimp/EIMP-1.md`.
+- **A responsible agent and a human reviewer.** einmo supports the
+  interaction between an agent that is cryptographically identified (and so
+  answerable for what it signs) and the human who reviews the code. Where
+  the work is: `docs/eimp/EIMP-12.md`.
+- **Post-quantum secure, and upgradable.** einmo's cryptographic protocols
+  are continuously upgraded to national standards, and there is an upgrade
+  path for replacing a protocol when an enhancement is required. Where the
+  work is: `docs/eimp/EIMP-91.md`.
+
+When choosing what to do next, prefer work that advances one of the four,
+and say which one a piece of work serves. The goal does not override the
+rules elsewhere in this file: a `Draft` EIMP (EIMP documents live in
+`docs/eimp/`), a protocol or file-format change, or a change of default
+still needs the maintainer's acceptance — open decisions are listed in
+`docs/eimp/INDEX.md` §"Decisions awaiting the maintainer" — and
+`checked to verified` is never an agent's to give (see §Clarifications).
+
+In the maintainer's words (2026-12-28):
+
+> Continue working until einmo becomes the sota of human certified
+> verification of software. Einmo enforces human in the loop
+> cryptographically; Einmo facilitates human/visual/sensual verification of
+> software (making it easier for human to comprehensively check their
+> understanding of the software); Einmo facilitates interaction between a
+> responsible agent(cryptographically identified) and human reviewer of
+> code. einmo is to be made PQC secure by continuously upgrading it's crypto
+> protocols to national standards, and it has an upgrade path for upgrading
+> crypto protocols when an enhancement is required.
+
 ## Origin
 
 einmo was extracted from the `foolish-rust` workspace (where it was
@@ -233,6 +274,14 @@ instructions to your self. Dump code snippets in code fences if code or pseudo c
 is more clear.
 
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §"The Goal" at the top of the file: einmo is to become
+the state of the art in human-certified verification of software, the four
+things that means (each with the EIMP file where the work is), how an agent
+uses the goal without overriding the file's other rules, and the
+maintainer's statement of 2026-12-28 verbatim.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
