@@ -1397,26 +1397,48 @@ const REVIEW_DHTML: &str = include_str!("dhtml/review.html");
 /// to the server that sent it, may not be framed by another page (where a
 /// click could be steered), is not cached, and sends no referrer.
 ///
-/// `'unsafe-inline'` is there because the page's script and styles are in
-/// the page itself; nothing is loaded from anywhere else.
-const REVIEW_PAGE_HEADERS: [(header::HeaderName, &str); 5] = [
-    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-    (
-        header::CONTENT_SECURITY_POLICY,
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
-         connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    ),
-    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    (header::REFERRER_POLICY, "no-referrer"),
-    (header::CACHE_CONTROL, "no-store"),
-];
+/// The one script that may run is the page's own, named by its SHA-256:
+/// no other inline script and no `on…=` attribute runs, so text that
+/// reached the page as markup could not act with the reviewer's session.
+/// Styles are still allowed inline (the page's own are); nothing is loaded
+/// from anywhere else.
+fn review_page_headers() -> [(header::HeaderName, &'static str); 5] {
+    static POLICY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "default-src 'none'; script-src 'sha256-{}'; style-src 'unsafe-inline'; \
+             connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            review_page_script_hash()
+        )
+    });
+    [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        (header::CONTENT_SECURITY_POLICY, POLICY.as_str()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::CACHE_CONTROL, "no-store"),
+    ]
+}
+
+/// The base64 SHA-256 of the page's one `<script>` element's text, as a
+/// content security policy names it.
+fn review_page_script_hash() -> String {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let (_, rest) = REVIEW_DHTML
+        .split_once("<script>")
+        .expect("the review page has a script");
+    let (script, _) = rest
+        .split_once("</script>")
+        .expect("the review page's script is closed");
+    base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script.as_bytes()))
+}
 
 async fn serve_review_dhtml() -> impl IntoResponse {
-    (REVIEW_PAGE_HEADERS, REVIEW_DHTML)
+    (review_page_headers(), REVIEW_DHTML)
 }
 
 async fn serve_review_dhtml_root() -> impl IntoResponse {
-    (REVIEW_PAGE_HEADERS, REVIEW_DHTML)
+    (review_page_headers(), REVIEW_DHTML)
 }
 
 #[cfg(test)]
@@ -3170,6 +3192,35 @@ mod tests {
         let never = std::future::pending();
         let result = serve_tcp(app, addr, never).await;
         assert!(result.is_err(), "a non-loopback bind must be refused");
+    }
+
+    /// The page runs its own script and nothing else: the policy names
+    /// that script by hash, and the page has no second script and no
+    /// inline handler for the policy to silently disable.
+    #[test]
+    fn the_review_page_policy_runs_only_the_pages_own_script() {
+        let policy = review_page_headers()
+            .iter()
+            .find(|(name, _)| *name == header::CONTENT_SECURITY_POLICY)
+            .map(|(_, value)| *value)
+            .unwrap();
+        let script = policy
+            .split(';')
+            .map(str::trim)
+            .find(|part| part.starts_with("script-src"))
+            .unwrap();
+        assert_eq!(
+            script,
+            format!("script-src 'sha256-{}'", review_page_script_hash())
+        );
+        assert!(!script.contains("unsafe"), "{script}");
+        assert_eq!(REVIEW_DHTML.matches("<script").count(), 1);
+        // No ` onclick="…"`-style attribute anywhere in the markup.
+        let handler = REVIEW_DHTML
+            .split_whitespace()
+            .find(|word| word.starts_with("on") && word.contains("=\""));
+        assert_eq!(handler, None);
+        assert!(!REVIEW_DHTML.contains("javascript:"));
     }
 
     /// Asked for port 0, the listener can say which port it was given: the
