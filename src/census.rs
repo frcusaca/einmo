@@ -100,6 +100,9 @@ impl SignerClassifier {
             .filter(|passphrase| !passphrase.is_empty());
         for passphrase in stored {
             public.push(crate::signature::StageKeypair::derive(passphrase).pubkey_hex());
+            // The same passphrase is as public under the composite suite
+            // (`EIMP-91` prototype).
+            public.push(crate::signature::composite_pubkey_hex(passphrase));
         }
         SignerClassifier {
             public,

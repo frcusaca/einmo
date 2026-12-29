@@ -296,17 +296,58 @@ Choices made, each the maintainer's to change (`EIMP-91` §S.9):
 6. **Status on the branch:** the composite is `Accepted`, the legacy suite
    still `Current`. Making the composite `Current` is the format change.
 
-Not done yet on the branch: the version-2 stamp that carries a suite and
-signs its own role, time, producer and key (`EIMP-91` addendum); reading
-both versions; `restamp`; per-suite reviewer configuration; the census
-breakdown. The vector was not compared with the RFC's own appendix.
+**Step 2 — the claim stamp. Every existing stamp line keeps its exact
+bytes; no command makes a claim stamp yet (library call only).**
+
+A stage stamp with `"signs":"claim"` and a `"suite"` field. Its signature
+covers, each length-prefixed, under the label `einmo:stamp-claim:v1`: the
+suite identifier, the stamp's own `key` (`stage:checked`, …), its
+timestamp, its `produced_by`, the signer's public key, and the SHA-512 of
+every file byte before its line (`signature.rs`, `claim_message`). The
+same label is the composite's context input.
+
+| Property | Test (`src/signature.rs`) |
+|---|---|
+| Joins a version-1 chain; earlier lines unchanged; round-trips | `a_claim_stamp_joins_a_version_one_chain_and_verifies` |
+| **Cannot be re-labelled to another stage** (ledger D31; passes in version 1) | `a_claim_stamp_cannot_be_relabelled_as_another_stage` |
+| Time, producer, suite and `signs` cannot be altered or stripped | `nothing_a_claim_stamp_says_can_be_changed` |
+| Covers the body and every earlier stamp line | `a_claim_stamp_covers_the_body_and_the_stamps_before_it` |
+| Bound to its signer; a later version-1 stamp covers it | `a_claim_is_its_signers_and_later_stamps_cover_it` |
+| Unknown suite refused as unknown; legacy suite has one spelling | `an_unknown_or_respelled_suite_is_refused` |
+| Empty passphrase is the computer key under this suite too | `the_empty_passphrase_is_the_computer_key_under_the_composite_suite_too` |
+
+Further choices made in step 2:
+
+7. **No new header version.** The claim stamp is a new kind of line inside
+   `#einmo 1`'s STAMPS section, told apart by its `suite` field. An older
+   einmo refuses a file containing one (unknown `signs` value) rather than
+   skipping it. `EIMP-91` §S.1 proposes `#einmo 2`; this is smaller and
+   lets one file carry both kinds, which re-attestation needs. The
+   maintainer may prefer the header bump.
+8. **The claim signs a SHA-512 digest of the prior bytes**, not the bytes,
+   as the addendum says.
+9. **Certification stamps (`compiled`, `configured`) are unchanged** and
+   remain Ed25519. They certify keys, not content.
+10. **A composite stamp's `pubkey` is the whole 1984-byte key in hex** (3968
+    characters) and its signature 4500 base64 characters: about 8.6 kB per
+    stamp line against 300 bytes today. `reviewer_key_prefix` matches a
+    prefix of that hex; matching the SHA-256 fingerprint instead is open.
+
+Gates updated so the new stamp cannot slip past them: the computer key and
+passphrases stored in `einmo.toml` are recognised under both suites, and
+the guard against a reviewer signing below `verified` checks both.
+
+Not done yet on the branch: a command that makes claim stamps (`restamp`,
+or promotion under the new suite); showing the suite in `show`, the census
+and the review page; a gate rule for "verified must be post-quantum". The
+vector was not compared with the RFC's own appendix.
 
 ## Last Updated
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
-**Changes**: Added "The prototype branch": what step 1 contains and the six
-choices made in it.
+**Changes**: Added "The prototype branch": what steps 1 and 2 contain and
+the ten choices made in them.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

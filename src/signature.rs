@@ -236,13 +236,30 @@ pub(crate) fn computer_keypair() -> (SigningKey, VerifyingKey) {
     (sk.clone(), *vk)
 }
 
-/// Returns `true` if `pubkey_hex` is the well-known empty-passphrase key.
+/// The empty passphrase's public key under the composite suite, hex
+/// (`EIMP-91` prototype): as public as the version-1 computer key.
+static COMPOSITE_COMPUTER_PUBKEY_HEX: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| composite_pubkey_hex(""));
+
+/// The public key (hex) `passphrase` derives under the composite suite.
+#[must_use]
+pub(crate) fn composite_pubkey_hex(passphrase: &str) -> String {
+    hex::encode(crate::composite::CompositeKeypair::derive(passphrase).public_key())
+}
+
+/// Returns `true` if `pubkey_hex` is the well-known empty-passphrase key,
+/// under any registered suite: anyone can sign with it, whichever
+/// algorithm the stamp uses.
 ///
 /// Used to detect non-human `stage:verified` attestations post-hoc (§B.4).
 #[must_use]
 pub(crate) fn is_computer_key(pubkey_hex: &str) -> bool {
+    // The length tells the suites apart, so the composite key is derived
+    // (one Argon2id run) only when a composite stamp is actually met.
     let (_, vk) = computer_keypair();
     pubkey_hex == hex::encode(vk.to_bytes())
+        || (pubkey_hex.len() == 2 * crate::composite::PUBLIC_KEY_LEN
+            && pubkey_hex == *COMPOSITE_COMPUTER_PUBKEY_HEX)
 }
 
 /// What a stamp signs — the `signs` field of the JSON stamp object.
@@ -256,6 +273,14 @@ pub enum StampRole {
     ///
     /// Serialized as `"prior-bytes"`.
     PriorBytes,
+    /// (`EIMP-91` prototype.) A stage stamp signing its own **claim**: the
+    /// signature suite, the stamp's stage name, its time and producer, the
+    /// signer's public key, and a digest of all file bytes before its own
+    /// line (`claim_message`). Unlike [`StampRole::PriorBytes`], nothing
+    /// the stamp says about itself is left unsigned.
+    ///
+    /// Serialized as `"claim"`.
+    Claim,
 }
 
 impl StampRole {
@@ -263,12 +288,15 @@ impl StampRole {
         match self {
             StampRole::Certifies(role) => format!("pubkey:{role}"),
             StampRole::PriorBytes => "prior-bytes".to_string(),
+            StampRole::Claim => "claim".to_string(),
         }
     }
 
     fn from_field(field: &str) -> Result<Self> {
         if field == "prior-bytes" {
             Ok(StampRole::PriorBytes)
+        } else if field == "claim" {
+            Ok(StampRole::Claim)
         } else if let Some(role) = field.strip_prefix("pubkey:") {
             Ok(StampRole::Certifies(role.to_string()))
         } else {
@@ -290,6 +318,7 @@ pub struct Stamp {
     signature_b64: String,
     produced_by: String,
     timestamp: String,
+    suite: crate::SignatureSuite,
 }
 
 /// The wire form of a [`Stamp`] — one JSON object per line.
@@ -301,6 +330,11 @@ struct StampWire {
     signature: String,
     produced_by: String,
     timestamp: String,
+    /// (`EIMP-91` prototype.) Absent on every version-1 stamp, which is
+    /// read as the legacy suite and written back without the field, so
+    /// existing stamp lines keep their exact bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suite: Option<String>,
 }
 
 impl Stamp {
@@ -340,6 +374,26 @@ impl Stamp {
         self.key.strip_prefix("stage:")
     }
 
+    /// The signature suite this stamp was made under (`EIMP-91`
+    /// prototype). A version-1 stamp names none and is the legacy suite.
+    #[must_use]
+    pub fn suite(&self) -> crate::SignatureSuite {
+        self.suite
+    }
+
+    /// A short name for the signing key: the public key itself for the
+    /// legacy suite (64 hex characters), and the SHA-256 of the public key
+    /// for a suite whose keys are too long to quote.
+    #[must_use]
+    pub fn key_fingerprint(&self) -> String {
+        match self.suite {
+            crate::SignatureSuite::Ed25519Argon2idV1 => self.pubkey_hex.clone(),
+            crate::SignatureSuite::MlDsa65Ed25519Argon2idV1 => hex::decode(&self.pubkey_hex)
+                .map(|key| crate::composite::fingerprint(&key))
+                .unwrap_or_default(),
+        }
+    }
+
     /// Serialize to the canonical one-line JSON wire form (no trailing LF).
     fn to_json_line(&self) -> String {
         let wire = StampWire {
@@ -349,6 +403,10 @@ impl Stamp {
             signature: self.signature_b64.clone(),
             produced_by: self.produced_by.clone(),
             timestamp: self.timestamp.clone(),
+            suite: match self.suite {
+                crate::SignatureSuite::Ed25519Argon2idV1 => None,
+                other => Some(other.identifier().to_string()),
+            },
         };
         // serde_json with a fixed struct field order is byte-stable.
         serde_json::to_string(&wire).expect("stamp serialization cannot fail")
@@ -364,7 +422,35 @@ impl Stamp {
         // Crossed, a line named `stage:verified` could carry a signature
         // over nothing but a key — genuine, and bound to no content at all.
         let stage_key = wire.key.starts_with("stage:");
-        if stage_key != matches!(signs, StampRole::PriorBytes) {
+        // The suite and what is signed go together too. A stamp that names
+        // no suite is version 1's: the legacy suite, signing prior bytes or
+        // a key. A stamp that names one must name a suite this build
+        // registers other than the legacy one (which has exactly one
+        // spelling: no field), and signs its claim.
+        let suite = match wire.suite.as_deref() {
+            None => crate::SignatureSuite::Ed25519Argon2idV1,
+            Some(identifier) => {
+                let suite = crate::SignatureSuite::from_identifier(identifier)
+                    .map_err(|e| EinmoError::Stamp(e.to_string()))?;
+                if suite == crate::SignatureSuite::Ed25519Argon2idV1 {
+                    return Err(EinmoError::Stamp(format!(
+                        "stamp {:?} names the suite {identifier:?}: a stamp of that suite \
+                         names none",
+                        wire.key
+                    )));
+                }
+                suite
+            }
+        };
+        let claims = matches!(signs, StampRole::Claim);
+        if claims != (suite != crate::SignatureSuite::Ed25519Argon2idV1) || (claims && !stage_key) {
+            return Err(EinmoError::Stamp(format!(
+                "stamp {:?} under suite {suite} cannot sign {:?}: only a stage stamp under a \
+                 suite it names signs \"claim\", and such a stamp signs nothing else",
+                wire.key, wire.signs
+            )));
+        }
+        if !claims && stage_key != matches!(signs, StampRole::PriorBytes) {
             return Err(EinmoError::Stamp(format!(
                 "stamp {:?} cannot sign {:?}: a stage stamp signs \"prior-bytes\", and only \
                  `compiled` and `configured` sign a public key",
@@ -378,6 +464,7 @@ impl Stamp {
             signature_b64: wire.signature,
             produced_by: wire.produced_by,
             timestamp: wire.timestamp,
+            suite,
         })
     }
 }
@@ -608,6 +695,33 @@ impl Stamps {
         self.entries.push(stamp);
     }
 
+    /// (`EIMP-91` prototype.) Append a stage stamp under the composite
+    /// post-quantum suite, signing its own claim over
+    /// `file_before_new_stamp`. This is what re-attestation appends to an
+    /// artifact already stamped under the legacy suite: every earlier stamp
+    /// line is among the bytes the new stamp's digest covers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the composite signature cannot be made.
+    pub fn append_stage_claim(
+        &mut self,
+        stage_key: &str,
+        signing: &crate::composite::CompositeKeypair,
+        file_before_new_stamp: &[u8],
+    ) -> Result<()> {
+        validate_stamp_key(stage_key)?;
+        let stamp = claim_stamp(
+            stage_key,
+            signing,
+            file_before_new_stamp,
+            produced_by(),
+            &now_iso8601(),
+        )?;
+        self.entries.push(stamp);
+        Ok(())
+    }
+
     /// The exact bytes a *new* stamp would sign: `body_with_separator` followed
     /// by every existing stamp line, each terminated by LF.
     ///
@@ -642,6 +756,7 @@ fn certification_stamp(
         signature_b64: B64.encode(sig.to_bytes()),
         produced_by: produced_by.to_string(),
         timestamp: timestamp.to_string(),
+        suite: crate::SignatureSuite::Ed25519Argon2idV1,
     }
 }
 
@@ -661,6 +776,104 @@ fn stage_stamp(
         signature_b64: B64.encode(sig.to_bytes()),
         produced_by: produced_by.to_string(),
         timestamp: timestamp.to_string(),
+        suite: crate::SignatureSuite::Ed25519Argon2idV1,
+    }
+}
+
+/// The context under which every claim is signed: the composite
+/// construction's own input for a caller's domain separation (RFC 10073).
+const CLAIM_CONTEXT: &[u8] = b"einmo:stamp-claim:v1";
+
+/// The message a [`StampRole::Claim`] stamp signs (`EIMP-91` addendum):
+/// everything the stamp says, and a digest of everything before it.
+///
+/// ```text
+/// "einmo:stamp-claim:v1" 0x00
+/// field(suite identifier) field(stamp key) field(timestamp)
+/// field(produced_by) field(public key bytes) field(SHA-512(prior bytes))
+/// ```
+///
+/// where `field(x)` is the length of `x` as eight big-endian bytes, then
+/// `x`. Every field is length-prefixed, so no two different claims share an
+/// encoding: a stamp that verifies as `stage:checked` cannot verify as
+/// `stage:verified`, at another time, from another producer, or over other
+/// bytes.
+fn claim_message(
+    suite: crate::SignatureSuite,
+    key: &str,
+    timestamp: &str,
+    produced_by: &str,
+    public_key: &[u8],
+    prior_bytes: &[u8],
+) -> Vec<u8> {
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(prior_bytes);
+    let fields: [&[u8]; 6] = [
+        suite.identifier().as_bytes(),
+        key.as_bytes(),
+        timestamp.as_bytes(),
+        produced_by.as_bytes(),
+        public_key,
+        &digest,
+    ];
+    let mut message = Vec::from(CLAIM_CONTEXT);
+    message.push(0);
+    for field in fields {
+        message.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        message.extend_from_slice(field);
+    }
+    message
+}
+
+/// Build a claim stamp under the composite suite (`EIMP-91` prototype).
+fn claim_stamp(
+    key: &str,
+    signer: &crate::composite::CompositeKeypair,
+    prior_bytes: &[u8],
+    produced_by: &str,
+    timestamp: &str,
+) -> Result<Stamp> {
+    let suite = crate::SignatureSuite::MlDsa65Ed25519Argon2idV1;
+    let public_key = signer.public_key();
+    let message = claim_message(suite, key, timestamp, produced_by, &public_key, prior_bytes);
+    let signature = signer.sign(CLAIM_CONTEXT, &message)?;
+    Ok(Stamp {
+        key: key.to_string(),
+        pubkey_hex: hex::encode(public_key),
+        signs: StampRole::Claim,
+        signature_b64: B64.encode(signature),
+        produced_by: produced_by.to_string(),
+        timestamp: timestamp.to_string(),
+        suite,
+    })
+}
+
+/// Verify a claim stamp against the file bytes before its line.
+fn verify_claim(stamp: &Stamp, prior_bytes: &[u8]) -> bool {
+    // One spelling per key, as for the legacy suite.
+    if stamp.pubkey_hex.bytes().any(|b| b.is_ascii_uppercase()) {
+        return false;
+    }
+    let (Ok(public_key), Ok(signature)) = (
+        hex::decode(&stamp.pubkey_hex),
+        B64.decode(&stamp.signature_b64),
+    ) else {
+        return false;
+    };
+    match stamp.suite {
+        crate::SignatureSuite::MlDsa65Ed25519Argon2idV1 => {
+            let message = claim_message(
+                stamp.suite,
+                &stamp.key,
+                &stamp.timestamp,
+                &stamp.produced_by,
+                &public_key,
+                prior_bytes,
+            );
+            crate::composite::verify(&public_key, CLAIM_CONTEXT, &message, &signature)
+        }
+        // The legacy suite has no claim stamps (refused at parse).
+        crate::SignatureSuite::Ed25519Argon2idV1 => false,
     }
 }
 
@@ -727,6 +940,7 @@ impl Stamps {
                 StampRole::PriorBytes => {
                     verify_one(&stamp.pubkey_hex, &prior, &stamp.signature_b64)
                 }
+                StampRole::Claim => verify_claim(stamp, &prior),
             };
             checks.push(StampCheck {
                 key: stamp.key.clone(),
@@ -946,6 +1160,216 @@ mod tests {
     }
 
     // A trivial "body" standing in for the pre-STAMPS bytes of a file.
+    // ---- EIMP-91 prototype: the claim stamp ----
+
+    /// The empty passphrase is everyone's under every suite. A gate that
+    /// knew only the version-1 computer key would take a composite stamp
+    /// made with no passphrase for a person's.
+    #[test]
+    fn the_empty_passphrase_is_the_computer_key_under_the_composite_suite_too() {
+        let (_body, stamps) = reattested("");
+        let claim = stamps.entries().last().unwrap();
+        assert!(is_computer_key(claim.pubkey_hex()));
+        let (_body, stamps) = reattested("a reviewer");
+        assert!(!is_computer_key(
+            stamps.entries().last().unwrap().pubkey_hex()
+        ));
+    }
+
+    /// A version-1 chain over `sample_body`, re-attested at `stage:checked`
+    /// under the composite suite by `passphrase`.
+    fn reattested(passphrase: &str) -> (Vec<u8>, Stamps) {
+        let body = sample_body();
+        let (configured, _) = computer_keypair();
+        let (stage, _) = derive_keypair("a checker");
+        let mut stamps = Stamps::generate(&body, &configured, &stage);
+        let prefix = stamps.prefix_for_next_stamp(&body);
+        stamps.append_stage("stage:checked", &stage, &prefix);
+        let prefix = stamps.prefix_for_next_stamp(&body);
+        let signer = crate::composite::CompositeKeypair::derive(passphrase);
+        stamps
+            .append_stage_claim("stage:checked", &signer, &prefix)
+            .unwrap();
+        (body, stamps)
+    }
+
+    /// The claim stamp's line, with `from` replaced by `to` in the chain.
+    fn with_last_line_changed(stamps: &Stamps, from: &str, to: &str) -> Result<Stamps> {
+        let text = stamps.serialize();
+        let (before, last) = text.rsplit_once('\n').unwrap();
+        assert!(last.contains(from), "{from:?} not in the claim stamp");
+        Stamps::parse(&format!("{before}\n{}", last.replacen(from, to, 1)))
+    }
+
+    /// A claim stamp appended to a version-1 chain verifies, names its
+    /// suite, and leaves every earlier stamp line exactly as it was.
+    #[test]
+    fn a_claim_stamp_joins_a_version_one_chain_and_verifies() {
+        let (body, stamps) = reattested("a reviewer");
+        assert!(stamps.chain_valid(&body));
+        let claim = stamps.entries().last().unwrap();
+        assert_eq!(claim.key(), "stage:checked");
+        assert_eq!(
+            claim.suite(),
+            crate::SignatureSuite::MlDsa65Ed25519Argon2idV1
+        );
+        assert_eq!(
+            claim.key_fingerprint(),
+            crate::composite::CompositeKeypair::derive("a reviewer").public_key_fingerprint()
+        );
+        for legacy in &stamps.entries()[..stamps.entries().len() - 1] {
+            assert_eq!(legacy.suite(), crate::SignatureSuite::Ed25519Argon2idV1);
+            assert!(!legacy.to_json_line().contains("suite"));
+            assert_eq!(legacy.key_fingerprint(), legacy.pubkey_hex());
+        }
+        // Round trip: what is written is what is read.
+        let reread = Stamps::parse(&stamps.serialize()).unwrap();
+        assert_eq!(reread, stamps);
+        assert!(reread.chain_valid(&body));
+    }
+
+    /// THE point of the new stamp (ledger D31): a signature made at
+    /// `checked` cannot be re-labelled `verified`. In version 1 that
+    /// re-labelling passes; here it breaks the signature.
+    #[test]
+    fn a_claim_stamp_cannot_be_relabelled_as_another_stage() {
+        let (body, stamps) = reattested("a reviewer");
+        let relabelled = with_last_line_changed(
+            &stamps,
+            "\"key\":\"stage:checked\"",
+            "\"key\":\"stage:verified\"",
+        )
+        .unwrap();
+        let checks = relabelled.verify_chain(&body);
+        let (last, earlier) = checks.split_last().unwrap();
+        assert_eq!(last.key, "stage:verified");
+        assert!(!last.ok, "a re-labelled claim must not verify");
+        assert!(earlier.iter().all(|check| check.ok));
+    }
+
+    /// Nor can anything else the stamp says be altered: when it was made,
+    /// what made it, or under which suite.
+    #[test]
+    fn nothing_a_claim_stamp_says_can_be_changed() {
+        let (body, stamps) = reattested("a reviewer");
+        let claim = stamps.entries().last().unwrap().clone();
+        let year = &claim.timestamp()[..4];
+        let altered_time = with_last_line_changed(
+            &stamps,
+            &format!("\"timestamp\":\"{year}"),
+            "\"timestamp\":\"1999",
+        )
+        .unwrap();
+        assert!(!altered_time.chain_valid(&body), "the timestamp is signed");
+
+        let altered_producer = with_last_line_changed(
+            &stamps,
+            "\"produced_by\":\"einmo ",
+            "\"produced_by\":\"other ",
+        )
+        .unwrap();
+        assert!(
+            !altered_producer.chain_valid(&body),
+            "the producer is signed"
+        );
+
+        // Stripping the suite does not turn it into a version-1 stamp: a
+        // stamp that names no suite cannot sign a claim.
+        let stripped = with_last_line_changed(
+            &stamps,
+            ",\"suite\":\"mldsa65-ed25519-sha512-argon2id-v1\"",
+            "",
+        );
+        assert!(stripped.is_err(), "{stripped:?}");
+        // Nor can it be passed off as prior-bytes under its own suite.
+        let crossed =
+            with_last_line_changed(&stamps, "\"signs\":\"claim\"", "\"signs\":\"prior-bytes\"");
+        assert!(crossed.is_err(), "{crossed:?}");
+    }
+
+    /// A claim covers the bytes before it: the body, and every earlier
+    /// stamp line.
+    #[test]
+    fn a_claim_stamp_covers_the_body_and_the_stamps_before_it() {
+        let (body, stamps) = reattested("a reviewer");
+        let mut other_body = body.clone();
+        other_body[0] ^= 1;
+        assert!(!stamps.verify_chain(&other_body).last().unwrap().ok);
+
+        // Remove an earlier stamp line: the claim no longer verifies.
+        let text = stamps.serialize();
+        let lines: Vec<&str> = text.lines().collect();
+        let without_third = [&lines[..2], &lines[3..]].concat().join("\n");
+        let shortened = Stamps::parse(&without_third).unwrap();
+        assert!(!shortened.verify_chain(&body).last().unwrap().ok);
+    }
+
+    /// One signer's claim does not verify under another signer's key, and a
+    /// later version-1 stamp appended after a claim covers the claim's line.
+    #[test]
+    fn a_claim_is_its_signers_and_later_stamps_cover_it() {
+        let (body, stamps) = reattested("a reviewer");
+        let other =
+            hex::encode(crate::composite::CompositeKeypair::derive("someone else").public_key());
+        let mine = stamps.entries().last().unwrap().pubkey_hex().to_string();
+        let swapped = with_last_line_changed(&stamps, &mine, &other).unwrap();
+        assert!(!swapped.chain_valid(&body));
+
+        let mut longer = stamps.clone();
+        let (verifier, _) = derive_keypair("a later signer");
+        let prefix = longer.prefix_for_next_stamp(&body);
+        longer.append_stage("stage:verified", &verifier, &prefix);
+        assert!(longer.chain_valid(&body));
+        // Alter the claim's signature: the claim fails, and so does the
+        // version-1 stamp after it, which signed the claim's bytes.
+        let signature = stamps.entries().last().unwrap().signature_b64.clone();
+        let mut flipped = signature.clone().into_bytes();
+        flipped[10] = if flipped[10] == b'A' { b'B' } else { b'A' };
+        let text =
+            longer
+                .serialize()
+                .replacen(&signature, std::str::from_utf8(&flipped).unwrap(), 1);
+        let damaged = Stamps::parse(&text).unwrap();
+        let checks = damaged.verify_chain(&body);
+        assert!(!checks[checks.len() - 2].ok, "the claim");
+        assert!(!checks[checks.len() - 1].ok, "the stamp that covered it");
+    }
+
+    /// A stamp naming a suite this build does not register is refused at
+    /// parse, as unknown — not skipped, and not called tampered. So is one
+    /// that spells out the legacy suite, which has one spelling: no field.
+    #[test]
+    fn an_unknown_or_respelled_suite_is_refused() {
+        let (_body, stamps) = reattested("a reviewer");
+        let unknown = with_last_line_changed(
+            &stamps,
+            "mldsa65-ed25519-sha512-argon2id-v1",
+            "mldsa87-ed448-shake256-argon2id-v9",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(unknown.contains("unknown signature suite"), "{unknown}");
+
+        let text = stamps.serialize();
+        let first = text.lines().next().unwrap();
+        let respelled = first.replacen('}', ",\"suite\":\"ed25519-argon2id-v1\"}", 1);
+        let error = Stamps::parse(&text.replacen(first, &respelled, 1))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("names none"), "{error}");
+    }
+
+    /// The claim's encoding is injective: moving a byte from one field to
+    /// its neighbour changes the message.
+    #[test]
+    fn claim_fields_cannot_run_into_each_other() {
+        let suite = crate::SignatureSuite::MlDsa65Ed25519Argon2idV1;
+        let a = claim_message(suite, "stage:ab", "c", "p", b"k", b"prior");
+        let b = claim_message(suite, "stage:a", "bc", "p", b"k", b"prior");
+        assert_ne!(a, b);
+        assert!(a.starts_with(b"einmo:stamp-claim:v1\0"));
+    }
+
     fn sample_body() -> Vec<u8> {
         b"#einmo 1\ntest-body-content\nSEP\n".to_vec()
     }
