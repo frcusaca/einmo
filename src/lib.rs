@@ -62,6 +62,7 @@ pub use census::{
 pub use cli::cli_main;
 pub use collation::Collation;
 pub use compare::{ComparisonResult, DiffEntry, MatchSections, compare};
+pub use config::unread_config_note;
 pub use config::{
     KeyCascadeInputs, KeySource, Perspective, PerspectiveOf, StageDirs, TestConfig,
     resolve_stage_key,
@@ -96,7 +97,7 @@ pub use suite::{CorpusSignatureUpdate, DirectoryNode, EinmoSuite, PromotionEffec
 pub use suite_lock::{SuiteLock, live_review_socket, suite_lock_path};
 pub use transitions::{
     FlagReport, NoteReport, PromotionReport, RestampReport, RetractReport, SignatureReport,
-    confirm_signatures, promote_flag_to_note,
+    confirm_signatures, confirm_stage_signatures, promote_flag_to_note,
 };
 pub use verify::{
     FileVerification, StampVerification, VerificationReport, verify, verify_all, verify_bytes,

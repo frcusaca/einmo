@@ -252,6 +252,22 @@ pub fn promote_flag_to_note(
 /// Returns [`EinmoError::Io`] if the directory cannot be walked, or
 /// [`EinmoError::Verification`] if a file fails verify-on-inspect.
 pub fn confirm_signatures(path: &Path, pubkey_prefix: &str) -> Result<SignatureReport> {
+    confirm_stage_signatures(path, None, pubkey_prefix)
+}
+
+/// [`confirm_signatures`], counting only the stamp of one stage when
+/// `stage` is given: "did this key sign these files *as verified*", not
+/// "does this key appear anywhere in their history".
+///
+/// # Errors
+///
+/// As [`confirm_signatures`].
+pub fn confirm_stage_signatures(
+    path: &Path,
+    stage: Option<Stage>,
+    pubkey_prefix: &str,
+) -> Result<SignatureReport> {
+    let stage_key = stage.map(|stage| format!("stage:{}", stage.dir_name()));
     let mut report = SignatureReport::default();
     let mut files = Vec::new();
     collect_einmo_files(path, &mut files, MAX_EINMO_WALK_DEPTH)?;
@@ -262,7 +278,14 @@ pub fn confirm_signatures(path: &Path, pubkey_prefix: &str) -> Result<SignatureR
             .strip_prefix(path)
             .unwrap_or(&file_path)
             .to_path_buf();
-        if file.stamps().stamped_by(pubkey_prefix) {
+        let matched =
+            match &stage_key {
+                None => file.stamps().stamped_by(pubkey_prefix),
+                Some(key) => file.stamps().entries().iter().any(|stamp| {
+                    stamp.key() == key && stamp.pubkey_hex().starts_with(pubkey_prefix)
+                }),
+            };
+        if matched {
             report.matched.push(rel);
         } else {
             report.unmatched.push(rel);

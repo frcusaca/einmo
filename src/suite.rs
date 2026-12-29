@@ -183,6 +183,33 @@ impl<S: EinmoStorage> EinmoSuite<S> {
         filter: Option<&str>,
         ids: Option<&[EinmoId]>,
     ) -> Result<PromotionReport> {
+        self.promote_listed(from, to, key, filter, ids, None)
+    }
+
+    /// [`promote`](Self::promote), signing only what was listed: `listed`
+    /// gives, for each case a person was shown, the SHA-256 of its source
+    /// artifact as shown. A case with a source that is not in the list, or
+    /// whose source no longer has that hash, stops the promotion before
+    /// anything is signed; and each signature is made over bytes that were
+    /// hashed in the same read, so there is no moment after the check in
+    /// which a file can be exchanged.
+    ///
+    /// Deriving a reviewer's key is slow on purpose. Without this, that
+    /// time lies between any check a caller makes and the signing read.
+    ///
+    /// # Errors
+    ///
+    /// As [`promote`](Self::promote), and [`EinmoError::Verification`] for
+    /// a source that is not as listed.
+    pub fn promote_listed(
+        &self,
+        from: Stage,
+        to: Stage,
+        key: &KeySource,
+        filter: Option<&str>,
+        ids: Option<&[EinmoId]>,
+        listed: Option<&BTreeMap<EinmoId, [u8; 32]>>,
+    ) -> Result<PromotionReport> {
         if !crate::transitions::is_legal_transition(from, to) {
             return Err(EinmoError::IllegalTransition {
                 from: from.to_string(),
@@ -230,6 +257,15 @@ impl<S: EinmoStorage> EinmoSuite<S> {
                 .read(case.id(), ArtifactLocation::Stage(from))?
                 .is_some()
             {
+                if let Some(listed) = listed
+                    && !listed.contains_key(case.id())
+                {
+                    return Err(EinmoError::Verification(format!(
+                        "{}: at the {from} stage now, but not among the cases that were \
+                         listed; nothing was signed",
+                        case.id()
+                    )));
+                }
                 case.promotable_source(from)?;
             }
         }
@@ -238,7 +274,14 @@ impl<S: EinmoStorage> EinmoSuite<S> {
             if case.read(ArtifactLocation::Stage(from))?.is_none() {
                 continue;
             }
-            let outcome = case.promote(from, to, &keypair)?;
+            let expected = listed.and_then(|listed| listed.get(case.id()));
+            if listed.is_some() && expected.is_none() {
+                return Err(EinmoError::Verification(format!(
+                    "{}: at the {from} stage now, but not among the cases that were listed",
+                    case.id()
+                )));
+            }
+            let outcome = case.promote_expecting(from, to, &keypair, expected)?;
 
             let non_human = match outcome {
                 PromoteOutcome::Promoted { non_human, .. } => non_human,
@@ -861,6 +904,80 @@ mod tests {
             .unwrap();
         assert_eq!(report.promoted.len(), 1);
         assert_eq!(report.promoted[0].rel_path, PathBuf::from("a.foo.einmo"));
+    }
+
+    /// A promotion given the list a person was shown signs exactly that:
+    /// a source exchanged after the listing, or a case that appeared
+    /// after it, stops the promotion with nothing signed.
+    #[test]
+    fn promote_listed_signs_only_what_was_listed() {
+        use sha2::{Digest, Sha256};
+        let hash = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(bytes).into() };
+        let key = KeySource::from_passphrase("");
+        let at_output = ArtifactLocation::Stage(Stage::Output);
+        let at_checked = ArtifactLocation::Stage(Stage::Checked);
+        let listing = |suite: &EinmoSuite<InMemoryStorage>| -> BTreeMap<EinmoId, [u8; 32]> {
+            ["a.foo", "b.foo", "c.foo"]
+                .iter()
+                .map(|rel| {
+                    let bytes = suite.storage.read(&id(rel), at_output).unwrap().unwrap();
+                    (id(rel), hash(&bytes))
+                })
+                .collect()
+        };
+        let promote = |suite: &EinmoSuite<InMemoryStorage>, listed| {
+            suite.promote_listed(
+                Stage::Output,
+                Stage::Checked,
+                &key,
+                None,
+                None,
+                Some(listed),
+            )
+        };
+
+        // Exchanged after the listing: the LAST case, so that a promotion
+        // signing as it goes would already have signed the first two.
+        let suite = three_case_suite();
+        let listed = listing(&suite);
+        suite
+            .storage
+            .write(
+                &id("c.foo"),
+                at_output,
+                &signed_bytes("c.foo", "not what was shown"),
+            )
+            .unwrap();
+        let error = promote(&suite, &listed).unwrap_err().to_string();
+        assert!(
+            error.contains("c.foo") && error.contains("changed after"),
+            "{error}"
+        );
+        assert!(
+            suite
+                .storage
+                .read(&id("c.foo"), at_checked)
+                .unwrap()
+                .is_none()
+        );
+
+        // A case not in the listing: refused before anything is signed.
+        let suite = three_case_suite();
+        let mut listed = listing(&suite);
+        listed.remove(&id("b.foo"));
+        let error = promote(&suite, &listed).unwrap_err().to_string();
+        assert!(
+            error.contains("b.foo") && error.contains("not among"),
+            "{error}"
+        );
+        for rel in ["a.foo", "b.foo", "c.foo"] {
+            assert!(suite.storage.read(&id(rel), at_checked).unwrap().is_none());
+        }
+
+        // As listed: all three are signed.
+        let suite = three_case_suite();
+        let listed = listing(&suite);
+        assert_eq!(promote(&suite, &listed).unwrap().promoted.len(), 3);
     }
 
     #[test]

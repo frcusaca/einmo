@@ -330,6 +330,12 @@ struct ConfirmArgs {
     /// Exit non-zero if any file lacks a matching signer.
     #[arg(long)]
     require_all: bool,
+    /// Count only the stamp of this stage (`output`, `checked`,
+    /// `verified`, …). Without it a key that signed a file at ANY stage
+    /// matches: a reviewer's key on the `checked` stamp would "confirm" a
+    /// file whose `verified` stamp is someone else's.
+    #[arg(long)]
+    stage: Option<String>,
     /// Override the directory-walk depth limit (tier 1).
     #[arg(long)]
     walk_depth_limit: Option<usize>,
@@ -652,6 +658,11 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
 fn suite_config(work_dir: &Path, level: ValidationLevel) -> Result<TestConfig> {
     let config = TestConfig::new(work_dir, level);
     config.ensure_is_suite()?;
+    // No silent configuration: a nearer einmo.toml standing in for one
+    // farther up is said out loud, on every command that reads settings.
+    if let Some(note) = crate::unread_config_note(work_dir) {
+        eprintln!("{note}");
+    }
     Ok(config)
 }
 
@@ -766,11 +777,16 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     note_live_review(&work_dir, "Promoting");
     let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
     let mut shown = None;
+    // For a promotion to verified: the hash of each source as it was
+    // listed. The promotion signs those bytes or nothing.
+    let mut listed: Option<std::collections::BTreeMap<EinmoId, [u8; 32]>> = None;
     if to == Stage::Verified {
         // Before any passphrase is asked for: what the signature will cover.
         let preview = suite.promotion_preview(from, to, args.filter.as_deref(), ids.as_deref())?;
         eprint!("{}", attestation_preview(&work_dir, from, &preview));
-        shown = Some(previewed_bytes(&config, from, to, &preview));
+        let bytes = previewed_bytes(&config, from, to, &preview);
+        listed = Some(listed_sources(&preview, &bytes)?);
+        shown = Some(bytes);
     }
     let key = resolve_promotion_key(
         to,
@@ -793,7 +809,17 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
             )));
         }
     }
-    let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
+    // The check above is early notice. What holds is this: deriving the
+    // key takes time (deliberately), and the promotion signs only bytes
+    // that hash to what was listed, hashed in the read that is signed.
+    let report = suite.promote_listed(
+        from,
+        to,
+        &key,
+        args.filter.as_deref(),
+        ids.as_deref(),
+        listed.as_ref(),
+    )?;
     // The same key and the same selection, at the stage just promoted
     // to: restamp adds the post-quantum stamp beside the one just made
     // (and beside any this key made there before; it only ever repeats
@@ -855,6 +881,30 @@ fn previewed_bytes(
     preview
         .iter()
         .map(|(id, _, _)| (id.as_str().to_string(), hash(id, from), hash(id, to)))
+        .collect()
+}
+
+/// For each previewed case, the SHA-256 of its source as previewed.
+fn listed_sources(
+    preview: &[(EinmoId, crate::PromotionEffect, crate::Status)],
+    bytes: &PreviewedBytes,
+) -> Result<std::collections::BTreeMap<EinmoId, [u8; 32]>> {
+    preview
+        .iter()
+        .zip(bytes)
+        .map(|((id, _, _), (_, source, _))| {
+            let digest = source
+                .as_deref()
+                .and_then(|hex| hex::decode(hex).ok())
+                .and_then(|raw| <[u8; 32]>::try_from(raw).ok())
+                .ok_or_else(|| {
+                    EinmoError::Verification(format!(
+                        "{id}: its source artifact could not be read to be listed; nothing \
+                         was signed"
+                    ))
+                })?;
+            Ok((id.clone(), digest))
+        })
         .collect()
 }
 
@@ -1694,7 +1744,11 @@ fn cmd_confirm(args: ConfirmArgs) -> Result<ExitCode> {
             "--require-all needs a key prefix that names one key, and {prefix:?} {weakness}"
         )));
     }
-    let report = crate::confirm_signatures(&args.path, &prefix)?;
+    let stage = match &args.stage {
+        Some(name) => Some(Stage::parse(name)?),
+        None => None,
+    };
+    let report = crate::confirm_stage_signatures(&args.path, stage, &prefix)?;
     if args.require_all && report.matched.is_empty() && report.unmatched.is_empty() {
         return Err(EinmoError::Config(format!(
             "{}: no .einmo files here, so there is nothing --require-all could confirm",
