@@ -620,11 +620,17 @@ impl TestConfig {
         self
     }
 
-    /// The second suite promotions also stamp under, if any. See
-    /// [`with_also_stamp_suite`](Self::with_also_stamp_suite).
+    /// The second suite promotions also stamp under, if any: the one
+    /// named by [`with_also_stamp_suite`](Self::with_also_stamp_suite), or
+    /// else a required minimum
+    /// ([`with_minimum_suite`](Self::with_minimum_suite)) newer than the
+    /// suite promotions stamp under by themselves — without which every
+    /// promotion would be refused by the gate until restamped.
     #[must_use]
     pub fn also_stamp_suite(&self) -> Option<crate::SignatureSuite> {
-        self.also_stamp_suite
+        self.also_stamp_suite.or(self
+            .minimum_suite
+            .filter(|minimum| *minimum > crate::SignatureSuite::current()))
     }
 
     /// The oldest suite a stage's attestation may be under, if one is

@@ -425,6 +425,25 @@ and `stage:output: key 1065adf9…, post-quantum`, with no console or page
 errors, and `scripts/review_page_browser_check.js` (a full review by
 keyboard and mouse) passed. No other browser was tried.
 
+**Independent review (2026-12-29).** A second agent, given the diff and
+told to forge a stamp, pass a gate without the right signer, misuse
+`restamp`, and find departures from RFC 10073, reported no forgery and no
+gate bypass. It read `fips204`'s source and confirmed the calls do what
+this code assumes (deterministic signing with `rnd = 0`, full public-key
+validation on decode). Its findings, and what was done:
+
+| Finding | Done |
+|---|---|
+| The census's list of publicly known keys lacked the composite computer key, so such a stamp was classed "unknown" rather than "anonymous" (the verified gate was not affected: it asks `is_computer_key`) | Fixed; `restamping_with_the_empty_passphrase_is_still_the_computer_key` now checks the census |
+| The Ed25519 half was verified non-strictly, unlike version-1 stamps | Fixed: `verify_strict` |
+| `restamp`'s doc comment could be read as all-or-nothing | Reworded: a storage failure part-way leaves earlier artifacts stamped; rerunning finishes |
+| A stamp line need not be in canonical form: extra JSON fields or spacing are accepted and unsigned. Not new in this prototype | Confirmed by hand; to be fixed on `jia` (ledger D89) |
+
+19. **A post-quantum `minimum_suite` implies the second stamp on
+    promotion**, as if `also_stamp_suite` were set to it: otherwise every
+    promotion would fail the gate until restamped
+    (`a_post_quantum_minimum_makes_promotions_add_the_stamp`).
+
 Not done yet on the branch: promotion that makes only claim stamps; a
 a reviewer key per suite; suite statuses with dates built into the
 registry (`EIMP-91` §S.6) — `minimum_suite` is the repository's own
@@ -436,7 +455,7 @@ was not compared with the RFC's own appendix.
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Added "The prototype branch": what steps 1 to 3 contain and
-the eighteen choices made in them (16 revised).
+the nineteen choices made in them (16 revised), and an independent review.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

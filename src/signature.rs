@@ -241,6 +241,12 @@ pub(crate) fn computer_keypair() -> (SigningKey, VerifyingKey) {
 static COMPOSITE_COMPUTER_PUBKEY_HEX: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| composite_pubkey_hex(""));
 
+/// The composite suite's computer key, hex.
+#[must_use]
+pub(crate) fn composite_computer_pubkey_hex() -> &'static str {
+    &COMPOSITE_COMPUTER_PUBKEY_HEX
+}
+
 /// The public key (hex) `passphrase` derives under the composite suite.
 #[must_use]
 pub(crate) fn composite_pubkey_hex(passphrase: &str) -> String {

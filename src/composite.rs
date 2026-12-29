@@ -27,7 +27,7 @@
 //! (`EIMP-91` §S.9 item 5): how the two component keys are derived from a
 //! passphrase. See [`CompositeKeypair::derive`].
 
-use ed25519_dalek::{Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
 use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen as _, SerDes as _, Signer as _, Verifier as _};
 use sha2::{Digest, Sha256, Sha512};
@@ -211,7 +211,9 @@ pub fn verify(public_key: &[u8], ctx: &[u8], message: &[u8], signature: &[u8]) -
         let pk_array: [u8; ED25519_PK_LEN] = ed25519_pk_bytes.try_into().ok()?;
         let pk = VerifyingKey::from_bytes(&pk_array).ok()?;
         let sig = ed25519_dalek::Signature::from_slice(ed25519_sig_bytes).ok()?;
-        Some(pk.verify(&representative, &sig).is_ok())
+        // Strict, as einmo's version-1 stamps are verified: no small-order
+        // keys, and one encoding per signature.
+        Some(pk.verify_strict(&representative, &sig).is_ok())
     })()
     .unwrap_or(false);
 

@@ -91,6 +91,10 @@ impl SignerClassifier {
         let mut public = vec![
             hex::encode(computer.to_bytes()),
             hex::encode(compiled.to_bytes()),
+            // The empty passphrase is everyone's under the composite suite
+            // too (`EIMP-91` prototype): the same list `is_computer_key`
+            // answers from.
+            crate::signature::composite_computer_pubkey_hex().to_string(),
         ];
         // A passphrase committed in a config file is as public as the file.
         // The key it derives identifies whoever can read the repository.

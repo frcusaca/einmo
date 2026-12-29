@@ -267,7 +267,10 @@ impl<S: EinmoStorage> EinmoSuite<S> {
     /// Returns [`EinmoError::Config`] for the generation stage, which is a
     /// work file and attests nothing. Propagates verify-on-inspect and
     /// storage failures; every selected artifact is read and verified
-    /// before any is written.
+    /// before any is written. A storage failure part-way through the
+    /// writing leaves the earlier artifacts stamped; since restamping only
+    /// appends and skips what is already stamped, running it again
+    /// finishes the batch.
     pub fn restamp(
         &self,
         stage: Stage,

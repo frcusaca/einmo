@@ -1682,6 +1682,45 @@ fn restamping_with_the_empty_passphrase_is_still_the_computer_key() {
         .find(|line| line.contains(PQ_SUITE))
         .unwrap();
     assert!(claim_line.contains("the computer key"), "{claim_line}");
+
+    // The census counts it as a key anyone has, not as an unknown signer.
+    let census = suite.ok(&["census", "."]);
+    let checked = census.out.split("\nchecked:").nth(1).unwrap();
+    let checked = checked.split("\nverified:").next().unwrap();
+    assert!(
+        checked.contains("2 of 2 signed only by publicly known keys"),
+        "{}",
+        census.out
+    );
+    assert!(!checked.contains("unknown"), "{}", census.out);
+}
+
+/// A required post-quantum minimum makes promotions stamp under it without
+/// being asked: otherwise every promotion would fail the gate at once.
+#[test]
+fn a_post_quantum_minimum_makes_promotions_add_the_stamp() {
+    let suite = Suite::at_output();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        format!("[crypto]\nminimum_suite = \"{PQ_SUITE}\"\n"),
+    )
+    .unwrap();
+    suite.ok(&["restamp", ".", "output", "--passphrase", ""]);
+    let ran = suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "the checker's passphrase",
+    ]);
+    assert!(
+        ran.out.contains("post-quantum stamp added to 2"),
+        "{}",
+        ran.out
+    );
+    suite.ok(&["verify", ".", "--level", "checked"]);
 }
 
 /// The work file attests nothing and cannot be restamped.
