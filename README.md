@@ -456,6 +456,13 @@ the bytes before it; only `compiled` and `configured` sign a public key. A
 stamp line that crosses the two is refused when the artifact is read, so a
 line named `stage:verified` cannot carry a signature that covers no content.
 
+A stamp line must also be exactly what einmo writes for that stamp. A later
+signature covers an earlier stamp line in that form only, so a line with an
+extra field (say `"note":"signed by Alice"`), other spacing or field order,
+or an escaped character is refused when the artifact is read: otherwise it
+would hold text that looks signed and is not. Blank space after a line is
+allowed.
+
 ### What promotion refuses to sign
 
 `einmo promote` reads every artifact it is about to sign **before signing
@@ -2469,6 +2476,12 @@ configuration.
 **Changes**: Added "Prototype: a post-quantum stamp (`einmo restamp`)" —
 on the `eimp-91-stamp-format-prototype` branch only; `EIMP-91` remains a
 draft.
+
+
+**Date**: 2026-12-29 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: A stamp line must be exactly as einmo writes it (§"A stamp's
+name and what it signs").
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

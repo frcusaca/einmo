@@ -588,12 +588,37 @@ impl Stamps {
     }
 
     /// Parse the STAMPS section: one JSON object per non-empty line.
+    ///
+    /// Each line must be exactly what einmo writes for that stamp (spaces,
+    /// tabs or a carriage return after it are allowed: they hold nothing,
+    /// and an editor or a checkout may add them). A later
+    /// stamp's signature covers an earlier stamp line *as einmo would write
+    /// it*, so a line carrying anything more — another field, different
+    /// spacing or field order, an escaped character — would verify while
+    /// holding text no signature covers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EinmoError::Stamp`] for a line that is not a stamp, or is
+    /// not in that exact form.
     pub fn parse(section: &str) -> Result<Self> {
         let entries = section
             .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(Stamp::from_json_line)
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let line = line.trim_end_matches([' ', '\t', '\r']);
+                let stamp = Stamp::from_json_line(line)?;
+                if stamp.to_json_line() != line {
+                    return Err(EinmoError::Stamp(format!(
+                        "the {} stamp line is not written as einmo writes it (an extra \
+                         field, other spacing or field order, or an escaped character). \
+                         Signatures cover a stamp line only in that form, so anything else \
+                         on it would be unsigned",
+                        stamp.key
+                    )));
+                }
+                Ok(stamp)
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Stamps { entries })
     }
@@ -1378,6 +1403,56 @@ mod tests {
         let b = claim_message(suite, "stage:a", "bc", "p", b"k", b"prior");
         assert_ne!(a, b);
         assert!(a.starts_with(b"einmo:stamp-claim:v1\0"));
+    }
+
+    /// A stamp line is accepted only as einmo writes it. Before this, a
+    /// line could carry an extra field — `"note":"signed by Alice"` — or
+    /// be respaced, and the file still verified: later signatures cover
+    /// the line as einmo would write it, not as it stood in the file.
+    #[test]
+    fn a_stamp_line_not_written_as_einmo_writes_it_is_refused() {
+        let body = sample_body();
+        let (configured, _) = derive_keypair("cfg");
+        let (stage, _) = derive_keypair("");
+        let text = Stamps::generate(&body, &configured, &stage).serialize();
+        assert!(Stamps::parse(&text).is_ok());
+        let last = text.lines().last().unwrap();
+        let open = &last[..last.len() - 1]; // without the closing brace
+        let with = |line: String| Stamps::parse(&text.replacen(last, &line, 1));
+
+        let reordered = format!(
+            "{},\"key\":\"stage:output\"}}",
+            open.replacen("{\"key\":\"stage:output\",", "{", 1)
+        );
+        let variants = [
+            (
+                "an extra field",
+                format!("{open},\"note\":\"signed by Alice, the lead reviewer\"}}"),
+            ),
+            ("leading spaces", format!("  {last}")),
+            ("inner spacing", last.replacen("\",\"", "\", \"", 1)),
+            (
+                "an escaped character",
+                last.replacen("\"key\":\"stage:", "\"key\":\"\\u0073tage:", 1),
+            ),
+            ("another field order", reordered),
+            ("a trailing no-break space", format!("{last}\u{a0}")),
+        ];
+        for (what, line) in variants {
+            assert_ne!(line, last, "{what}");
+            assert!(with(line).is_err(), "{what}");
+        }
+        let error = with(format!("{open},\"note\":\"x\"}}"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not written as einmo writes it"), "{error}");
+
+        // Blank space after a stamp, and blank lines, hold nothing and are
+        // allowed as they always were: an editor or a checkout may add them.
+        for tail in [" ", "\t", "\r", " \t\r"] {
+            assert!(with(format!("{last}{tail}")).is_ok(), "{tail:?}");
+        }
+        assert!(Stamps::parse(&text.replacen('\n', "\n\n", 1)).is_ok());
     }
 
     fn sample_body() -> Vec<u8> {

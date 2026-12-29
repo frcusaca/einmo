@@ -164,6 +164,33 @@ Binaries after release: `target/release/einmo` and `target/release/cargo-einmo`.
   verified` compares `checked ↔ verified`. No gate re-checks another
   gate's link, so a red gate names what actually broke.
 
+## Resolve Every Reference You Give
+
+Whenever a response uses a compact label — question numbers (`Q1–Q10`),
+section ids (`A22`/`FQ5`/`Za12`), decision numbers, ledger entries (`D31`),
+EIMP section numbers — the **same response** must say what each label
+points to.
+
+- **Point to where it is documented.** Normally that is the filesystem path
+  of the file, plus the heading or section when that helps find it.
+- **The pointer need not be inline.** It does not have to sit in the
+  sentence or paragraph that uses the label; a small table before or after
+  the prose is fine.
+- **Table before the prose** when the response is mainly discussion,
+  comments, or requests to the user. It scrolls off screen, the user lands
+  on the overall description, and can scroll back up for the specifics.
+- **Table after the prose** when the table is itself part of what is being
+  presented — for example when the conversation's main product is a
+  document.
+- **Keep it terse.** Label → path, one line each; no long explanations.
+
+Example:
+
+| Label | Where it is documented |
+|---|---|
+| `Q1–Q10` | `docs/eimp/INDEX.md` §"Decisions awaiting the maintainer" |
+| `D31` | `docs/eimp/EIMP-41.workfile.evidence-ledger.md` |
+
 ## Documentation
 
 - **`README.md`** — what einmo is, the `.einmo` file format, the CLI, the
@@ -206,6 +233,14 @@ instructions to your self. Dump code snippets in code fences if code or pseudo c
 is more clear.
 
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §"Resolve Every Reference You Give": any response that
+uses a compact label (`Q1–Q10`, `A22`, `D31`, EIMP section numbers) must say
+in the same response what it points to — normally a file path — in a terse
+table placed before the prose for discussion, after it when presenting a
+document.
 
 **Date**: 2026-08-27
 **Updated By**: OpenAI Codex (GPT-5)
