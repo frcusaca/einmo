@@ -633,6 +633,28 @@ fn retract_removes_the_named_case_even_after_its_input_is_gone() {
     );
 }
 
+/// `show` abbreviates keys to read at a glance; confirming who signed
+/// needs the whole key, which `--full-keys` prints.
+#[test]
+fn show_prints_whole_keys_when_asked() {
+    let suite = Suite::at_output();
+    let computer = "5b846599cda83acb9a67774f4d6970a396e0efb72cb508e544ef3c94c90e4853";
+    let short = suite.ok(&["show", "output/a.txt.einmo"]);
+    assert!(
+        short.out.contains("stage:output pubkey=5b846599… "),
+        "{}",
+        short.out
+    );
+    assert!(!short.out.contains(computer));
+    let full = suite.ok(&["show", "output/a.txt.einmo", "--full-keys"]);
+    assert!(
+        full.out
+            .contains(&format!("stage:output pubkey={computer} ")),
+        "{}",
+        full.out
+    );
+}
+
 #[test]
 fn confirm_signatures_counts_matches_and_fails_only_when_all_are_required() {
     let suite = Suite::at_output();

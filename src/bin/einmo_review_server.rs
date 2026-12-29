@@ -362,7 +362,15 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
     let (shutdown_tx, _) = tokio::sync::broadcast::channel::<()>(1);
 
     let tcp_handle = match (args.tcp, args.token.clone()) {
-        (Some(addr), Some(token)) => {
+        (Some(requested), Some(token)) => {
+            // Bound before anything is printed: asked for port 0, the
+            // address a person is told to open is the one that answers.
+            let bound = einmo::bind_tcp(requested).await;
+            let addr = bound
+                .as_ref()
+                .ok()
+                .and_then(|listener| listener.local_addr().ok())
+                .unwrap_or(requested);
             eprintln!(
                 "einmo-review-server: TCP {addr}{}",
                 if args.allow_insecure_tcp_verified_passphrase {
@@ -385,7 +393,7 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
                 let _ = rx.recv().await;
             };
             Some(tokio::spawn(async move {
-                einmo::serve_tcp(tcp_app, addr, tcp_shutdown).await
+                einmo::serve_tcp_on(tcp_app, bound?, tcp_shutdown).await
             }))
         }
         _ => None,

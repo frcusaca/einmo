@@ -1284,7 +1284,40 @@ pub async fn serve_tcp(
             ),
         ));
     }
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = bind_tcp(addr).await?;
+    serve_tcp_on(app, listener, shutdown).await
+}
+
+/// Bind the loopback listener [`serve_tcp_on`] serves over. Separate from
+/// serving so a caller asked for port 0 can learn (and tell a person) the
+/// port it was given before the first request.
+///
+/// # Errors
+///
+/// As [`serve_tcp`].
+pub async fn bind_tcp(addr: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    if !addr.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "refusing to bind TCP at {addr}: EIMP-1 §S.7 requires a loopback address \
+                 (127.0.0.1/::1), never a wider-reachable one"
+            ),
+        ));
+    }
+    tokio::net::TcpListener::bind(addr).await
+}
+
+/// Serve `app` over a listener from [`bind_tcp`].
+///
+/// # Errors
+///
+/// Returns an error if serving fails.
+pub async fn serve_tcp_on(
+    app: Router,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
@@ -3137,6 +3170,15 @@ mod tests {
         let never = std::future::pending();
         let result = serve_tcp(app, addr, never).await;
         assert!(result.is_err(), "a non-loopback bind must be refused");
+    }
+
+    /// Asked for port 0, the listener can say which port it was given: the
+    /// address printed for a person to open must be one that answers.
+    #[tokio::test]
+    async fn bind_tcp_reports_the_port_it_was_given() {
+        let listener = bind_tcp("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        assert_ne!(listener.local_addr().unwrap().port(), 0);
+        assert!(bind_tcp("0.0.0.0:0".parse().unwrap()).await.is_err());
     }
 
     /// End-to-end over a real TCP loopback socket, mirroring

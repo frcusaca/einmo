@@ -297,6 +297,11 @@ struct ShowArgs {
     /// Emit machine-readable JSON.
     #[arg(long)]
     json: bool,
+    /// Print each signer's whole public key, not its first 8 characters.
+    /// Use this to confirm WHO signed: 8 characters are few enough that a
+    /// key can be made to match them.
+    #[arg(long)]
+    full_keys: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1595,10 +1600,15 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
         println!("sections: {}", meta.sections.join(", "));
         println!("stamps:");
         for stamp in file.stamps().entries() {
+            let key = stamp.pubkey_hex();
             println!(
-                "  {} pubkey={}… {} [{}]{}",
+                "  {} pubkey={} {} [{}]{}",
                 stamp.key(),
-                &stamp.pubkey_hex()[..stamp.pubkey_hex().len().min(8)],
+                if args.full_keys {
+                    key.to_string()
+                } else {
+                    format!("{}…", &key[..key.len().min(8)])
+                },
                 stamp.timestamp(),
                 visible_text(stamp.produced_by()),
                 // The one key everybody has: say so, rather than leave a
