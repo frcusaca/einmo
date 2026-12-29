@@ -392,7 +392,13 @@ libraries' deterministic signatures of the same message representative are
 byte-identical. Neither library claims an independent audit; agreement
 between them is evidence of conformance, not of side-channel safety.
 
-Not done yet on the branch: promotion that makes claim stamps directly; a
+17. **`einmo promote … --post-quantum`**: promote, then restamp the same
+    selection at the destination with the same key — both stamps from one
+    passphrase entry. The version-1 stamp is still made; a promotion that
+    makes only the composite stamp is not built (the review server's
+    promotions do not have the flag either).
+
+Not done yet on the branch: promotion that makes only claim stamps; a
 a reviewer key per suite; suite statuses with dates (`EIMP-91` §S.6). The vector
 was not compared with the RFC's own appendix.
 
@@ -401,7 +407,7 @@ was not compared with the RFC's own appendix.
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Added "The prototype branch": what steps 1 to 3 contain and
-the sixteen choices made in them.
+the seventeen choices made in them.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

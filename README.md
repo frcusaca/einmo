@@ -517,6 +517,9 @@ the suite, the stage name, the time, the producing einmo, the signer's
 public key and a digest of every byte before it — so changing any of
 those, the stage name included, breaks it.
 
+`einmo promote … --post-quantum` does both at once: it promotes, then adds
+the post-quantum stamp from the same passphrase entry.
+
 - Nothing is removed or rewritten: the file as it was is a prefix of the
   file as it is.
 - You may re-attest only what you attested. Artifacts with no stamp of

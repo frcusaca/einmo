@@ -138,6 +138,11 @@ struct PromoteArgs {
     /// Force the interactive prompt (skips tiers 1–4).
     #[arg(long)]
     interactive: bool,
+    /// PROTOTYPE (`EIMP-91`, a draft): also add this key's post-quantum
+    /// stamp to each promoted artifact, as `einmo restamp` would — one
+    /// passphrase entry for both stamps.
+    #[arg(long)]
+    post_quantum: bool,
     /// Override the directory-walk depth limit (tier 1).
     #[arg(long)]
     walk_depth_limit: Option<usize>,
@@ -784,6 +789,15 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
         }
     }
     let report = suite.promote(from, to, &key, args.filter.as_deref(), ids.as_deref())?;
+    // The same key and the same selection, at the stage just promoted
+    // to: restamp adds the post-quantum stamp beside the one just made
+    // (and beside any this key made there before; it only ever repeats
+    // what the key already attested).
+    let restamped = if args.post_quantum {
+        Some(suite.restamp(to, &key, args.filter.as_deref(), ids.as_deref())?)
+    } else {
+        None
+    };
 
     // Warn on any non-human verified attestation and print passphrase score if available.
     for promoted in &report.promoted {
@@ -807,6 +821,13 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
         );
     } else {
         println!("promoted {} file(s) {from} to {to}", report.promoted.len());
+        if let Some(restamped) = &restamped {
+            println!(
+                "post-quantum stamp added to {} artifact(s) at {to} ({} already had it)",
+                restamped.restamped.len(),
+                restamped.already.len()
+            );
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -3395,6 +3416,7 @@ mod tests {
                 passphrase: Some("human".into()),
                 stdin_passphrase: false,
                 interactive: false,
+                post_quantum: false,
                 walk_depth_limit: None,
                 json: false,
             })

@@ -1814,3 +1814,59 @@ fn an_unknown_reviewer_suite_is_a_configuration_error() {
     assert!(ran.err.contains("reviewer_suite"), "{}", ran.err);
     assert!(ran.err.contains("unknown signature suite"), "{}", ran.err);
 }
+
+/// `promote --post-quantum` makes both stamps from one passphrase entry:
+/// the result is what `promote` then `restamp` gives.
+#[test]
+fn promote_with_post_quantum_makes_both_stamps() {
+    let suite = Suite::at_output();
+    let ran = suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "the checker's passphrase",
+        "--post-quantum",
+    ]);
+    assert!(
+        ran.out.contains("promoted 2 file(s) output to checked"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out
+            .contains("post-quantum stamp added to 2 artifact(s) at checked"),
+        "{}",
+        ran.out
+    );
+    let shown = suite.ok(&["show", "checked/b.txt.einmo"]);
+    let checked: Vec<&str> = shown
+        .out
+        .lines()
+        .filter(|line| line.trim_start().starts_with("stage:checked"))
+        .collect();
+    assert_eq!(checked.len(), 2, "{}", shown.out);
+    assert!(!checked[0].contains("suite="), "{}", checked[0]);
+    assert!(
+        checked[1].contains(&format!("suite={PQ_SUITE}")),
+        "{}",
+        checked[1]
+    );
+    suite.ok(&["verify", ".", "--level", "checked"]);
+
+    // Nothing left for restamp to do.
+    let again = suite.ok(&[
+        "restamp",
+        ".",
+        "checked",
+        "--passphrase",
+        "the checker's passphrase",
+    ]);
+    assert!(
+        again.out.contains("restamped 0 artifact(s)"),
+        "{}",
+        again.out
+    );
+}
