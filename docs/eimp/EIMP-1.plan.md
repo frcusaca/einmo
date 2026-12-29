@@ -1659,14 +1659,21 @@ apparently used to work and the regression (if any) isn't understood yet.
       invocation) makes `cargo test` very slow when many tests each derive a
       key. Consider batching key derivation across tests, using a shared
       cached keypair fixture, or running slow tests behind a feature gate.
-- [ ] Wire `ReviewMode::Random` to the CLI: add `--random` flag to
+- [x] Wire `ReviewMode::Random` to the CLI: add `--random` flag to
       `einmo-review-server list` (the library already supports it via
       `ReviewOpts { mode: ReviewMode::Random }` — only the CLI flag is
       missing).
+      completed: 2026-12-29 — `einmo-review-server list <suite> --random`
+      (exclusive with `--differing`); test
+      `list_random_selects_the_random_order_and_excludes_differing`.
 
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Post-EIMP follow-up done: `einmo-review-server list --random`.
 
 **Date**: 2026-08-11
 **Updated By**: Claude Code (Opus 5)
