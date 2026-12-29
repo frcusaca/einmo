@@ -260,7 +260,53 @@ fn main() {
 }
 ```
 
+## The prototype branch (2026-12-29)
+
+The maintainer asked for `EIMP-91` to be prototyped on a branch, with `jia`
+and the EIMP's `Draft` status left as they are. Branch:
+`eimp-91-stamp-format-prototype`. This section lists what is on it and
+every choice made to get there, so each can be accepted or changed.
+
+**Step 1 — the suite registry and the composite signature. No signed byte
+changes; nothing in einmo signs with the composite yet.**
+
+| What | Where | Checked how |
+|---|---|---|
+| `SignatureSuite`, `SuiteStatus`; identifiers; an unknown suite is an error | `src/signature_suite.rs` | 5 unit tests |
+| RFC 10073 `id-MLDSA65-Ed25519-SHA512`: message representative, sign, verify (both halves must verify), key and signature encodings | `src/composite.rs` | the working group's vector: published private key gives the published public key; both published signatures verify and only under their own context; signing with the published key verifies, and the Ed25519 half equals the published one byte for byte |
+| Key derivation from a passphrase | `CompositeKeypair::derive` | determinism, separation from the version-1 key, one golden fingerprint |
+
+Choices made, each the maintainer's to change (`EIMP-91` §S.9):
+
+1. **Identifier** `mldsa65-ed25519-sha512-argon2id-v1` — the RFC's algorithm
+   name plus the key-derivation function, in the legacy identifier's style.
+2. **Crate** `fips204` 0.5.2, feature `ml-dsa-65` only. Same author as the
+   `fips205` einmo already uses; claims no independent audit.
+3. **Key derivation** — einmo's own, not the RFC's: one Argon2id run (the
+   pinned parameters) under the salt `einmo:stamp-key:mldsa65-ed25519:v1`,
+   then one labelled SHA-256 per component seed (`mldsa65-seed`,
+   `ed25519-seed`), as `corpus_signer` does for SLH-DSA. The fixed salt
+   keeps ledger D29's weakness (a passphrase can be guessed offline); a
+   per-reviewer salt is `EIMP-02`'s question.
+4. **Deterministic ML-DSA signing** (FIPS 204's deterministic variant), so a
+   stamp is reproducible as today's Ed25519 stamps are. FIPS 204's default
+   is the hedged variant.
+5. **A key is named by the SHA-256 of its 1984 bytes** (64 hex characters),
+   for configuration and display.
+6. **Status on the branch:** the composite is `Accepted`, the legacy suite
+   still `Current`. Making the composite `Current` is the format change.
+
+Not done yet on the branch: the version-2 stamp that carries a suite and
+signs its own role, time, producer and key (`EIMP-91` addendum); reading
+both versions; `restamp`; per-suite reviewer configuration; the census
+breakdown. The vector was not compared with the RFC's own appendix.
+
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "The prototype branch": what step 1 contains and the six
+choices made in it.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)
