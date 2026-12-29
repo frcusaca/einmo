@@ -221,9 +221,9 @@ pub struct TestConfig {
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`. See
     /// [`TestConfig::with_required_section_signer`].
     section_signer_prefix: Option<String>,
-    /// The suite the reviewer's attestation must be under. See
-    /// [`TestConfig::with_reviewer_suite`].
-    reviewer_suite: Option<crate::SignatureSuite>,
+    /// The oldest suite a stage's attestation may be under. See
+    /// [`TestConfig::with_minimum_suite`].
+    minimum_suite: Option<crate::SignatureSuite>,
     /// A second suite every promotion also stamps under. See
     /// [`TestConfig::with_also_stamp_suite`].
     also_stamp_suite: Option<crate::SignatureSuite>,
@@ -299,9 +299,8 @@ impl TestConfig {
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
             // Validated when the file was read; an unknown name never
             // reaches here.
-            reviewer_suite: toml
-                .signing
-                .reviewer_suite
+            minimum_suite: toml
+                .minimum_suite
                 .as_deref()
                 .and_then(|name| crate::SignatureSuite::from_identifier(name).ok()),
             also_stamp_suite: toml
@@ -598,15 +597,16 @@ impl TestConfig {
         self
     }
 
-    /// (`EIMP-91` prototype.) Require the reviewer's `stage:verified`
-    /// attestation to be under `suite` (`[signing] reviewer_suite` in
-    /// `einmo.toml`). With it set, a stamp under any other suite does not
-    /// count as the reviewer's, whatever key it is from: this is how a
-    /// suite stops accepting attestations made under an algorithm it no
-    /// longer trusts.
+    /// (`EIMP-91` §S.6, prototype.) Require every stage's attestation to
+    /// be under `suite` or a newer one (`[crypto] minimum_suite` in
+    /// `einmo.toml`). With it set, each gate fails on an artifact whose
+    /// only stamps of that stage are under an older suite, and a stamp
+    /// under an older suite does not count as the reviewer's or a listed
+    /// checker's, whatever key it is from. This is how a repository stops
+    /// relying on an algorithm it no longer trusts.
     #[must_use]
-    pub fn with_reviewer_suite(mut self, suite: crate::SignatureSuite) -> Self {
-        self.reviewer_suite = Some(suite);
+    pub fn with_minimum_suite(mut self, suite: crate::SignatureSuite) -> Self {
+        self.minimum_suite = Some(suite);
         self
     }
 
@@ -627,11 +627,18 @@ impl TestConfig {
         self.also_stamp_suite
     }
 
-    /// The suite the reviewer's attestation must be under, if one is
-    /// required. See [`with_reviewer_suite`](Self::with_reviewer_suite).
+    /// The oldest suite a stage's attestation may be under, if one is
+    /// required. See [`with_minimum_suite`](Self::with_minimum_suite).
     #[must_use]
-    pub fn reviewer_suite(&self) -> Option<crate::SignatureSuite> {
-        self.reviewer_suite
+    pub fn minimum_suite(&self) -> Option<crate::SignatureSuite> {
+        self.minimum_suite
+    }
+
+    /// Whether a stamp under `suite` is acceptable evidence in this suite:
+    /// always, unless a minimum is set and `suite` is older than it.
+    #[must_use]
+    pub fn accepts_suite(&self, suite: crate::SignatureSuite) -> bool {
+        self.minimum_suite.is_none_or(|minimum| suite >= minimum)
     }
 
     /// The required sealer's SLH-DSA key prefix, if one is configured. See
@@ -1170,6 +1177,9 @@ pub(crate) fn refused_verified_source(source: &str) -> String {
 pub struct EinmoTomlConfig {
     pub signing: SigningConfig,
     pub suite: SuiteConfig,
+    /// `[crypto] minimum_suite`: identifier of the oldest suite a stage's
+    /// attestation may be under (`EIMP-91` prototype).
+    pub minimum_suite: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1187,8 +1197,6 @@ pub struct SigningConfig {
     pub reviewer_key_prefix: Option<String>,
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`.
     pub section_signer_prefix: Option<String>,
-    /// Identifier of the suite the reviewer's attestation must be under.
-    pub reviewer_suite: Option<String>,
     /// Identifier of a second suite every promotion also stamps under.
     pub also_stamp_suite: Option<String>,
     /// Hex prefixes of the keys allowed to vouch at the checked stage.
@@ -1303,7 +1311,18 @@ fn find_crate_wise_toml_from(work_dir: &Path, cwd: &Path) -> Option<PathBuf> {
 }
 
 fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoTomlConfig {
+    // Restriction wins: a suite's own file may ask for a newer minimum
+    // than the file above it, never an older one. (Both names were
+    // validated when their files were read.)
+    let suite_of = |name: &Option<String>| {
+        name.as_deref()
+            .and_then(|name| crate::SignatureSuite::from_identifier(name).ok())
+    };
+    let minimum_suite = suite_of(&crate_wide.minimum_suite)
+        .max(suite_of(&per_suite.minimum_suite))
+        .map(|suite| suite.identifier().to_string());
     EinmoTomlConfig {
+        minimum_suite,
         signing: SigningConfig {
             reviewer_key_prefix: per_suite
                 .signing
@@ -1320,11 +1339,6 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .section_signer_prefix
                 .clone()
                 .or(crate_wide.signing.section_signer_prefix),
-            reviewer_suite: per_suite
-                .signing
-                .reviewer_suite
-                .clone()
-                .or(crate_wide.signing.reviewer_suite),
             also_stamp_suite: per_suite
                 .signing
                 .also_stamp_suite
@@ -1431,7 +1445,8 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
     // A name einmo does not know is an error, never "not set": a misspelt
     // `reviewer_key_prefix`, or one written outside `[signing]`, would
     // otherwise remove the reviewer requirement and leave the gate green.
-    const SECTIONS: [(&str, &[&str]); 2] = [
+    const SECTIONS: [(&str, &[&str]); 3] = [
+        ("crypto", &["minimum_suite"]),
         (
             "signing",
             &[
@@ -1442,7 +1457,6 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                 "verified",
                 "collation",
                 "section_signer_prefix",
-                "reviewer_suite",
                 "also_stamp_suite",
                 "checker_key_prefixes",
                 "verified_source",
@@ -1537,13 +1551,6 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
         config.signing.verified = text("verified")?;
         config.signing.collation = text("collation")?;
         config.signing.section_signer_prefix = text("section_signer_prefix")?;
-        config.signing.reviewer_suite = text("reviewer_suite")?;
-        if let Some(name) = &config.signing.reviewer_suite {
-            // A suite einmo does not know is an error, never "not set":
-            // ignored, it would leave the gate accepting every suite.
-            crate::SignatureSuite::from_identifier(name)
-                .map_err(|e| EinmoError::Config(format!("[signing] reviewer_suite: {e}")))?;
-        }
         config.signing.also_stamp_suite = text("also_stamp_suite")?;
         if let Some(name) = &config.signing.also_stamp_suite {
             let suite = crate::SignatureSuite::from_identifier(name)
@@ -1583,6 +1590,29 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
             // — a typo, a wrong type — restricts: a guard that a spelling
             // mistake switches off is worse than no guard.
             config.signing.verified_interactive_only = Some(v.as_str() != Some("any"));
+        }
+    }
+
+    match value.get("crypto") {
+        None => {}
+        Some(crypto) => {
+            let table = crypto.as_table().ok_or_else(|| {
+                EinmoError::Config("`crypto` must be a table: write `[crypto]`".to_string())
+            })?;
+            if let Some(v) = table.get("minimum_suite") {
+                // A suite einmo does not know, or a value of the wrong
+                // type, is an error, never "not set": ignored, it would
+                // leave the gates accepting every suite.
+                let name = v.as_str().ok_or_else(|| {
+                    EinmoError::Config(format!(
+                        "[crypto] minimum_suite must be a string in double quotes, found {}",
+                        v.type_str()
+                    ))
+                })?;
+                crate::SignatureSuite::from_identifier(name)
+                    .map_err(|e| EinmoError::Config(format!("[crypto] minimum_suite: {e}")))?;
+                config.minimum_suite = Some(name.to_string());
+            }
         }
     }
 

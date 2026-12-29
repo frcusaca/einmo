@@ -372,13 +372,21 @@ Further choices made in step 3:
     share the prefix would match, exactly as a ground key matches a
     version-1 prefix today (the minimum prefix length is the defence in
     both cases). Choice 16 closes that.
-16. **`[signing] reviewer_suite`** (opt-in; `TestConfig::with_reviewer_suite`):
-    when set, only a `stage:verified` stamp under that suite counts as the
-    reviewer's attestation. An unknown suite name is a configuration
-    error. This is the smallest form of `EIMP-91` §S.3's per-suite
-    reviewer configuration: one reviewer key and one required suite, not a
-    key per suite. Tests: `reviewer_suite_refuses_an_attestation_under_another_suite`,
-    `an_unknown_reviewer_suite_is_a_configuration_error` (`tests/cli.rs`).
+16. **`[crypto] minimum_suite`** (`EIMP-91` §S.6; opt-in;
+    `TestConfig::with_minimum_suite`). It replaced a reviewer-only
+    setting (`reviewer_suite`) tried first. When set: each gate reports
+    `below-minimum-suite` for an artifact whose stamps of its own stage
+    are all under an older suite; a stamp under an older suite does not
+    count as the reviewer's or a listed checker's. `generated/` is exempt.
+    An unknown name is a configuration error; of two `einmo.toml` files
+    the newer minimum wins. "Older" is the registry's order
+    (`SignatureSuite::ALL`). One reviewer key is still configured, not a
+    key per suite (§S.8). Tests (`tests/cli.rs`):
+    `minimum_suite_refuses_a_reviewer_attestation_under_an_older_suite`,
+    `minimum_suite_is_met_stage_by_stage_by_each_signer_restamping` (the
+    whole §"Migration" sequence), `an_unknown_minimum_suite_is_a_configuration_error`.
+    The census lists, per stage, artifacts with no post-quantum stamp of
+    that stage (JSON `without_post_quantum_stage_stamp`).
 15. **The review server reports `suite` and `post_quantum` per stamp**;
     the page and vim client append ", post-quantum" to such a stamp.
 
@@ -418,7 +426,9 @@ errors, and `scripts/review_page_browser_check.js` (a full review by
 keyboard and mouse) passed. No other browser was tried.
 
 Not done yet on the branch: promotion that makes only claim stamps; a
-a reviewer key per suite; suite statuses with dates (`EIMP-91` §S.6). The vector
+a reviewer key per suite; suite statuses with dates built into the
+registry (`EIMP-91` §S.6) — `minimum_suite` is the repository's own
+switch, not the dated schedule. The vector
 was not compared with the RFC's own appendix.
 
 ## Last Updated
@@ -426,7 +436,7 @@ was not compared with the RFC's own appendix.
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Added "The prototype branch": what steps 1 to 3 contain and
-the eighteen choices made in them.
+the eighteen choices made in them (16 revised).
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

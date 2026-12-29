@@ -180,6 +180,10 @@ pub struct StageCensus {
     pub unverifiable: Vec<EinmoId>,
     /// Artifacts with no stamp in this stage's own role.
     pub without_stage_stamp: Vec<EinmoId>,
+    /// Artifacts that carry this stage's stamp, but none under a
+    /// post-quantum suite (`EIMP-91` prototype): what still has to be
+    /// restamped before a post-quantum minimum can be required.
+    pub without_post_quantum_stage_stamp: Vec<EinmoId>,
     /// Who signed this stage, most artifacts first.
     pub signers: Vec<SignerCount>,
     /// Artifacts whose stage-role stamps are *all* from publicly known keys —
@@ -238,6 +242,7 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             artifacts: 0,
             unverifiable: Vec::new(),
             without_stage_stamp: Vec::new(),
+            without_post_quantum_stage_stamp: Vec::new(),
             signers: Vec::new(),
             anonymous_only: 0,
             stamps: 0,
@@ -275,6 +280,16 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             if keys.is_empty() {
                 census.without_stage_stamp.push(case.id().clone());
                 continue;
+            }
+            if !file
+                .stamps()
+                .entries()
+                .iter()
+                .any(|stamp| stamp.key() == role && stamp.suite().is_post_quantum())
+            {
+                census
+                    .without_post_quantum_stage_stamp
+                    .push(case.id().clone());
             }
             if keys
                 .iter()

@@ -545,17 +545,32 @@ only on artifacts that carry their post-quantum attestation: one with only
 the version-1 stamp fails as `missing-expected-reviewer` until it is
 restamped.
 
-To make the suite itself part of the requirement, add `reviewer_suite`:
+**Requiring it everywhere: `[crypto] minimum_suite`.**
 
 ```toml
-[signing]
-reviewer_key_prefix = "<prefix of the reviewer's post-quantum key>"
-reviewer_suite = "mldsa65-ed25519-sha512-argon2id-v1"
+[crypto]
+minimum_suite = "mldsa65-ed25519-sha512-argon2id-v1"
 ```
 
-With it set, only a `stage:verified` stamp under that suite counts as the
-reviewer's; a version-1 stamp does not, whatever key it is from. A suite
-name einmo does not know is a configuration error.
+With it set, each gate fails on an artifact whose only stamps of its own
+stage are under an older suite, names the file, and says who must act
+(`einmo restamp`). A stamp under an older suite also stops counting as the
+reviewer's or a listed checker's, whatever key it is from. `generated/` is
+exempt: it is the work file. A suite name einmo does not know is a
+configuration error, and a suite's own `einmo.toml` can ask for a newer
+minimum than the file above it, never an older one.
+
+Moving a repository over, from the bottom up:
+
+1. `einmo census <suite>` — once any post-quantum stamp exists it lists,
+   per stage, the artifacts "with no post-quantum stamp of this stage".
+2. Whoever signed each stage runs `einmo restamp <suite> <stage>` with
+   their own passphrase: `output` (usually the computer key), then
+   `checked`, then the reviewer at `verified`. Nobody can do it for them.
+3. Name the reviewer by their post-quantum key, then set `minimum_suite`.
+
+A gate reports problems in both stages of the link it checks, so
+`--level checked` stays red until `output` has been brought forward too.
 
 What it does **not** do yet: no gate requires a post-quantum stamp unless
 the reviewer is named that way, new promotions still make version-1

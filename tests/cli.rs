@@ -1739,12 +1739,12 @@ fn naming_the_reviewers_post_quantum_key_makes_the_gate_require_it() {
     assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
 }
 
-/// `[signing] reviewer_suite` makes the suite part of the requirement: a
+/// `[crypto] minimum_suite` makes the suite part of the requirement: a
 /// version-1 attestation no longer counts, even from the very key that is
 /// named. (Without it, a version-1 key that shared the named prefix would
 /// satisfy a requirement meant for the post-quantum key.)
 #[test]
-fn reviewer_suite_refuses_an_attestation_under_another_suite() {
+fn minimum_suite_refuses_a_reviewer_attestation_under_an_older_suite() {
     let reviewer = "a long phrase only the reviewer knows";
     let suite = checked_by("the checker's passphrase");
     suite.ok(&[
@@ -1768,21 +1768,27 @@ fn reviewer_suite_refuses_an_attestation_under_another_suite() {
         std::fs::write(
             suite.path().join("einmo.toml"),
             format!(
-                "[signing]\nreviewer_key_prefix = \"{key}\"\nreviewer_suite = \"{PQ_SUITE}\"\n"
+                "[signing]\nreviewer_key_prefix = \"{key}\"\n\n[crypto]\nminimum_suite = \"{PQ_SUITE}\"\n"
             ),
         )
         .unwrap();
     };
 
+    // The lower stages are brought forward first, so that what the gate
+    // reports is the reviewer's stamp alone.
+    suite.ok(&[
+        "restamp",
+        ".",
+        "checked",
+        "--passphrase",
+        "the checker's passphrase",
+    ]);
+
     // The named key did sign — under version 1. That is not enough.
     config(&legacy_key);
     let gate = suite.run(&["verify", ".", "--level", "verified"]);
     assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
-    assert!(
-        gate.err.contains("under the required suite"),
-        "{}",
-        gate.err
-    );
+    assert!(gate.err.contains("under an accepted suite"), "{}", gate.err);
 
     // Restamped, and named by the post-quantum key: it passes.
     let ran = suite.ok(&[
@@ -1802,16 +1808,16 @@ fn reviewer_suite_refuses_an_attestation_under_another_suite() {
 /// A suite einmo does not know, named in `einmo.toml`, is an error — not a
 /// requirement silently dropped.
 #[test]
-fn an_unknown_reviewer_suite_is_a_configuration_error() {
+fn an_unknown_minimum_suite_is_a_configuration_error() {
     let suite = Suite::at_output();
     std::fs::write(
         suite.path().join("einmo.toml"),
-        "[signing]\nreviewer_suite = \"mldsa87-v9\"\n",
+        "[crypto]\nminimum_suite = \"mldsa87-v9\"\n",
     )
     .unwrap();
     let ran = suite.run(&["verify", ".", "--level", "output", "--command", "cat"]);
     assert_ne!(ran.code, 0, "{}", ran.out);
-    assert!(ran.err.contains("reviewer_suite"), "{}", ran.err);
+    assert!(ran.err.contains("minimum_suite"), "{}", ran.err);
     assert!(ran.err.contains("unknown signature suite"), "{}", ran.err);
 }
 
@@ -1918,4 +1924,91 @@ fn also_stamp_suite_makes_every_promotion_add_the_post_quantum_stamp() {
         assert_ne!(ran.code, 0, "{value}: {}", ran.out);
         assert!(ran.err.contains(expected), "{value}: {}", ran.err);
     }
+}
+
+/// The whole migration (`EIMP-91` §"Migration"), from the bottom up. With
+/// a minimum suite set, each gate fails on artifacts signed only under the
+/// older suite and names them; each role holder restamps their own stage;
+/// then that gate passes. Nobody can restamp for someone else, and the
+/// work file is exempt.
+#[test]
+fn minimum_suite_is_met_stage_by_stage_by_each_signer_restamping() {
+    let reviewer = "a long phrase only the reviewer knows";
+    let checker = "the checker's passphrase";
+    let suite = checked_by(checker);
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        reviewer,
+    ]);
+    // The reviewer restamps, which also tells us their post-quantum key.
+    let ran = suite.ok(&[
+        "restamp",
+        ".",
+        "verified",
+        "--passphrase",
+        reviewer,
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        format!(
+            "[signing]\nreviewer_key_prefix = \"{}\"\n\n[crypto]\nminimum_suite = \"{PQ_SUITE}\"\n",
+            &report["pubkey"].as_str().unwrap()[..64]
+        ),
+    )
+    .unwrap();
+
+    // output: signed by the computer key under version 1 only.
+    let gate = suite.run(&["verify", ".", "--level", "output", "--command", "cat"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("older than the required minimum"),
+        "{}",
+        gate.err
+    );
+    assert!(gate.err.contains("output/a.txt.einmo"), "{}", gate.err);
+    assert!(gate.err.contains("einmo restamp"), "{}", gate.err);
+    assert!(
+        !gate.err.contains("generated/"),
+        "the work file is exempt: {}",
+        gate.err
+    );
+    suite.ok(&["restamp", ".", "output", "--passphrase", ""]);
+    suite.ok(&["verify", ".", "--level", "output", "--command", "cat"]);
+
+    // The census says what is left, stage by stage.
+    let census = suite.ok(&["census", "."]);
+    let after_checked = census.out.split("\nchecked:").nth(1).unwrap();
+    let checked_part = after_checked.split("\nverified:").next().unwrap();
+    assert!(
+        checked_part
+            .contains("2 with no post-quantum stamp of this stage (restamp needed): a.txt, b.txt"),
+        "{}",
+        census.out
+    );
+    assert_eq!(
+        census.out.matches("restamp needed").count(),
+        1,
+        "{}",
+        census.out
+    );
+
+    // checked: the reviewer cannot bring it forward — they did not sign it.
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(gate.err.contains("checked/a.txt.einmo"), "{}", gate.err);
+    let ran = suite.ok(&["restamp", ".", "checked", "--passphrase", reviewer]);
+    assert!(ran.out.contains("restamped 0 artifact(s)"), "{}", ran.out);
+    assert_eq!(suite.run(&["verify", ".", "--level", "checked"]).code, 1);
+    suite.ok(&["restamp", ".", "checked", "--passphrase", checker]);
+    suite.ok(&["verify", ".", "--level", "checked"]);
+
+    // verified: already restamped by the reviewer above.
+    suite.ok(&["verify", ".", "--level", "verified"]);
 }

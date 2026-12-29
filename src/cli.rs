@@ -2028,6 +2028,7 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
             "stamps": stage.stamps,
             "anonymous_only": stage.anonymous_only,
             "without_stage_stamp": ids(&stage.without_stage_stamp),
+            "without_post_quantum_stage_stamp": ids(&stage.without_post_quantum_stage_stamp),
             "unverifiable": ids(&stage.unverifiable),
             "signers": stage.signers.iter().map(|signer| serde_json::json!({
                 "pubkey": signer.pubkey_hex,
@@ -2145,9 +2146,26 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
                 stage.anonymous_only, stage.artifacts
             );
         }
+        // Said only once the corpus holds a post-quantum stamp or asks
+        // for one: before that it would be every artifact, every time.
+        let migrating = config.minimum_suite().is_some()
+            || by_suite.keys().any(|suite| {
+                crate::SignatureSuite::from_identifier(suite)
+                    .is_ok_and(crate::SignatureSuite::is_post_quantum)
+            });
+        let none = Vec::new();
+        let not_post_quantum = if migrating && stage.stage != Stage::Generated {
+            &stage.without_post_quantum_stage_stamp
+        } else {
+            &none
+        };
         for (label, ids) in [
             ("without a stage stamp", &stage.without_stage_stamp),
             ("failing verification (not counted)", &stage.unverifiable),
+            (
+                "with no post-quantum stamp of this stage (restamp needed)",
+                not_post_quantum,
+            ),
         ] {
             if !ids.is_empty() {
                 let names: Vec<&str> = ids.iter().map(crate::EinmoId::as_str).collect();
@@ -3220,6 +3238,7 @@ mod tests {
                 artifacts: 3,
                 unverifiable: Vec::new(),
                 without_stage_stamp: Vec::new(),
+                without_post_quantum_stage_stamp: Vec::new(),
                 signers: vec![crate::SignerCount {
                     pubkey_hex: alice,
                     class: crate::SignerClass::Unknown,
