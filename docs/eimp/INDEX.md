@@ -163,8 +163,9 @@ number given.
 | # | Decision | Recommendation | Unblocks |
 |---|---|---|---|
 | 1 | **A new stamp format** (`EIMP-91`): a stamp that signs its own stage name, timestamp, producer and suite identity, names its algorithm, and is a composite of ML-DSA-65 and Ed25519 | Accept. It is the only cure for D31 (a `checked` signature re-labelled `verified`) and D36 (a review replayed in another suite), and it is pillar 4. ML-DSA-65 rather than -87 because RFC 10073 pairs only -65 with Ed25519; both candidate libraries pass NIST's sample vectors | Pillars 1, 3, 4; the shared protocol gate with `EIMP-81`, `-02`, `-12`, `-22` |
+| 1a | **Maintainer, 2026-12-29: prototype `EIMP-91` on a branch.** The format is to be built on a separate branch with tests and test vectors; `jia` and the EIMP's `Draft` status stay as they are until the maintainer has reviewed the code. This is not acceptance of decision 1 | — | A reviewable implementation |
 | 2 | **Evidence a person was present** (`EIMP-02`): a hardware authenticator's touch-gated signature; meanwhile a per-reviewer key-derivation salt | Accept the hardware path; decide the salt with decision 1, since it changes derived keys. Today a reviewer's passphrase can be guessed offline (D29) | Pillar 1 |
-| 3 | **Should the verified gate fail when no `reviewer_key_prefix` is configured?** Today any non-public key passes | Yes, before first publication: otherwise "verified" means only "not the computer key" | Pillar 1 |
+| 3 | ~~Should the verified gate fail when no `reviewer_key_prefix` is configured?~~ **Decided 2026-12-29: yes.** Implemented the same day (D88): a suite holding verified artifacts with no reviewer named fails with `no-reviewer-key-configured` | — | Done |
 | 4 | `EIMP-12` (agent identity, delegation, the signed review claim) | Accept in principle; it shares decision 1's format change | Pillar 3 |
 | 5 | `EIMP-22` (coverage view, prediction prompts, rendered perspectives, review record) | First confirm or correct its reading of "comprehensively check their understanding" | Pillar 2 |
 | 6 | **Should a suite name be mandatory?** `[suite] name` is opt-in (D36) | Decide with decision 1, which binds suite identity into the stamp | Pillar 1 |
@@ -294,6 +295,12 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Recorded two maintainer answers of 2026-12-29: decision 3
+decided (yes) and implemented; `EIMP-91` to be prototyped on a branch, its
+status unchanged.
 
 **Date**: 2026-12-28 (15)
 **Updated By**: Claude Code (Fable 5.2)

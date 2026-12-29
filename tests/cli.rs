@@ -756,6 +756,63 @@ fn a_stored_verified_passphrase_is_announced_and_fails_the_gate() {
     assert!(gate.err.contains("a key anyone can derive"), "{}", gate.err);
 }
 
+/// A suite that holds verified artifacts and names no reviewer fails the
+/// verified gate: "not the computer key" is not an attestation. Naming the
+/// key that signed makes it pass.
+#[test]
+fn the_verified_gate_fails_until_a_reviewer_key_is_named() {
+    let suite = Suite::at_checked();
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        "a long phrase only the reviewer knows",
+    ]);
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("no reviewer_key_prefix is set"),
+        "{}",
+        gate.err
+    );
+    assert!(gate.err.contains("einmo census"), "{}", gate.err);
+
+    // The key that signed, as census reports it.
+    let census = suite.ok(&["census", ".", "--json"]);
+    let key = census
+        .out
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .flat_map(|value| find_pubkeys(&value))
+        .next_back()
+        .unwrap_or_else(|| panic!("no key in census output:\n{}", census.out));
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        format!("[signing]\nreviewer_key_prefix = \"{key}\"\n"),
+    )
+    .unwrap();
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
+}
+
+/// Every `"pubkey"` string anywhere in `value`, in document order.
+fn find_pubkeys(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .iter()
+            .flat_map(|(name, inner)| match inner {
+                serde_json::Value::String(key) if name == "pubkey" => vec![key.clone()],
+                other => find_pubkeys(other),
+            })
+            .collect(),
+        serde_json::Value::Array(items) => items.iter().flat_map(find_pubkeys).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Naming a case that has nothing at the stage a command acts on is an
 /// error, not "0 file(s)" and success — and nothing is done to the other
 /// cases named beside it.

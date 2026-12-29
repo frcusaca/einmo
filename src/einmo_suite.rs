@@ -370,6 +370,13 @@ pub enum Problem {
         signed_for: String,
         expected: String,
     },
+    /// `verified/` holds artifacts and no reviewer's key is configured
+    /// (`[signing] reviewer_key_prefix`). Without one the gate can only say
+    /// that a signature is not the computer key's — any other key, made by
+    /// anyone or anything, would pass as a person's attestation. So the
+    /// verified gate fails until the suite says whose signature it expects.
+    /// (Maintainer decision, 2026-12-29.)
+    NoReviewerKeyConfigured,
     /// A configured key prefix is too weak to name a key
     /// ([`crate::config::key_prefix_weakness`]): anyone can generate keys
     /// until one matches it. The gate that relies on the setting fails.
@@ -423,6 +430,7 @@ impl Problem {
             Problem::SectionDifference { .. } => "section-difference",
             Problem::SignatureDoesNotVerify { .. } => "signature-does-not-verify",
             Problem::WeakKeyPrefix { .. } => "weak-key-prefix",
+            Problem::NoReviewerKeyConfigured => "no-reviewer-key-configured",
             Problem::ReviewerKeyBelowVerified { .. } => "reviewer-key-below-verified",
             Problem::WrittenByNewerEinmo { .. } => "written-by-newer-einmo",
             Problem::FiledUnderAnotherName { .. } => "filed-under-another-name",
@@ -487,7 +495,8 @@ impl Problem {
                 ValidationLevel::Checked
             }
             Problem::WeakKeyPrefix { level, .. } => *level,
-            Problem::SignedByUnexpectedKey { .. }
+            Problem::NoReviewerKeyConfigured
+            | Problem::SignedByUnexpectedKey { .. }
             | Problem::MissingVerifiedAttestation { .. }
             | Problem::MissingExpectedReviewer { .. }
             | Problem::KeyDerivedFromEmptyPassphrase { .. }
@@ -504,7 +513,9 @@ impl Problem {
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Problem::EmptySuite | Problem::WeakKeyPrefix { .. } => None,
+            Problem::EmptySuite
+            | Problem::WeakKeyPrefix { .. }
+            | Problem::NoReviewerKeyConfigured => None,
             Problem::ExtraneousInputFile { path }
             | Problem::ArtifactUnsound { path, .. }
             | Problem::OrphanedStageArtifact { path, .. }
@@ -583,6 +594,11 @@ impl Problem {
             Problem::WeakKeyPrefix { .. } => {
                 "set it to the full 64-character public key (at least 32 characters): \
                  `einmo census <suite> --json` prints every signing key in full"
+            }
+            Problem::NoReviewerKeyConfigured => {
+                "name the reviewer's key in einmo.toml: `[signing] reviewer_key_prefix = \
+                 \"<their 64-character public key>\"`. `einmo census <suite> --json` prints \
+                 every key that has signed, in full; ask the reviewer which is theirs"
             }
             Problem::WrittenByNewerEinmo { .. } => {
                 "upgrade einmo, then run this gate again. Do NOT regenerate or re-promote: \
@@ -730,6 +746,11 @@ impl std::fmt::Display for Problem {
                  stage name, so this one can be re-labelled as a verified attestation",
                 path.display(),
                 &pubkey[..pubkey.len().min(16)]
+            ),
+            Problem::NoReviewerKeyConfigured => write!(
+                f,
+                "einmo.toml: no reviewer_key_prefix is set, so the verified gate cannot tell \
+                 a reviewer's signature from any other key's"
             ),
             Problem::WeakKeyPrefix {
                 setting,
@@ -1387,6 +1408,11 @@ impl EinmoTestRunner {
                 "reviewer_key_prefix",
                 prefix,
             ));
+        }
+        // Something is held out as verified, and nothing says by whom it
+        // should have been: "not the computer key" is not an attestation.
+        if !present.is_empty() && expected_prefix.as_deref().is_none_or(str::is_empty) {
+            out.push(Problem::NoReviewerKeyConfigured);
         }
         for rel in present {
             let path = dir.join(&rel);
@@ -2757,7 +2783,14 @@ mod tests {
             "a-private-reviewer",
         );
         std::fs::remove_file(config.stage_dir(Stage::Verified).join("b.foo.einmo")).unwrap();
-        (tmp, config)
+        (tmp, naming_reviewer(config, "a-private-reviewer"))
+    }
+
+    /// `config` with the reviewer named as the key of `passphrase` — which
+    /// the verified gate requires of any suite that holds verified
+    /// artifacts.
+    fn naming_reviewer(config: TestConfig, passphrase: &str) -> TestConfig {
+        config.with_reviewer_key_prefix(signer_prefix(passphrase))
     }
 
     /// The forgery an agent would try first: take the reviewer's real
@@ -2957,9 +2990,13 @@ mod tests {
     fn a_computer_key_stamp_respelled_in_uppercase_does_not_pass_the_verified_gate() {
         let (_tmp, config) = checked_case();
         promote_with(&config, Stage::Checked, Stage::Verified, "");
+        // (No reviewer is named in this suite; that is reported too.)
         assert_eq!(
             kinds(&verified_problems(&config)),
-            ["key-derived-from-empty-passphrase"]
+            [
+                "no-reviewer-key-configured",
+                "key-derived-from-empty-passphrase"
+            ]
         );
 
         let path = config.stage_dir(Stage::Verified).join("a.foo.einmo");
@@ -2978,7 +3015,10 @@ mod tests {
 
         let problems = verified_problems(&config);
         assert!(!problems.is_empty(), "the gate must not pass");
-        assert_eq!(kinds(&problems), ["signature-does-not-verify"]);
+        assert_eq!(
+            kinds(&problems),
+            ["signature-does-not-verify", "no-reviewer-key-configured"]
+        );
     }
 
     // ---- a stamp's stage name is not signed ----
@@ -3223,7 +3263,7 @@ mod tests {
             Stage::Verified,
             "a-private-reviewer",
         );
-        (tmp, config)
+        (tmp, naming_reviewer(config, "a-private-reviewer"))
     }
 
     fn kinds(problems: &[Problem]) -> Vec<&'static str> {
@@ -3332,6 +3372,7 @@ mod tests {
             Stage::Verified,
             "a-private-reviewer",
         );
+        let config = naming_reviewer(config, "a-private-reviewer");
         let sealer = seal(&config, "the-sealer");
         let required = config.clone().with_required_section_signer(&sealer[..32]);
         assert!(verified_problems(&required).is_empty());
@@ -3355,8 +3396,10 @@ mod tests {
         let on_disk = with_einmo_toml(
             &config,
             &format!(
-                "[signing]\nchecked = \"written-down\"\nsection_signer_prefix = \"{}\"\n",
-                &stored[..32]
+                "[signing]\nchecked = \"written-down\"\nsection_signer_prefix = \"{}\"\n\
+                 reviewer_key_prefix = \"{}\"\n",
+                &stored[..32],
+                signer_prefix("a-private-reviewer")
             ),
         );
         assert_eq!(on_disk.required_section_signer(), Some(&stored[..32]));
@@ -3418,10 +3461,17 @@ mod tests {
         promote_with(&config, Stage::Checked, Stage::Verified, "written-down");
 
         // Not stored anywhere: an ordinary non-computer key, accepted as before.
+        let config = naming_reviewer(config, "written-down");
         assert!(verified_problems(&config).is_empty());
 
         // Stored as the verified stage's passphrase: anyone can sign with it.
-        let stored = with_einmo_toml(&config, "[signing]\nverified = \"written-down\"\n");
+        let stored = with_einmo_toml(
+            &config,
+            &format!(
+                "[signing]\nverified = \"written-down\"\nreviewer_key_prefix = \"{}\"\n",
+                signer_prefix("written-down")
+            ),
+        );
         let problems = verified_problems(&stored);
         assert_eq!(publicly_known(&problems), 1, "{problems:?}");
         assert_eq!(problems.len(), 1, "and nothing else: {problems:?}");
@@ -3600,7 +3650,13 @@ mod tests {
         let (_tmp, config) = checked_case();
         promote_with(&config, Stage::Checked, Stage::Verified, "human");
 
-        assert!(verified_problems(&config).is_empty());
+        assert!(verified_problems(&naming_reviewer(config.clone(), "human")).is_empty());
+        // With no reviewer named, a human's signature is still only "not
+        // the computer key": the gate says what is missing.
+        assert_eq!(
+            kinds(&verified_problems(&config)),
+            ["no-reviewer-key-configured"]
+        );
     }
 
     #[test]
@@ -4305,7 +4361,7 @@ mod tests {
     #[test]
     fn eimp01_comprehensive_the_whole_chain() {
         let (_tmp, suite0) = suite();
-        let config = suite0.config().clone();
+        let config = naming_reviewer(suite0.config().clone(), "a-human-reviewer-passphrase");
         let runner = EinmoTestRunner::new(config.clone());
         std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
 
@@ -4462,7 +4518,7 @@ mod tests {
     #[test]
     fn eimp41_integrity_claims_comprehensive() {
         let (_tmp, runner) = suite();
-        let config = runner.config().clone();
+        let config = naming_reviewer(runner.config().clone(), "a-human-reviewer-passphrase");
         let at = |level| config.clone().with_validation_level(level);
         let problems =
             |config: &TestConfig| check_suite_integrity(config, FailurePolicy::FailAtEnd).unwrap();
@@ -4637,7 +4693,7 @@ mod tests {
         }
 
         let (_tmp, suite0) = suite();
-        let config = suite0.config().clone();
+        let config = naming_reviewer(suite0.config().clone(), "a-human-reviewer-passphrase");
         std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
 
         // Establish the full chain so every level has something to compare.
@@ -4828,7 +4884,7 @@ mod tests {
     #[test]
     fn verified_level_does_not_report_output_checked_problems() {
         let (_tmp, suite0) = suite();
-        let config = suite0.config().clone();
+        let config = naming_reviewer(suite0.config().clone(), "a-human-reviewer-passphrase");
         std::fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
         EinmoTestRunner::new(config.clone())
             .evaluate_all(&Echo)

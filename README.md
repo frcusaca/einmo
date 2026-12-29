@@ -162,19 +162,28 @@ part of the claim as the first.
 | A `generated/` artifact | `einmo generate` ran the evaluator on this input and wrote a self-verifying result. | That the result is committed, reasonable, or reviewed. The `producer` fields are the generator's own report of the checkout the suite is in (not the directory einmo was run from), not independent proof of it. |
 | Green `--level output` | Running the code *now* reproduces the committed baseline: `generated` ↔ `output` agree in the compared sections, and both verify. | Semantic or stylistic correctness. Promotion to `output` accepts a *reasonable* baseline; it is not a review. |
 | Green `--level checked` | The baseline is what was reviewed: `output` ↔ `checked` agree, and both verify. | Who reviewed. A `stage:checked` stamp from any key — including the computer key — satisfies this gate. |
-| Green `--level verified` | `checked` ↔ `verified` agree and verify; **every** verified artifact carries at least one `stage:verified` stamp; **none** of those stamps, in any position, is the well-known empty-passphrase key; and, when a reviewer key is configured, at least one of them matches it. | See below. |
+| Green `--level verified` | `checked` ↔ `verified` agree and verify; **every** verified artifact carries at least one `stage:verified` stamp; **none** of those stamps, in any position, is the well-known empty-passphrase key; **a reviewer key is configured** (`reviewer_key_prefix`); and at least one of those stamps matches it. | See below. |
 
-What a green verified gate means depends on whether you configured a reviewer:
+A green verified gate names a key. `reviewer_key_prefix` says whose
+signature the suite expects, and a valid signature from anyone else fails.
 
-- **With `with_reviewer_key_prefix` set**, the gate names a key: a valid
-  signature from anyone else fails. This is the configuration to use when the
-  claim you need is "*our reviewer* attested".
-- **Without it**, the gate has excluded the computer key. It has not established
-  that a particular person, or any person, signed — only that someone used a
-  passphrase other than the empty one. The passphrase check on promotion (a
-  compression score against the existing verified corpus, which must be
-  positive) rejects passphrases that add nothing new; it is not an entropy
-  estimate or an identity test.
+**A suite that holds verified artifacts and names no reviewer fails the
+verified gate** (`no-reviewer-key-configured`). Without a named key the gate
+could only say that a signature is not the computer key's — any other key,
+made by anyone or anything, would pass as a person's attestation. To name
+the reviewer, run `einmo census <suite> --json`, which prints every key that
+has signed in full, ask the reviewer which is theirs, and set it:
+
+```toml
+[signing]
+reviewer_key_prefix = "<their 64-character public key>"
+```
+
+Even so, a green verified gate has not established that a particular person,
+or any person, signed — only that the named key did. The passphrase check on
+promotion (a compression score against the existing verified corpus, which
+must be positive) rejects passphrases that add nothing new; it is not an
+entropy estimate or an identity test.
 
 Two further boundaries:
 
@@ -2363,6 +2372,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The verified gate fails when verified artifacts exist and no
+`reviewer_key_prefix` is configured (maintainer decision, 2026-12-29).
 
 **Date**: 2026-12-28 (56)
 **Updated By**: Claude Code (Fable 5.2)
