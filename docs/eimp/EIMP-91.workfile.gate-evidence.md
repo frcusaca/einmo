@@ -398,6 +398,13 @@ between them is evidence of conformance, not of side-channel safety.
     makes only the composite stamp is not built (the review server's
     promotions do not have the flag either).
 
+**Checked in a browser (2026-12-29).** Headless Chromium against
+`einmo-review-server --tcp` on a scratch suite whose baseline was promoted
+with `--post-quantum`: the signer lines read `stage:output: key 3adabcc9…`
+and `stage:output: key 1065adf9…, post-quantum`, with no console or page
+errors, and `scripts/review_page_browser_check.js` (a full review by
+keyboard and mouse) passed. No other browser was tried.
+
 Not done yet on the branch: promotion that makes only claim stamps; a
 a reviewer key per suite; suite statuses with dates (`EIMP-91` §S.6). The vector
 was not compared with the RFC's own appendix.
