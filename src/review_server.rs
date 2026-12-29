@@ -748,6 +748,11 @@ pub struct PlanResponse {
     /// ([`EinmoReview::promotion_effects`]). Advisory.
     #[serde(default)]
     pub effects: Vec<PromotionEffectResponse>,
+    /// Names this plan and the content each decision was made on
+    /// ([`EinmoReview::plan_digest`]). Sent back as `plan` in the execute
+    /// request, it makes the execution apply to this plan or to nothing.
+    #[serde(default)]
+    pub digest: String,
 }
 
 /// What one pending promotion would do to its destination.
@@ -806,6 +811,7 @@ async fn get_plan(
         })
         .collect();
     Ok(Json(PlanResponse {
+        digest: review.plan_digest(&plan),
         unopened,
         evaluator_errors,
         effects,
@@ -828,6 +834,12 @@ pub struct ExecuteRequest {
     /// always use the computer/empty-passphrase key.
     #[serde(default)]
     pub passphrase: Option<String>,
+    /// The `digest` of the plan the person was shown. If the plan is no
+    /// longer that one, nothing is done. Required when the plan promotes
+    /// to `verified`: a reviewer's passphrase must not sign a plan that
+    /// grew after it was displayed.
+    #[serde(default)]
+    pub plan: Option<String>,
 }
 
 impl std::fmt::Debug for ExecuteRequest {
@@ -837,6 +849,7 @@ impl std::fmt::Debug for ExecuteRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecuteRequest")
             .field("confirm", &self.confirm)
+            .field("plan", &self.plan)
             .field(
                 "passphrase",
                 &self.passphrase.as_ref().map(|_| "<redacted>"),
@@ -888,7 +901,6 @@ async fn post_execute(
             "execute needs confirm: \"PROMOTE\" when any pending decision promotes".to_string(),
         ));
     }
-
     // `[signing] verified_source = "interactive"` (EIMP-02 §S.3): a
     // passphrase in a request body did not come from this process's prompt,
     // whoever typed it into whichever client. Refused before anything runs.
@@ -896,6 +908,38 @@ async fn post_execute(
         return Err(ApiError::BadRequest(
             crate::config::refused_verified_source("an execute request to the review server"),
         ));
+    }
+
+    // The confirmation is for the plan that was shown. Anything that can
+    // reach this server can add a decision after the plan is displayed and
+    // before it is confirmed; without this, the reviewer's one passphrase
+    // would sign that too.
+    let to_verified = plan.actions.iter().any(|a| {
+        matches!(
+            a,
+            crate::review::PlannedAction::Promote {
+                to: crate::Stage::Verified,
+                ..
+            }
+        )
+    });
+    match &req.plan {
+        Some(shown) if *shown != review.plan_digest(&plan) => {
+            return Err(ApiError::BadRequest(
+                "the plan is not the one that was shown: a decision, or an artifact a \
+                 decision was made on, has changed since. Nothing was done; look at the \
+                 plan again"
+                    .to_string(),
+            ));
+        }
+        None if to_verified => {
+            return Err(ApiError::BadRequest(
+                "an execute that promotes to verified must name the plan that was shown: \
+                 send \"plan\" with the `digest` from GET …/plan. Nothing was done"
+                    .to_string(),
+            ));
+        }
+        _ => {}
     }
 
     // The passphrase lives in this request's Json<ExecuteRequest> only —
@@ -1200,6 +1244,13 @@ pub async fn serve_uds(
         }
     }
     let listener = UnixListener::bind(socket_path)?;
+    // Owner only. The socket carries the reviewer's passphrase and takes
+    // their decisions; nobody else on the machine has business with it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
+    }
 
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
@@ -1434,6 +1485,23 @@ mod tests {
                 None,
             )
             .unwrap();
+    }
+
+    /// The digest of the plan as a client would be shown it.
+    async fn shown_plan(app: &Router, session: SessionId, token: Option<&str>) -> String {
+        let mut req = Request::get(format!("/einmo/{session}/plan"));
+        if let Some(token) = token {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        let resp = app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let plan: PlanResponse = body_json(resp).await;
+        assert_eq!(plan.digest.len(), 64);
+        plan.digest
     }
 
     async fn body_json<T: serde::de::DeserializeOwned>(response: Response) -> T {
@@ -2196,6 +2264,7 @@ mod tests {
         let req = ExecuteRequest {
             confirm: "PROMOTE".to_string(),
             passphrase: Some("very-secret-value".to_string()),
+            plan: None,
         };
         let rendered = format!("{req:?}");
         assert!(
@@ -2265,10 +2334,12 @@ mod tests {
         app.clone().oneshot(req).await.unwrap();
 
         // no passphrase: refused, nothing written
+        let plan = shown_plan(&app, session, None).await;
         let req = Request::post(format!("/einmo/{session}/execute"))
             .header("content-type", "application/json")
             .body(Body::from(
-                serde_json::to_vec(&serde_json::json!({"confirm": "PROMOTE"})).unwrap(),
+                serde_json::to_vec(&serde_json::json!({"confirm": "PROMOTE", "plan": plan}))
+                    .unwrap(),
             ))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
@@ -2276,11 +2347,12 @@ mod tests {
         assert!(!tmp.path().join("verified/a.foo.einmo").exists());
 
         // with a passphrase: succeeds
+        let plan = shown_plan(&app, session, None).await;
         let req = Request::post(format!("/einmo/{session}/execute"))
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(
-                    &serde_json::json!({"confirm": "PROMOTE", "passphrase": "s3cr3t"}),
+                    &serde_json::json!({"confirm": "PROMOTE", "plan": plan, "passphrase": "s3cr3t"}),
                 )
                 .unwrap(),
             ))
@@ -2374,11 +2446,14 @@ mod tests {
             .unwrap();
         app.clone().oneshot(req).await.unwrap();
 
+        let plan = shown_plan(&app, session, None).await;
         let req = Request::post(format!("/einmo/{session}/execute"))
             .header("content-type", "application/json")
             .body(Body::from(
-                serde_json::to_vec(&serde_json::json!({"confirm": "PROMOTE", "passphrase": ""}))
-                    .unwrap(),
+                serde_json::to_vec(
+                    &serde_json::json!({"confirm": "PROMOTE", "plan": plan, "passphrase": ""}),
+                )
+                .unwrap(),
             ))
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
@@ -2451,6 +2526,83 @@ mod tests {
         );
     }
 
+    /// The plan a reviewer confirms is the plan they were shown. A
+    /// decision added after the plan was displayed (by anything that can
+    /// reach the server) is not signed under their passphrase: the whole
+    /// execution is refused, and so is one that names no plan at all.
+    #[tokio::test]
+    async fn execute_applies_the_plan_that_was_shown_or_nothing() {
+        let tmp = test_context();
+        write_input(tmp.path(), "a.foo", "{1+1;}");
+        write_input(tmp.path(), "b.foo", "{2+2;}");
+        generate_and_accept(tmp.path());
+        promote_output_to_checked(tmp.path());
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+        let decide = |id: &str| {
+            Request::put(format!("/einmo/{session}/cases/{id}/decision"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&serde_json::json!({"kind": "promote", "to": "verified"}))
+                        .unwrap(),
+                ))
+                .unwrap()
+        };
+        let execute = |body: serde_json::Value| {
+            Request::post(format!("/einmo/{session}/execute"))
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap()
+        };
+        app.clone().oneshot(decide("a.foo")).await.unwrap();
+        let shown = shown_plan(&app, session, None).await;
+
+        // Naming no plan: refused.
+        let resp = app
+            .clone()
+            .oneshot(execute(
+                serde_json::json!({"confirm": "PROMOTE", "passphrase": "s3cr3t"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert!(!tmp.path().join("verified/a.foo.einmo").exists());
+
+        // A second decision arrives after the plan was shown.
+        app.clone().oneshot(decide("b.foo")).await.unwrap();
+        let resp = app
+            .clone()
+            .oneshot(execute(serde_json::json!(
+                {"confirm": "PROMOTE", "passphrase": "s3cr3t", "plan": shown}
+            )))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = body_json(resp).await;
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("not the one that was shown"),
+            "{body}"
+        );
+        assert!(!tmp.path().join("verified/a.foo.einmo").exists());
+        assert!(!tmp.path().join("verified/b.foo.einmo").exists());
+
+        // The plan as it now stands, named: applied.
+        let now = shown_plan(&app, session, None).await;
+        assert_ne!(now, shown);
+        let resp = app
+            .oneshot(execute(serde_json::json!(
+                {"confirm": "PROMOTE", "passphrase": "s3cr3t", "plan": now}
+            )))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(tmp.path().join("verified/a.foo.einmo").exists());
+    }
+
     #[tokio::test]
     async fn invalid_stage_400s() {
         let tmp = seeded_suite();
@@ -2503,6 +2655,18 @@ mod tests {
         let uri: hyper::Uri = Uri::new(&socket_path, &format!("/einmo/{session}/cases")).into();
         let resp = client.get(uri).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+
+        // Owner only: the socket takes the reviewer's decisions and
+        // carries their passphrase.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&socket_path)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+        }
 
         shutdown_tx.send(()).unwrap();
         serve_handle.await.unwrap().unwrap();
@@ -3016,12 +3180,13 @@ mod tests {
             .unwrap();
         app.clone().oneshot(req).await.unwrap();
 
+        let plan = shown_plan(&app, session, Some("s3cr3t-token")).await;
         let req = Request::post(format!("/einmo/{session}/execute"))
             .header("authorization", "Bearer s3cr3t-token")
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(
-                    &serde_json::json!({"confirm": "PROMOTE", "passphrase": "s3cr3t"}),
+                    &serde_json::json!({"confirm": "PROMOTE", "plan": plan, "passphrase": "s3cr3t"}),
                 )
                 .unwrap(),
             ))

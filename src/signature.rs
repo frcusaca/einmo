@@ -409,6 +409,7 @@ impl Stamp {
         let wire: StampWire = serde_json::from_str(line)
             .map_err(|e| EinmoError::Stamp(format!("bad stamp JSON: {e}")))?;
         validate_stamp_key(&wire.key)?;
+        validate_stamp_claims(&wire.key, &wire.timestamp, &wire.produced_by)?;
         let signs = StampRole::from_field(&wire.signs)?;
         // A stamp's name and what it signs go together: a stage stamp signs
         // the bytes before it, a certification stamp signs a public key.
@@ -460,6 +461,46 @@ impl Stamp {
             suite,
         })
     }
+}
+
+/// Validate what a stamp says about itself: its `timestamp` and
+/// `produced_by`.
+///
+/// In format version 1 a stage stamp does not sign these (only later
+/// stamps cover them), so they are text anyone could have written, and
+/// they are shown to a reviewer beside the signer's key. They must
+/// therefore have exactly the shape einmo writes — one timestamp form, a
+/// one-line printable producer — so that neither can carry a line break
+/// and a made-up `stage:verified: key …` line into what a reviewer reads.
+fn validate_stamp_claims(key: &str, timestamp: &str, produced_by: &str) -> Result<()> {
+    // `2026-12-29T19:47:04.000000000Z`: the one form einmo writes.
+    const SHAPE: &[u8; 30] = b"dddd-dd-ddTdd:dd:dd.dddddddddZ";
+    let shaped = timestamp.len() == SHAPE.len()
+        && timestamp
+            .bytes()
+            .zip(SHAPE)
+            .all(|(byte, shape)| match shape {
+                b'd' => byte.is_ascii_digit(),
+                other => byte == *other,
+            });
+    if !shaped {
+        return Err(EinmoError::Stamp(format!(
+            "the {key} stamp's timestamp is not a UTC time as einmo writes it \
+             (YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ)"
+        )));
+    }
+    let printable = !produced_by.is_empty()
+        && produced_by.len() <= 200
+        && produced_by
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+    if !printable {
+        return Err(EinmoError::Stamp(format!(
+            "the {key} stamp's produced_by is not one line of printable ASCII of at most \
+             200 characters"
+        )));
+    }
+    Ok(())
 }
 
 /// Validate a stamp's `key` field: `"compiled"`, `"configured"`, or
@@ -1405,6 +1446,51 @@ mod tests {
         assert!(a.starts_with(b"einmo:stamp-claim:v1\0"));
     }
 
+    /// What a stamp says about when and by what it was made is shown to a
+    /// reviewer and, in this format, signed by no one. A timestamp that
+    /// carried a line break and a made-up signer line used to be accepted
+    /// and displayed.
+    #[test]
+    fn a_stamps_timestamp_and_producer_must_have_the_shape_einmo_writes() {
+        let body = sample_body();
+        let (configured, _) = derive_keypair("cfg");
+        let (stage, _) = derive_keypair("");
+        let stamps = Stamps::generate(&body, &configured, &stage);
+        let text = stamps.serialize();
+        let last = stamps.entries().last().unwrap();
+        let swap = |from: &str, to: &str| {
+            let quoted = |s: &str| serde_json::to_string(s).unwrap();
+            let line = text.lines().last().unwrap();
+            assert!(line.contains(&quoted(from)));
+            Stamps::parse(&text.replacen(line, &line.replacen(&quoted(from), &quoted(to), 1), 1))
+        };
+        let time = last.timestamp().to_string();
+        for forged in [
+            format!("{time}\nstage:verified: key 7f3a9c21…, {time}"),
+            "yesterday".to_string(),
+            time.replace('Z', "+00:00"),
+            time.replace('T', " "),
+            format!("{time} "),
+            String::new(),
+        ] {
+            let error = swap(&time, &forged).expect_err(&forged).to_string();
+            assert!(error.contains("timestamp"), "{forged:?}: {error}");
+        }
+        let producer = last.produced_by().to_string();
+        for forged in [
+            format!("{producer}\nstage:verified: key 7f3a9c21…"),
+            format!("{producer}\u{1b}[2J"),
+            "einmo \u{202e}0.0.6".to_string(),
+            "x".repeat(201),
+            String::new(),
+        ] {
+            let error = swap(&producer, &forged).expect_err(&forged).to_string();
+            assert!(error.contains("produced_by"), "{forged:?}: {error}");
+        }
+        // What einmo wrote is accepted.
+        assert!(swap(&time, &time).is_ok());
+    }
+
     /// A stamp line is accepted only as einmo writes it. Before this, a
     /// line could carry an extra field — `"note":"signed by Alice"` — or
     /// be respaced, and the file still verified: later signatures cover
@@ -1800,7 +1886,7 @@ mod tests {
 
     #[test]
     fn valid_stage_key_accepted() {
-        let line = r#"{"key":"stage:output","pubkey":"aa","signs":"prior-bytes","signature":"bb","produced_by":"x","timestamp":"t"}"#;
+        let line = r#"{"key":"stage:output","pubkey":"aa","signs":"prior-bytes","signature":"bb","produced_by":"x","timestamp":"2026-01-02T03:04:05.000000000Z"}"#;
         assert!(Stamps::parse(line).is_ok());
     }
 

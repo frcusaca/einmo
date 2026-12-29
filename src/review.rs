@@ -216,25 +216,28 @@ pub struct DiffHunks {
     pub sections: Vec<SectionDiff>,
 }
 
-/// A cheap content fingerprint used as the single-flight cache key: the
-/// artifact's path plus its file length and modified time. Not a
-/// cryptographic hash — collisions are safe (worst case: one redundant
-/// verification), but a changed file almost always changes this tuple, so
-/// the cache self-invalidates on edit without a filesystem watch.
+/// What a file held when it was looked at: its path and the SHA-256 of
+/// its bytes.
+///
+/// This is what ties a reviewer's decision to content. It was once the
+/// file's length and modified time, which anything able to write the file
+/// can reproduce: an artifact swapped for another of the same length, with
+/// its time put back, was signed under the reviewer's key as if it were
+/// the one they had opened. A hash of the bytes cannot be reproduced by
+/// different bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Fingerprint {
     path: std::path::PathBuf,
-    len: u64,
-    modified: Option<std::time::SystemTime>,
+    sha256: [u8; 32],
 }
 
 impl Fingerprint {
     fn of(path: &std::path::Path) -> Result<Self> {
-        let meta = std::fs::metadata(path).map_err(|e| EinmoError::io(path, e))?;
+        use sha2::{Digest, Sha256};
+        let bytes = std::fs::read(path).map_err(|e| EinmoError::io(path, e))?;
         Ok(Fingerprint {
             path: path.to_path_buf(),
-            len: meta.len(),
-            modified: meta.modified().ok(),
+            sha256: Sha256::digest(&bytes).into(),
         })
     }
 }
@@ -1079,6 +1082,41 @@ impl EinmoReview {
         effects
     }
 
+    /// A digest of `plan`: every action, and for each the content its
+    /// decision was made on. Two plans with the same digest would do the
+    /// same things to the same bytes.
+    ///
+    /// A front end shows a plan, then asks for confirmation; this is what
+    /// lets the confirmation name the plan that was shown, so that a
+    /// decision added in between is not carried out under it.
+    #[must_use]
+    pub fn plan_digest(&self, plan: &ExecutionPlan) -> String {
+        use sha2::{Digest, Sha256};
+        let decisions = self.decisions.read().expect("decisions lock poisoned");
+        let mut hasher = Sha256::new();
+        hasher.update(b"einmo:review-plan:v1\0");
+        let mut field = |bytes: &[u8]| {
+            hasher.update((bytes.len() as u64).to_be_bytes());
+            hasher.update(bytes);
+        };
+        for action in &plan.actions {
+            let (kind, id, stage, reason) = match action {
+                PlannedAction::Promote { id, to } => ("promote", id, *to, ""),
+                PlannedAction::Retract { id, from } => ("retract", id, *from, ""),
+                PlannedAction::Flag { id, stage, reason } => ("flag", id, *stage, reason.as_str()),
+            };
+            field(kind.as_bytes());
+            field(id.as_str().as_bytes());
+            field(stage.dir_name().as_bytes());
+            field(reason.as_bytes());
+            let basis = decisions
+                .get_entry(id)
+                .and_then(|entry| entry.basis.as_ref());
+            field(basis.map_or(&[][..], |basis| &basis.sha256[..]));
+        }
+        hex::encode(hasher.finalize())
+    }
+
     /// A preview of what [`EinmoReview::execute`] would do right now.
     #[must_use]
     pub fn plan(&self) -> ExecutionPlan {
@@ -1155,6 +1193,11 @@ impl EinmoReview {
         // drift below. Checked against the LIVE DecisionBook (not `plan`
         // itself, which carries no fingerprint) so a decision changed or
         // cleared between plan() and execute() is caught the same way.
+        // For each promotion, the hash of the source the decision was made
+        // on. The check just below can be raced (the file changed back and
+        // forth around it); the promotion itself is given this hash and
+        // signs only bytes that match it.
+        let mut decided_on: HashMap<EinmoId, [u8; 32]> = HashMap::new();
         let actions: Vec<PlannedAction> = {
             let decisions = self.decisions.read().expect("decisions lock poisoned");
             plan.actions
@@ -1167,6 +1210,9 @@ impl EinmoReview {
                     let current = action_basis_path(&self.config, action)
                         .and_then(|p| Fingerprint::of(&p).ok());
                     if current.as_ref() == Some(basis) {
+                        if matches!(action, PlannedAction::Promote { .. }) {
+                            decided_on.insert(id.clone(), basis.sha256);
+                        }
                         true
                     } else {
                         report.skipped.push(id.clone());
@@ -1269,7 +1315,7 @@ impl EinmoReview {
 
             for id in ids {
                 let case = EinmoCase::new(id.clone(), &directory);
-                match case.promote(from, to, &keypair) {
+                match case.promote_expecting(from, to, &keypair, decided_on.get(&id)) {
                     Ok(outcome) => {
                         let (mut detail, non_human) = match outcome {
                             PromoteOutcome::Promoted { non_human, .. } => {
@@ -2145,6 +2191,55 @@ mod tests {
             !tmp.path().join("checked").join("a.foo.einmo").exists(),
             "a drifted decision must never be applied, not even with stale content"
         );
+    }
+
+    /// An artifact swapped, after the decision, for another of the same
+    /// length with its modified time put back is not signed. (The basis of
+    /// a decision was once the file's length and time, which this
+    /// reproduces exactly; the reviewer's key then signed the swapped file.)
+    #[test]
+    fn execute_skips_an_artifact_swapped_for_one_of_the_same_size_and_time() {
+        // Another result for the same case, made first: one thread cannot
+        // hold two test contexts.
+        let swapped = {
+            let other = test_context();
+            write_input(other.path(), "a.foo", "{1+2;}");
+            generate_and_accept(other.path());
+            std::fs::read(other.path().join("output").join("a.foo.einmo")).unwrap()
+        };
+        let tmp = seeded_suite(); // a.foo = "{1+1;}"
+
+        let review = EinmoReview::open(tmp.path());
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        // The reviewer opens it and decides.
+        review.body(&id, Stage::Output).unwrap();
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+
+        let shown = tmp.path().join("output").join("a.foo.einmo");
+        let before = std::fs::metadata(&shown).unwrap();
+        assert_ne!(swapped, std::fs::read(&shown).unwrap());
+        assert_eq!(swapped.len() as u64, before.len(), "the same length");
+        std::fs::write(&shown, &swapped).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&shown)
+            .unwrap()
+            .set_modified(before.modified().unwrap())
+            .unwrap();
+        let after = std::fs::metadata(&shown).unwrap();
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+
+        assert!(
+            !review.was_opened(&id, Stage::Output),
+            "not the file that was opened"
+        );
+        let keys = SignerSet {
+            to_checked: KeySource::from_passphrase(""),
+            to_verified: None,
+        };
+        let report = review.execute(&review.plan(), &keys).unwrap();
+        assert!(report.skipped.contains(&id), "{report:?}");
+        assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
     }
 
     // EIMP-1 S.2: EinmoReview::execute_one.

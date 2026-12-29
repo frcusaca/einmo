@@ -1378,6 +1378,12 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
     // EIMP-01 §S.4: the Output level is the only one that runs the code, and
     // it must actually run it. Comparing a stale `generated/` would produce a
     // green gate that asserts nothing about the current tree.
+    //
+    // So every way the run fell short is kept and fails the gate. A case
+    // the evaluator was not run for still has whatever stood in
+    // `generated/` before; compared against `output/`, that says nothing
+    // about the code as it is now, however well it matches.
+    let mut not_regenerated: Vec<String> = Vec::new();
     match (level.generates(), &args.command) {
         (true, Some(command)) => {
             let evaluator = CommandEvaluator {
@@ -1388,7 +1394,21 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
                 .evaluate_all(&evaluator)?;
             // The gate below will report every case not reached as missing
             // from generated/; say why, so nobody deletes a baseline.
-            for problem in &regenerated.correspondence_failures {
+            not_regenerated.extend(regenerated.correspondence_failures.iter().cloned());
+            not_regenerated.extend(
+                regenerated
+                    .files
+                    .iter()
+                    .filter(|file| !file.written_and_verified && !file.ignored)
+                    .map(|file| {
+                        format!(
+                            "{}: {}",
+                            file.rel_path.display(),
+                            file.detail.as_deref().unwrap_or("not generated")
+                        )
+                    }),
+            );
+            for problem in &not_regenerated {
                 eprintln!("einmo: regeneration is incomplete: {problem}");
             }
         }
@@ -1444,6 +1464,7 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
         whole_suite: files.is_empty() && stage.is_none(),
         invalid_signatures: report.failures(),
         problems: integrity.problems.len(),
+        not_regenerated: not_regenerated.len(),
         failing_flags: if flags_fail_the_gate(flagged.len(), args.flag_is_not_failure) {
             flagged.len()
         } else {
@@ -1453,17 +1474,19 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
     if args.json {
         let violations: Vec<serde_json::Value> =
             integrity.problems.iter().map(problem_json).collect();
-        println!(
-            "{}",
-            serde_json::json!({
-                "level": level.to_string(),
-                "gate": verdict.word(),
-                "files": report.files.len(),
-                "failures": report.failures(),
-                "integrity_violations": violations,
-                "flagged": flagged.len(),
-            })
-        );
+        let mut json = serde_json::json!({
+            "level": level.to_string(),
+            "gate": verdict.word(),
+            "files": report.files.len(),
+            "failures": report.failures(),
+            "integrity_violations": violations,
+            "flagged": flagged.len(),
+        });
+        // Only the level that runs the code can fall short of running it.
+        if level.generates() {
+            json["not_regenerated"] = serde_json::json!(not_regenerated);
+        }
+        println!("{json}");
     } else {
         println!("{}", signature_line(report.files.len(), report.failures()));
         for f in report.files.iter().filter(|f| !f.ok) {
@@ -1509,6 +1532,7 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
         verdict.passed(),
         report.all_ok()
             && integrity.is_clean()
+            && not_regenerated.is_empty()
             && !flags_fail_the_gate(flagged.len(), args.flag_is_not_failure),
         "the printed verdict and the exit code must be one decision"
     );
@@ -1544,11 +1568,17 @@ struct GateVerdict {
     problems: usize,
     /// Flagged artifacts, counted only when flags fail the gate.
     failing_flags: usize,
+    /// Ways the output gate's own run of the code fell short: a case not
+    /// reached, or not generated. Any one fails the gate.
+    not_regenerated: usize,
 }
 
 impl GateVerdict {
     fn passed(&self) -> bool {
-        self.invalid_signatures == 0 && self.problems == 0 && self.failing_flags == 0
+        self.invalid_signatures == 0
+            && self.problems == 0
+            && self.failing_flags == 0
+            && self.not_regenerated == 0
     }
 
     /// `passed`, `failed`, or `not-evaluated` (the `--json` form).
@@ -1573,6 +1603,9 @@ impl GateVerdict {
             };
         }
         let mut reasons = Vec::new();
+        if self.not_regenerated > 0 {
+            reasons.push("the code was not run for every case".to_string());
+        }
         if self.problems > 0 {
             reasons.push(format!("{} problem(s)", self.problems));
         }
@@ -1639,7 +1672,30 @@ fn cmd_confirm(args: ConfirmArgs) -> Result<ExitCode> {
             ));
         }
     };
+    // `--require-all` is a check a release can rest on, so it has the
+    // gate's protections: a prefix long enough that no one can make a key
+    // to match it, a path that exists, and at least one file to speak of.
+    // (An empty prefix matched every file; a missing path matched "all 0".)
+    if !args.path.exists() {
+        return Err(EinmoError::Config(format!(
+            "{}: no such file or directory",
+            args.path.display()
+        )));
+    }
+    if args.require_all
+        && let Some(weakness) = crate::config::key_prefix_weakness(&prefix)
+    {
+        return Err(EinmoError::Config(format!(
+            "--require-all needs a key prefix that names one key, and {prefix:?} {weakness}"
+        )));
+    }
     let report = crate::confirm_signatures(&args.path, &prefix)?;
+    if args.require_all && report.matched.is_empty() && report.unmatched.is_empty() {
+        return Err(EinmoError::Config(format!(
+            "{}: no .einmo files here, so there is nothing --require-all could confirm",
+            args.path.display()
+        )));
+    }
     if args.json {
         println!(
             "{{\"matched\":{},\"unmatched\":{}}}",
@@ -3279,7 +3335,23 @@ mod tests {
             invalid_signatures,
             problems,
             failing_flags,
+            not_regenerated: 0,
         }
+    }
+
+    /// A run of the code that fell short fails the output gate by itself:
+    /// what is in `generated/` for a case not run is from some earlier run.
+    #[test]
+    fn a_gate_whose_run_fell_short_has_failed() {
+        let mut short = verdict(true, 0, 0, 0);
+        assert!(short.passed());
+        short.not_regenerated = 1;
+        assert!(!short.passed());
+        assert_eq!(short.word(), "failed");
+        assert_eq!(
+            short.line(),
+            "output gate: FAILED: the code was not run for every case"
+        );
     }
 
     /// The defect this replaces: an output gate that failed on a content

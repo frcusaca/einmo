@@ -171,6 +171,15 @@ api() {  # api <method> <path> [json-body]
     fi
 }
 
+# As `api`, with the request body read from standard input. For a body that
+# holds a passphrase: a command's arguments can be read by every process on
+# the machine (/proc/<pid>/cmdline), its standard input cannot.
+api_stdin() {  # api_stdin <method> <path>   (body on stdin)
+    curl -sS --unix-socket "$SOCKET" -X "$1" \
+        -H 'content-type: application/json' --data-binary @- \
+        "http://einmo-review-client$2"
+}
+
 # --- private scratch space (SECURITY) -------------------------------------
 # Same discipline as experimental_reviewer.sh: everything under our scratch
 # dir is signed content under review (verified bodies fetched from the
@@ -486,13 +495,20 @@ else
 
     read -r -p "   type PROMOTE to apply the plan above, anything else to abort: " confirm </dev/tty || confirm=""
     if [[ "$confirm" == "PROMOTE" ]]; then
+        # The plan confirmed is the plan printed above: the server refuses
+        # if a decision has been added or an artifact changed since.
+        plan_digest="$(echo "$plan_json" | jq -r '.digest // empty')"
         if [[ -n "$passphrase" ]]; then
-            exec_body="$(jq -n --arg passphrase "$passphrase" '{confirm: "PROMOTE", passphrase: $passphrase}')"
+            # `printf` is the shell's own: the passphrase reaches jq and
+            # curl on standard input and is never an argument of either.
+            resp="$(printf '%s' "$passphrase" \
+                | jq -Rs --arg plan "$plan_digest" '{confirm: "PROMOTE", plan: $plan, passphrase: .}' \
+                | api_stdin POST "/einmo/$SESSION/execute")"
         else
-            exec_body='{"confirm":"PROMOTE"}'
+            resp="$(jq -n --arg plan "$plan_digest" '{confirm: "PROMOTE", plan: $plan}' \
+                | api_stdin POST "/einmo/$SESSION/execute")"
         fi
         passphrase=""
-        resp="$(api POST "/einmo/$SESSION/execute" "$exec_body")"
         exec_error="$(echo "${resp:-}" | jq -r '.error // empty' 2>/dev/null || true)"
         if [[ -n "$exec_error" ]]; then
             echo "   execute failed: $exec_error"

@@ -343,6 +343,25 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         to: Stage,
         key: &StageKeypair,
     ) -> Result<PromoteOutcome> {
+        self.promote_expecting(from, to, key, None)
+    }
+
+    /// [`promote`](Self::promote), signing only if the source's bytes have
+    /// the SHA-256 `expected_source` — the content a reviewer decided on.
+    /// The bytes hashed are the bytes signed: there is no second read
+    /// between the comparison and the signature.
+    ///
+    /// # Errors
+    ///
+    /// As [`promote`](Self::promote), and [`EinmoError::Verification`] if
+    /// the source no longer has that hash.
+    pub(crate) fn promote_expecting(
+        &self,
+        from: Stage,
+        to: Stage,
+        key: &StageKeypair,
+        expected_source: Option<&[u8; 32]>,
+    ) -> Result<PromoteOutcome> {
         if !crate::transitions::is_legal_transition(from, to) {
             return Err(EinmoError::IllegalTransition {
                 from: from.to_string(),
@@ -351,7 +370,7 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         }
         let non_human = to == Stage::Verified && is_computer_key(&key.pubkey_hex());
 
-        let src_file = self.promotable_source(from)?;
+        let src_file = self.promotable_source_expecting(from, expected_source)?;
 
         let existing = match classify_optional_bytes(
             self.storage.read(&self.id, ArtifactLocation::Stage(to))?,
@@ -459,6 +478,16 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
     /// [`EinmoError::Verification`] if the source is absent, fails
     /// verify-on-inspect, or is not this case's own.
     pub(crate) fn promotable_source(&self, from: Stage) -> Result<EinmoFile> {
+        self.promotable_source_expecting(from, None)
+    }
+
+    /// [`promotable_source`](Self::promotable_source), refusing bytes whose
+    /// SHA-256 is not `expected`.
+    fn promotable_source_expecting(
+        &self,
+        from: Stage,
+        expected: Option<&[u8; 32]>,
+    ) -> Result<EinmoFile> {
         let src_bytes = self
             .storage
             .read(&self.id, ArtifactLocation::Stage(from))?
@@ -468,6 +497,17 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
                     self.id
                 ))
             })?;
+        if let Some(expected) = expected {
+            use sha2::{Digest, Sha256};
+            let found: [u8; 32] = Sha256::digest(&src_bytes).into();
+            if &found != expected {
+                return Err(EinmoError::Verification(format!(
+                    "{}: the {from} artifact changed after it was decided on; nothing was \
+                     signed",
+                    self.id
+                )));
+            }
+        }
         // verify-on-inspect the source, and say WHICH case failed: a batch
         // promotion reports one error for many files.
         let file = verify_bytes(&src_bytes).map_err(|error| match error {
@@ -1019,6 +1059,53 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["compiled", "configured", "stage:output", "stage:checked"]
         );
+    }
+
+    /// A promotion told which bytes were decided on signs those bytes or
+    /// nothing: the bytes it hashes are the bytes it signs.
+    #[test]
+    fn promote_expecting_signs_only_the_bytes_that_were_decided_on() {
+        use sha2::{Digest, Sha256};
+        let storage = InMemoryStorage::new();
+        let case_id = id("a.foo");
+        let shown = signed_bytes("a.foo", "5", "");
+        let swapped = signed_bytes("a.foo", "6", "");
+        assert_eq!(
+            shown.len(),
+            swapped.len(),
+            "the same length, another result"
+        );
+        let decided_on: [u8; 32] = Sha256::digest(&shown).into();
+        let at_output = ArtifactLocation::Stage(Stage::Output);
+        let case = EinmoCase::new(case_id.clone(), &storage);
+
+        storage.write(&case_id, at_output, &swapped).unwrap();
+        let error = case
+            .promote_expecting(
+                Stage::Output,
+                Stage::Checked,
+                &derive(""),
+                Some(&decided_on),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("changed after it was decided on"), "{error}");
+        assert!(
+            storage
+                .read(&case_id, ArtifactLocation::Stage(Stage::Checked))
+                .unwrap()
+                .is_none(),
+            "nothing was signed"
+        );
+
+        storage.write(&case_id, at_output, &shown).unwrap();
+        case.promote_expecting(
+            Stage::Output,
+            Stage::Checked,
+            &derive(""),
+            Some(&decided_on),
+        )
+        .unwrap();
     }
 
     #[test]

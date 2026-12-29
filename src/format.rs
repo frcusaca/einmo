@@ -244,6 +244,27 @@ impl Metadata {
                             "section `{repeated}` is declared more than once"
                         )));
                     }
+                    // A name is printed to a reviewer and used to look the
+                    // section up: it holds nothing a terminal acts on, and
+                    // nothing that reads as another name.
+                    if let Some(name) = names
+                        .iter()
+                        .find(|name| !name.bytes().all(|byte| byte.is_ascii_graphic()))
+                    {
+                        return Err(EinmoError::Parse(format!(
+                            "section name {name:?} is not printable ASCII without spaces"
+                        )));
+                    }
+                    // `stamps` beside `STAMPS` would be a signed section that
+                    // looks like the stamp block and is treated as neither.
+                    if let Some(name) = names
+                        .iter()
+                        .find(|name| name.eq_ignore_ascii_case("STAMPS") && *name != "STAMPS")
+                    {
+                        return Err(EinmoError::Parse(format!(
+                            "section `{name}` differs from `STAMPS` only in case"
+                        )));
+                    }
                     sections = Some(names);
                 }
                 _ => {}
@@ -1040,6 +1061,36 @@ mod tests {
             error.contains("`OUTPUT` is declared more than once"),
             "{error}"
         );
+    }
+
+    /// A section's name is shown to a reviewer and is how the section is
+    /// found. One that would drive a terminal, or that reads as the stamp
+    /// block without being it, is refused.
+    #[test]
+    fn a_section_name_that_misleads_is_refused() {
+        let with = |names: &str| {
+            let file = format!(
+                "#einmo 1 encoding=utf-8 separator=X\ntest: t\nsuite: s\nproducer: p\n\
+                 generated: g\nstatus: normal\nsections: {names}XinXhiddenX"
+            );
+            EinmoFile::parse(file.as_bytes()).unwrap_err().to_string()
+        };
+        for name in ["stamps", "Stamps"] {
+            let error = with(&format!("INPUT, {name}, STAMPS"));
+            assert!(error.contains("only in case"), "{name}: {error}");
+        }
+        for name in [
+            "OUT\u{1b}[2KPUT",
+            "OUT PUT",
+            "OUT\u{202e}PUT",
+            "SORTIE\u{301}",
+        ] {
+            let error = with(&format!("INPUT, {name}, STAMPS"));
+            assert!(error.contains("not printable ASCII"), "{name:?}: {error}");
+        }
+        // The names einmo and its users write are accepted this far.
+        let error = with("INPUT, OUTPUT[12], names-perspective, STAMPS");
+        assert!(error.contains("declared 3 body sections"), "{error}");
     }
 
     /// A repeated metadata key reads as its last value; a person sees the
