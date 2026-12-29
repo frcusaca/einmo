@@ -269,10 +269,12 @@ function provenanceText(p, stage) {
   const dirty = p.producer_diff ? ' + uncommitted changes' : '';
   lines.push(`produced by: ${visible((p.producer || 'unknown').slice(0, 12))}${dirty}`);
   // The stage signatures only; `einmo show` prints the whole chain.
+  // One line per stamp, whatever the stamp's own text holds.
+  const oneLine = t => visible(String(t)).replace(/[\r\n\t]+/g, ' ');
   for (const s of p.stamps.filter(s => s.key.startsWith('stage:'))) {
     const who = s.computer_key ? 'the computer key (anyone can sign with it)' : `key ${s.pubkey.slice(0, 8)}…`;
     const here = s.key === `stage:${stage}` ? '  <- this stage' : '';
-    lines.push(`${visible(s.key)}: ${who}, ${visible(s.timestamp)}${here}`);
+    lines.push(`${oneLine(s.key)}: ${who}, ${oneLine(s.timestamp)}${here}`);
   }
   return lines.join('\n') + '\n' + '─'.repeat(24) + '\n';
 }
@@ -439,8 +441,13 @@ async function toggleDiff() {
   }
 }
 
+// The digest of the plan last displayed (see showPlan / execute).
+let shownPlan = null;
+
 async function showPlan() {
   const plan = await api('GET', `/einmo/${sessionId}/plan`);
+  // What is confirmed is this plan: the server refuses if it has changed.
+  shownPlan = plan.digest || null;
   const el = document.getElementById('plan-actions');
   el.innerHTML = '';
   if (plan.actions.length === 0) {
@@ -508,6 +515,7 @@ async function executePlan() {
   field.value = '';
   try {
     const body = { confirm: 'PROMOTE' };
+    if (shownPlan) body.plan = shownPlan;
     if (passphrase) body.passphrase = passphrase;
     const r = await api('POST', `/einmo/${sessionId}/execute`, body);
     toast(`executed: ${r.executed?.length || 0}, skipped: ${r.skipped?.length || 0}`);

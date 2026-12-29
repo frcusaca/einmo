@@ -463,6 +463,15 @@ or an escaped character is refused when the artifact is read: otherwise it
 would hold text that looks signed and is not. Blank space after a line is
 allowed.
 
+A stamp's `timestamp` and `produced_by` say when and by what it was made.
+In this format the stamp does not sign them (only a later stamp covers
+them), so they are a statement, not evidence, and they are shown beside the
+signer's key. They must have the shape einmo writes: the timestamp exactly
+`YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`, and `produced_by` one line of printable
+ASCII of at most 200 characters. Anything else is refused when the artifact
+is read, so neither can carry a line break, an escape sequence, or a
+made-up signer line onto a reviewer's screen.
+
 ### What promotion refuses to sign
 
 `einmo promote` reads every artifact it is about to sign **before signing
@@ -1390,6 +1399,32 @@ einmo-review-server serve /path/to/suite
 # Attach the TUI client:
 ./scripts/einmo_review_client.sh -s .einmo-review.sock
 ```
+
+### What a review session signs
+
+A reviewer's key signs what the reviewer decided on, and only that:
+
+- **The content.** A decision is tied to the SHA-256 of the artifact as it
+  stood when the decision was made. At execution an artifact whose bytes
+  differ is skipped, and the promotion itself signs only bytes with that
+  hash: there is no moment between the check and the signature in which
+  the file can be exchanged. A file swapped for another of the same length
+  with its modified time restored is caught the same way.
+- **The plan.** `GET …/plan` returns a `digest` naming the plan's actions
+  and the content each was decided on. An execute request sends it back as
+  `plan`; if the plan has changed since (a decision was added, an artifact
+  changed) nothing is done and the plan must be looked at again. A request
+  that promotes to `verified` must name the plan. The review page and the
+  TUI client do this themselves.
+- **The socket.** The server's unix socket is created readable and writable
+  by its owner only. The TUI client sends the passphrase to the server on
+  standard input of the programs it runs, never as a command-line argument
+  (which every process on the machine could read).
+
+What this does not cover: a program running as the reviewer themselves can
+still stand between the client and the server, or read the passphrase as it
+is typed. A session protects a reviewer from other accounts and from stale
+or swapped files, not from their own compromised account.
 
 ## Catastrophe Crumb Defense
 
@@ -2379,6 +2414,13 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: New §"What a review session signs" (decisions tied to a
+content hash, execute tied to the plan shown, owner-only socket, passphrase
+kept off command lines, and what is not covered); §"A stamp's name and what
+it signs" gains the required shape of `timestamp` and `produced_by`.
 
 **Date**: 2026-12-29 (2)
 **Updated By**: Claude Code (Fable 5.2)
