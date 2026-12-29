@@ -199,6 +199,14 @@ struct ExecuteArgs {
     /// `EIMP-1` §S.7).
     #[arg(long, default_value = "")]
     confirm: String,
+    /// The digest `plan` printed for the plan you read. If the plan is no
+    /// longer that one — a decision was added, or an artifact a decision
+    /// was made on changed — nothing is done. Required when the plan
+    /// promotes to `verified`: the pending decisions are rebuilt from the
+    /// session's journal, a file anything running as you can append to, so
+    /// a passphrase must name the plan it is for.
+    #[arg(long)]
+    plan: Option<String>,
     /// Explicit passphrase for `* to verified` promotions (tier 1). Only
     /// consulted when a pending promotion actually targets `verified` —
     /// `output`/`* to checked` promotions always use the computer key.
@@ -222,6 +230,7 @@ impl std::fmt::Debug for ExecuteArgs {
         f.debug_struct("ExecuteArgs")
             .field("session", &self.session)
             .field("confirm", &self.confirm)
+            .field("plan", &self.plan)
             .field(
                 "passphrase",
                 &self.passphrase.as_ref().map(|_| "<redacted>"),
@@ -511,7 +520,12 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
             .collect();
         println!(
             "{}",
-            serde_json::json!({"session": review.session_id(), "actions": actions, "claims": claims})
+            serde_json::json!({
+                "session": review.session_id(),
+                "actions": actions,
+                "claims": claims,
+                "digest": review.plan_digest(&plan),
+            })
         );
     } else {
         if plan.actions.is_empty() {
@@ -519,6 +533,11 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
         }
         for action in &plan.actions {
             println!("{}", action_line(action));
+        }
+        if !plan.actions.is_empty() {
+            // What `execute --plan` takes: it names these actions and the
+            // content each was decided on.
+            println!("plan digest: {}", review.plan_digest(&plan));
         }
         for claim in &plan.claims {
             println!(
@@ -785,6 +804,25 @@ fn cmd_undecide(args: UndecideArgs) -> Result<ExitCode> {
 /// requires the literal string `PROMOTE`. Kept separate from `cmd_execute`'s
 /// I/O, matching `src/cli.rs`'s `flags_fail_the_gate` precedent for a pure,
 /// directly unit-testable gate decision.
+/// The same rule `POST …/execute` applies to its `plan` field: an execution
+/// is for the plan that was read. `named` not being `current` refuses; so
+/// does naming no plan when the plan promotes to `verified`.
+fn plan_gate(to_verified: bool, current: &str, named: Option<&str>) -> Result<()> {
+    match named {
+        Some(named) if named != current => Err(EinmoError::Config(
+            "the plan is not the one named by --plan: a decision, or an artifact a decision \
+             was made on, has changed since. Nothing was done; run `plan` and read it again"
+                .to_string(),
+        )),
+        None if to_verified => Err(EinmoError::Config(
+            "an execute that promotes to verified must name the plan it is for: run `plan`, \
+             read it, and pass its digest as --plan <digest>. Nothing was done"
+                .to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn confirm_gate(plan: &ExecutionPlan, confirm: &str) -> Result<()> {
     let has_promotion = plan
         .actions
@@ -846,6 +884,11 @@ fn cmd_execute(args: ExecuteArgs) -> Result<ExitCode> {
     announce_session(&review);
     let plan = review.plan();
     confirm_gate(&plan, &args.confirm)?;
+    plan_gate(
+        plan_needs_verified_key(&plan),
+        &review.plan_digest(&plan),
+        args.plan.as_deref(),
+    )?;
 
     // The passphrase, if resolved at all, lives in this local `keys` value
     // only long enough to hand it to `execute` below, exactly as
@@ -992,6 +1035,23 @@ mod tests {
             panic!("expected Serve");
         };
         assert!(a.private);
+    }
+
+    /// An execution is for the plan that was read: another plan is
+    /// refused, and a promotion to verified must name one.
+    #[test]
+    fn execute_is_for_the_plan_that_was_named() {
+        assert!(plan_gate(false, "aa", None).is_ok(), "nothing to verified");
+        assert!(plan_gate(false, "aa", Some("aa")).is_ok());
+        assert!(plan_gate(true, "aa", Some("aa")).is_ok());
+        let unnamed = plan_gate(true, "aa", None).unwrap_err().to_string();
+        assert!(unnamed.contains("must name the plan"), "{unnamed}");
+        for to_verified in [false, true] {
+            let other = plan_gate(to_verified, "aa", Some("bb"))
+                .unwrap_err()
+                .to_string();
+            assert!(other.contains("not the one named"), "{other}");
+        }
     }
 
     #[test]
@@ -1251,6 +1311,7 @@ mod tests {
     #[test]
     fn execute_args_debug_never_renders_the_raw_passphrase() {
         let args = ExecuteArgs {
+            plan: None,
             session: SessionArgs {
                 work_dir: PathBuf::from("/tmp/some-suite"),
                 session: None,
@@ -1518,6 +1579,7 @@ mod tests {
         .unwrap();
 
         let err = cmd_execute(ExecuteArgs {
+            plan: None,
             session: session_args(tmp.path(), session),
             confirm: String::new(),
             passphrase: None,
@@ -1547,6 +1609,7 @@ mod tests {
         .unwrap();
 
         let _ = cmd_execute(ExecuteArgs {
+            plan: None,
             session: session_args(tmp.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: None,
@@ -1576,6 +1639,7 @@ mod tests {
         })
         .unwrap();
         let _ = cmd_execute(ExecuteArgs {
+            plan: None,
             session: session_args(tmp.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: None,
@@ -1596,7 +1660,27 @@ mod tests {
             json: false,
         })
         .unwrap();
+        // Naming no plan, or another plan, signs nothing.
+        for named in [None, Some("0".repeat(64))] {
+            let refused = cmd_execute(ExecuteArgs {
+                plan: named,
+                session: session_args(tmp.path(), session),
+                confirm: "PROMOTE".to_string(),
+                passphrase: Some("s3cr3t".to_string()),
+                stdin_passphrase: false,
+                interactive: false,
+                json: false,
+            });
+            assert!(refused.is_err());
+            assert!(!tmp.path().join("verified/a.foo.einmo").exists());
+        }
+        // The digest `plan` prints for the plan as it stands.
+        let read = {
+            let review = open_or_resume(tmp.path(), Some(session), ReviewOpts::default()).unwrap();
+            review.plan_digest(&review.plan())
+        };
         let _ = cmd_execute(ExecuteArgs {
+            plan: Some(read),
             session: session_args(tmp.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: Some("s3cr3t".to_string()),
@@ -1656,6 +1740,7 @@ mod tests {
         })
         .unwrap();
         let _ = cmd_execute(ExecuteArgs {
+            plan: None,
             session: session_args(tmp_review.path(), session),
             confirm: "PROMOTE".to_string(),
             passphrase: None,

@@ -1434,6 +1434,13 @@ A reviewer's key signs what the reviewer decided on, and only that:
   changed) nothing is done and the plan must be looked at again. A request
   that promotes to `verified` must name the plan. The review page and the
   TUI client do this themselves.
+- **The same from the command line.** `einmo promote … to verified` lists
+  what it will sign before the passphrase is entered, and signs only files
+  whose bytes still hash to what was listed. `einmo-review-server plan`
+  prints a `plan digest`; `einmo-review-server execute` that promotes to
+  `verified` must be given it as `--plan <digest>`. The pending decisions
+  of a session are rebuilt from its journal, a file that anything running
+  as you can append to, so the passphrase has to name the plan it is for.
 - **The socket.** The server's unix socket is created readable and writable
   by its owner only. The TUI client sends the passphrase to the server on
   standard input of the programs it runs, never as a command-line argument
@@ -1497,6 +1504,20 @@ in decreasing priority:
 Environment variables override code configuration. This is intentional: a CI
 environment or operator can enforce a limit that test code cannot accidentally
 disable.
+
+Only the **nearest** `einmo.toml` above a suite is read (item 5); one farther
+up is not merged in. A file created in a directory between a suite and the
+repository's `einmo.toml` therefore replaces it entirely — its reviewer key,
+its `verified_source`. einmo says so on every command that reads the suite's
+settings:
+
+```text
+einmo: note: settings above this suite come from /repo/tests/einmo.toml only.
+NOT read, because that file is nearer: /repo/einmo.toml. If the nearer file
+was not meant to replace it, remove it
+```
+
+Treat that note in a build log as a change of policy to be reviewed.
 
 ### Parameters
 
@@ -2438,6 +2459,13 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (7)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Configuration Precedence": only the nearest `einmo.toml`
+above a suite is read, and the note einmo prints when it stands in for one
+farther up. §"What a review session signs": the same guarantees from the
+command line (`promote … to verified`, `execute --plan`).
 
 **Date**: 2026-12-29 (6)
 **Updated By**: Claude Code (Fable 5.2)

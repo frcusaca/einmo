@@ -324,6 +324,7 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
     /// `(from, to)` pair, [`EinmoError::Verification`] if the source is
     /// absent or fails verify-on-inspect. Propagates any [`EinmoStorage`]
     /// I/O failure.
+    #[cfg(test)]
     pub(crate) fn promote(
         &self,
         from: Stage,

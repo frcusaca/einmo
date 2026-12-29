@@ -1241,6 +1241,53 @@ fn find_crate_wise_toml_from(work_dir: &Path, cwd: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The `einmo.toml` files above the one [`find_crate_wise_toml`] uses,
+/// nearest first. einmo reads the nearest and none of these.
+fn unread_toml_above(work_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let Some(used) = find_crate_wise_toml_from(work_dir, cwd) else {
+        return Vec::new();
+    };
+    let mut above = Vec::new();
+    let mut dir = used.parent().and_then(Path::parent);
+    while let Some(here) = dir {
+        let candidate = here.join("einmo.toml");
+        if candidate.exists() {
+            above.push(candidate);
+        }
+        dir = here.parent();
+    }
+    above
+}
+
+/// A note for a person when a nearer `einmo.toml` is in force and one
+/// farther up is therefore not read, or `None`.
+///
+/// einmo reads the suite's own file and the nearest one above it. A file
+/// created in a directory between a suite and the repository's
+/// `einmo.toml` takes that file's place entirely — its reviewer key, its
+/// `verified_source` — while the file people watch is untouched. This
+/// does not change which file is read; it makes the replacement visible.
+#[must_use]
+pub fn unread_config_note(work_dir: &Path) -> Option<String> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    unread_config_note_from(work_dir, &cwd)
+}
+
+fn unread_config_note_from(work_dir: &Path, cwd: &Path) -> Option<String> {
+    let used = find_crate_wise_toml_from(work_dir, cwd)?;
+    let above = unread_toml_above(work_dir, cwd);
+    if above.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = above.iter().map(|p| p.display().to_string()).collect();
+    Some(format!(
+        "einmo: note: settings above this suite come from {} only. NOT read, because that \
+         file is nearer: {}. If the nearer file was not meant to replace it, remove it",
+        used.display(),
+        listed.join(", ")
+    ))
+}
+
 fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoTomlConfig {
     EinmoTomlConfig {
         signing: SigningConfig {
@@ -1904,6 +1951,44 @@ mod tests {
              ignore_catastrophe_crumbs = [\"a.foo.einmo\"]\n",
         );
         c.ensure_readable().unwrap();
+    }
+
+    /// A file planted between a suite and the repository's einmo.toml
+    /// replaces it entirely. That is how the lookup works; what it must
+    /// not be is silent.
+    #[test]
+    fn a_nearer_file_standing_in_for_one_above_is_said_out_loud() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::write(
+            root.join("einmo.toml"),
+            "[signing]\nverified_source = \"interactive\"\n",
+        )
+        .unwrap();
+        let suite = root.join("mid").join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        // One file above the suite: nothing to say. (Files above the
+        // temporary directory itself, if any, are not this test's.)
+        let above_root = unread_toml_above(&suite, &root);
+        assert_eq!(unread_toml_above(Path::new("mid/suite"), &root), above_root);
+        // The suite's OWN file is merged with the one above, not in place
+        // of it: still nothing to say.
+        std::fs::write(suite.join("einmo.toml"), "[suite]\nname = \"s\"\n").unwrap();
+        assert_eq!(unread_toml_above(&suite, &root), above_root);
+
+        std::fs::write(root.join("mid").join("einmo.toml"), "[suite]\n").unwrap();
+        let unread = unread_toml_above(&suite, &root);
+        assert_eq!(unread.first(), Some(&root.join("einmo.toml")));
+        let note = unread_config_note_from(Path::new("mid/suite"), &root).unwrap();
+        assert!(
+            note.contains(&root.join("mid").join("einmo.toml").display().to_string()),
+            "{note}"
+        );
+        assert!(note.contains("NOT read"), "{note}");
+        assert!(
+            note.contains(&root.join("einmo.toml").display().to_string()),
+            "{note}"
+        );
     }
 
     /// A restriction in the repository's einmo.toml must apply wherever the
