@@ -1164,6 +1164,12 @@ The pure verification functions (`verify_bytes`, `verify_all`) touch no
 filesystem, no tty, and no Argon2. They only re-check Ed25519 signatures
 already present in a parsed file. This makes them WASM-targetable.
 
+Use `verify_bytes` to decide whether a file can be trusted: it checks the
+bytes as they are on disk and refuses a file no stage stamp vouches for.
+`verify_all` and `EinmoFile::chain_valid` check a file already parsed, in
+the form einmo would write it; `verify_all` returns an empty list for a
+file with no stamps, and `chain_valid` is `false` for one.
+
 ## Flagging
 
 Flagging moves a file out of its stage's ordinary flow and into that SAME
@@ -2557,6 +2563,11 @@ configuration.
 on the `eimp-91-stamp-format-prototype` branch only; `EIMP-91` remains a
 draft.
 
+
+**Date**: 2026-12-29 (8)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Which library verification function to use, beside the
+mention of `verify_bytes` and `verify_all`.
 
 **Date**: 2026-12-29 (7)
 **Updated By**: Claude Code (Fable 5.2)
