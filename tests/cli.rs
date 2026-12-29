@@ -690,6 +690,48 @@ fn confirm_signatures_counts_matches_and_fails_only_when_all_are_required() {
     let stranger = "f".repeat(64);
     let required = suite.run(&["confirm-signatures", ".", &stranger, "--require-all"]);
     assert_eq!(required.code, 1);
+
+    // `--stage` counts only that stage's stamp. A reviewer signs checked/;
+    // the computer key signed the earlier stages of the same files, and
+    // must not "confirm" them as checked.
+    suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "a reviewer's own",
+    ]);
+    let anywhere = suite.ok(&["confirm-signatures", "checked", computer, "--require-all"]);
+    assert!(anywhere.out.contains("2 file(s) match"), "{}", anywhere.out);
+    let as_checked = suite.run(&[
+        "confirm-signatures",
+        "checked",
+        computer,
+        "--require-all",
+        "--stage",
+        "checked",
+    ]);
+    assert_eq!(as_checked.code, 1, "{}", as_checked.out);
+    assert!(
+        as_checked.out.contains("0 file(s) match"),
+        "{}",
+        as_checked.out
+    );
+    let as_output = suite.ok(&[
+        "confirm-signatures",
+        "checked",
+        computer,
+        "--require-all",
+        "--stage",
+        "output",
+    ]);
+    assert!(
+        as_output.out.contains("2 file(s) match"),
+        "{}",
+        as_output.out
+    );
 }
 
 #[test]

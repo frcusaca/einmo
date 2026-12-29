@@ -2075,7 +2075,9 @@ einmo promote checked to verified snapshot_tests/ --interactive
 # An agent piping --passphrase "" gets the computer key, which the verified
 # gate rejects.
 einmo verify snapshot_tests/ --level verified
-einmo confirm-signatures snapshot_tests/verified <release-key-prefix> --require-all
+einmo confirm-signatures snapshot_tests/verified <release-key> --require-all --stage verified
+# --stage verified: the key must be on the stage:verified stamp itself.
+# Without it, a key that signed any earlier stage of a file would match.
 
 # Verify just one critical file before signing off:
 einmo verify --all snapshot_tests/ critical_path_test.einmo
@@ -2436,6 +2438,10 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (6)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `confirm-signatures --stage <name>` in the release example.
 
 **Date**: 2026-12-29 (5)
 **Updated By**: Claude Code (Fable 5.2)

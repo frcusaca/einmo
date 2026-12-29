@@ -282,6 +282,12 @@ struct ConfirmArgs {
     /// Exit non-zero if any file lacks a matching signer.
     #[arg(long)]
     require_all: bool,
+    /// Count only the stamp of this stage (`output`, `checked`,
+    /// `verified`, …). Without it a key that signed a file at ANY stage
+    /// matches: a reviewer's key on the `checked` stamp would "confirm" a
+    /// file whose `verified` stamp is someone else's.
+    #[arg(long)]
+    stage: Option<String>,
     /// Override the directory-walk depth limit (tier 1).
     #[arg(long)]
     walk_depth_limit: Option<usize>,
@@ -1539,7 +1545,11 @@ fn cmd_confirm(args: ConfirmArgs) -> Result<ExitCode> {
             "--require-all needs a key prefix that names one key, and {prefix:?} {weakness}"
         )));
     }
-    let report = crate::confirm_signatures(&args.path, &prefix)?;
+    let stage = match &args.stage {
+        Some(name) => Some(Stage::parse(name)?),
+        None => None,
+    };
+    let report = crate::confirm_stage_signatures(&args.path, stage, &prefix)?;
     if args.require_all && report.matched.is_empty() && report.unmatched.is_empty() {
         return Err(EinmoError::Config(format!(
             "{}: no .einmo files here, so there is nothing --require-all could confirm",

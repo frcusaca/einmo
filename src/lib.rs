@@ -93,7 +93,7 @@ pub use suite::{CorpusSignatureUpdate, DirectoryNode, EinmoSuite, PromotionEffec
 pub use suite_lock::{SuiteLock, live_review_socket, suite_lock_path};
 pub use transitions::{
     FlagReport, NoteReport, PromotionReport, RetractReport, SignatureReport, confirm_signatures,
-    promote_flag_to_note,
+    confirm_stage_signatures, promote_flag_to_note,
 };
 pub use verify::{
     FileVerification, StampVerification, VerificationReport, verify, verify_all, verify_bytes,
