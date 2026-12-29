@@ -467,6 +467,12 @@ impl EinmoFile {
     }
 
     /// Verify every stamp against this file's own signed prefix.
+    ///
+    /// This checks the file as parsed, written back in einmo's form — not
+    /// the bytes it was read from — and returns an empty list for a file
+    /// with no stamps. To decide whether bytes from disk can be trusted,
+    /// use [`verify_bytes`](crate::verify_bytes): it is what every einmo
+    /// command and gate uses.
     #[must_use]
     pub fn verify_all(&self) -> Vec<StampCheck> {
         self.stamps.verify_chain(&self.signed_prefix())
@@ -498,10 +504,18 @@ impl EinmoFile {
         keypair.pubkey_hex()
     }
 
-    /// `true` iff the whole stamp chain verifies.
+    /// `true` iff the whole stamp chain verifies **and a stage stamp is in
+    /// it**. A file with no stamps, or with only `compiled` and
+    /// `configured` (which sign keys, not content), has nothing vouching
+    /// for what it holds; "every stamp verifies" would be true of it and
+    /// mean nothing.
+    ///
+    /// Like [`verify_all`](Self::verify_all) this checks the parsed form.
+    /// For bytes from disk use [`verify_bytes`](crate::verify_bytes).
     #[must_use]
     pub fn chain_valid(&self) -> bool {
-        self.stamps.chain_valid(&self.signed_prefix())
+        self.stamps.highest_stage_stamp().is_some()
+            && self.stamps.chain_valid(&self.signed_prefix())
     }
 
     /// Serialize to the byte-exact `.einmo` file form.
@@ -777,6 +791,17 @@ mod tests {
     }
 
     /// `chain_valid` is false for a file whose signed bytes were changed.
+    /// "Every stamp verifies" is true of a file with no stamps. Nothing
+    /// vouches for such a file, so its chain is not valid.
+    #[test]
+    fn chain_valid_is_false_for_a_file_nothing_has_signed() {
+        let mut file = signed_file("X", vec![Section::new("INPUT", "in")]);
+        assert!(file.chain_valid());
+        file.set_stamps(Stamps::new());
+        assert!(file.verify_all().is_empty());
+        assert!(!file.chain_valid(), "no stage stamp, nothing vouched for");
+    }
+
     #[test]
     fn chain_valid_is_false_once_a_signed_section_is_changed() {
         let mut file = signed_file(DEFAULT_SEPARATOR, vec![Section::new("OUTPUT", "5")]);
