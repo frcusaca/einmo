@@ -109,21 +109,21 @@
       <div class="pane"><div class="pane-header">verified</div><div class="pane-body" id="pane-verified"></div></div>
     </div>
     <div class="controls">
-      <button onclick="decide('promote','checked')" title="promote to checked">c: checked</button>
-      <button onclick="decide('promote','verified')" title="promote to verified">v: verified</button>
-      <button onclick="flagCurrent()" title="flag with reason">f: flag</button>
-      <button onclick="retractCurrent()" title="retract (kick): removes the artifact now — button only, no key">kick</button>
-      <button onclick="undecide()" title="undo decision">u: undo</button>
-      <button onclick="claimCurrent()" title="soft claim">claim</button>
+      <button id="do-checked" title="promote to checked">c: checked</button>
+      <button id="do-verified" title="promote to verified">v: verified</button>
+      <button id="do-flag" title="flag with reason">f: flag</button>
+      <button id="do-kick" title="retract (kick): removes the artifact now — button only, no key">kick</button>
+      <button id="do-undo" title="undo decision">u: undo</button>
+      <button id="do-claim" title="soft claim">claim</button>
       <span class="spacer"></span>
-      <button onclick="toggleDiff()" title="toggle diff view">d: diff</button>
-      <button onclick="showPlan()" class="primary" title="review and execute plan">p: plan</button>
-      <button onclick="refreshCases()" title="refresh worklist">refresh</button>
+      <button id="do-diff" title="toggle diff view">d: diff</button>
+      <button id="do-plan" class="primary" title="review and execute plan">p: plan</button>
+      <button id="do-refresh" title="refresh worklist">refresh</button>
     </div>
   </div>
 </div>
 
-<div class="plan-overlay" id="plan-overlay" onclick="if(event.target===this)closePlan()">
+<div class="plan-overlay" id="plan-overlay">
   <div class="plan-box">
     <h2>execution plan</h2>
     <div id="plan-actions"></div>
@@ -131,8 +131,8 @@
     <div class="gate">
       <input id="plan-confirm" placeholder="type PROMOTE to confirm" autocomplete="off">
       <input id="plan-passphrase" type="password" placeholder="passphrase (if verified needed)" autocomplete="off">
-      <button class="primary" onclick="executePlan()">execute</button>
-      <button onclick="closePlan()">cancel</button>
+      <button class="primary" id="do-execute">execute</button>
+      <button id="do-cancel">cancel</button>
     </div>
   </div>
 </div>
@@ -617,6 +617,26 @@ function escHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
+// The buttons are wired here, not by `onclick` attributes: the page is
+// served under a policy that runs this one script (named by its hash) and
+// no other, so text that reached the page as markup could not run.
+function wireButtons() {
+  document.getElementById('do-checked').addEventListener('click', () => decide('promote','checked'));
+  document.getElementById('do-verified').addEventListener('click', () => decide('promote','verified'));
+  document.getElementById('do-flag').addEventListener('click', () => flagCurrent());
+  document.getElementById('do-kick').addEventListener('click', () => retractCurrent());
+  document.getElementById('do-undo').addEventListener('click', () => undecide());
+  document.getElementById('do-claim').addEventListener('click', () => claimCurrent());
+  document.getElementById('do-diff').addEventListener('click', () => toggleDiff());
+  document.getElementById('do-plan').addEventListener('click', () => showPlan());
+  document.getElementById('do-refresh').addEventListener('click', () => refreshCases());
+  document.getElementById('do-execute').addEventListener('click', () => executePlan());
+  document.getElementById('do-cancel').addEventListener('click', () => closePlan());
+  const overlay = document.getElementById('plan-overlay');
+  overlay.addEventListener('click', event => { if (event.target === overlay) closePlan(); });
+}
+
+wireButtons();
 init();
 </script>
 </body>

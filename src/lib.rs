@@ -85,8 +85,8 @@ pub use review::{
     SignerSet, StampSummary, VerifiedBody,
 };
 pub use review_server::{
-    ApiError, AppState, DiffLineResponse, DiffResponse, SectionDiffResponse, SessionId,
-    private_socket_path, router, router_tcp, serve_tcp, serve_uds,
+    ApiError, AppState, DiffLineResponse, DiffResponse, SectionDiffResponse, SessionId, bind_tcp,
+    private_socket_path, router, router_tcp, serve_tcp, serve_tcp_on, serve_uds,
 };
 pub use signature::{Stamp, StampRole, Stamps};
 pub use signature_suite::{SignatureSuite, SuiteStatus};

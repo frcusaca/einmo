@@ -679,10 +679,15 @@ It passes when **all** of the following hold:
 
    | Signature | What it attests |
    |---|---|
-   | `compiled` | which einmo binary produced this artifact — signed with einmo's own built-in key |
-   | `configured` | the suite configuration in force — signed with your suite's key |
+   | `compiled` | a record of the einmo build that produced this artifact. Its key is built into einmo and is public, so it identifies nothing; a gate does not require this stamp |
+   | `configured` | a record of the key the first stage stamp was made with. Not required by a gate either |
    | `stage:generated` | this content came out of a generation run |
    | `stage:output` | someone accepted it as the baseline |
+
+   The stage stamps are the evidence: who accepted, checked or attested
+   the content. `einmo show <file>` lists them with the first 8 characters
+   of each key; to confirm *who* signed, compare the whole key with
+   `einmo show <file> --full-keys`.
 
    A file whose signature does not check out is **refused, not compared**.
    Einmo will never tell you "these match" about bytes it could not verify.
@@ -2529,6 +2534,11 @@ configuration.
 on the `eimp-91-stamp-format-prototype` branch only; `EIMP-91` remains a
 draft.
 
+
+**Date**: 2026-12-29 (5)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The signature table no longer overstates the `compiled` and
+`configured` stamps; `einmo show --full-keys` documented there.
 
 **Date**: 2026-12-29 (4)
 **Updated By**: Claude Code (Fable 5.2)
