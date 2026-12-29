@@ -371,8 +371,14 @@ Further choices made in step 3:
     which suite the matching stamp is under; a version-1 key ground to
     share the prefix would match, exactly as a ground key matches a
     version-1 prefix today (the minimum prefix length is the defence in
-    both cases). A per-suite reviewer setting (`EIMP-91` §S.3) would close
-    that; it is not built.
+    both cases). Choice 16 closes that.
+16. **`[signing] reviewer_suite`** (opt-in; `TestConfig::with_reviewer_suite`):
+    when set, only a `stage:verified` stamp under that suite counts as the
+    reviewer's attestation. An unknown suite name is a configuration
+    error. This is the smallest form of `EIMP-91` §S.3's per-suite
+    reviewer configuration: one reviewer key and one required suite, not a
+    key per suite. Tests: `reviewer_suite_refuses_an_attestation_under_another_suite`,
+    `an_unknown_reviewer_suite_is_a_configuration_error` (`tests/cli.rs`).
 15. **The review server reports `suite` and `post_quantum` per stamp**;
     the page and vim client append ", post-quantum" to such a stamp.
 
@@ -387,7 +393,7 @@ byte-identical. Neither library claims an independent audit; agreement
 between them is evidence of conformance, not of side-channel safety.
 
 Not done yet on the branch: promotion that makes claim stamps directly; a
-per-suite reviewer setting; suite statuses with dates (`EIMP-91` §S.6). The vector
+a reviewer key per suite; suite statuses with dates (`EIMP-91` §S.6). The vector
 was not compared with the RFC's own appendix.
 
 ## Last Updated
@@ -395,7 +401,7 @@ was not compared with the RFC's own appendix.
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Added "The prototype branch": what steps 1 to 3 contain and
-the fifteen choices made in them.
+the sixteen choices made in them.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

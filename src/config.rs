@@ -221,6 +221,9 @@ pub struct TestConfig {
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`. See
     /// [`TestConfig::with_required_section_signer`].
     section_signer_prefix: Option<String>,
+    /// The suite the reviewer's attestation must be under. See
+    /// [`TestConfig::with_reviewer_suite`].
+    reviewer_suite: Option<crate::SignatureSuite>,
     /// Hex prefixes of the keys allowed to vouch at the checked stage. See
     /// [`TestConfig::with_required_checker_keys`].
     checker_key_prefixes: Vec<String>,
@@ -291,6 +294,13 @@ impl TestConfig {
             unreadable_config,
             file_passphrases: toml.signing.stored_passphrases.clone(),
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
+            // Validated when the file was read; an unknown name never
+            // reaches here.
+            reviewer_suite: toml
+                .signing
+                .reviewer_suite
+                .as_deref()
+                .and_then(|name| crate::SignatureSuite::from_identifier(name).ok()),
             checker_key_prefixes: toml
                 .signing
                 .checker_key_prefixes
@@ -578,6 +588,25 @@ impl TestConfig {
     pub fn with_required_section_signer(mut self, prefix: impl Into<String>) -> Self {
         self.section_signer_prefix = Some(prefix.into());
         self
+    }
+
+    /// (`EIMP-91` prototype.) Require the reviewer's `stage:verified`
+    /// attestation to be under `suite` (`[signing] reviewer_suite` in
+    /// `einmo.toml`). With it set, a stamp under any other suite does not
+    /// count as the reviewer's, whatever key it is from: this is how a
+    /// suite stops accepting attestations made under an algorithm it no
+    /// longer trusts.
+    #[must_use]
+    pub fn with_reviewer_suite(mut self, suite: crate::SignatureSuite) -> Self {
+        self.reviewer_suite = Some(suite);
+        self
+    }
+
+    /// The suite the reviewer's attestation must be under, if one is
+    /// required. See [`with_reviewer_suite`](Self::with_reviewer_suite).
+    #[must_use]
+    pub fn reviewer_suite(&self) -> Option<crate::SignatureSuite> {
+        self.reviewer_suite
     }
 
     /// The required sealer's SLH-DSA key prefix, if one is configured. See
@@ -1133,6 +1162,8 @@ pub struct SigningConfig {
     pub reviewer_key_prefix: Option<String>,
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`.
     pub section_signer_prefix: Option<String>,
+    /// Identifier of the suite the reviewer's attestation must be under.
+    pub reviewer_suite: Option<String>,
     /// Hex prefixes of the keys allowed to vouch at the checked stage.
     pub checker_key_prefixes: Option<Vec<String>>,
     /// `[signing] verified_source`: `Some(true)` for `"interactive"` (and for
@@ -1262,6 +1293,11 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .section_signer_prefix
                 .clone()
                 .or(crate_wide.signing.section_signer_prefix),
+            reviewer_suite: per_suite
+                .signing
+                .reviewer_suite
+                .clone()
+                .or(crate_wide.signing.reviewer_suite),
             // A suite may name its own checkers, but an empty list does not
             // switch off a requirement set above it.
             checker_key_prefixes: match (
@@ -1374,6 +1410,7 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                 "verified",
                 "collation",
                 "section_signer_prefix",
+                "reviewer_suite",
                 "checker_key_prefixes",
                 "verified_source",
             ],
@@ -1467,6 +1504,13 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
         config.signing.verified = text("verified")?;
         config.signing.collation = text("collation")?;
         config.signing.section_signer_prefix = text("section_signer_prefix")?;
+        config.signing.reviewer_suite = text("reviewer_suite")?;
+        if let Some(name) = &config.signing.reviewer_suite {
+            // A suite einmo does not know is an error, never "not set":
+            // ignored, it would leave the gate accepting every suite.
+            crate::SignatureSuite::from_identifier(name)
+                .map_err(|e| EinmoError::Config(format!("[signing] reviewer_suite: {e}")))?;
+        }
         config.signing.stored_passphrases = [
             &config.signing.generated,
             &config.signing.output,

@@ -793,7 +793,7 @@ impl std::fmt::Display for Problem {
                 found,
             } => write!(
                 f,
-                "{}: expected reviewer is absent — no stage:verified signer matches {expected_prefix}; found [{}]",
+                "{}: expected reviewer is absent — no stage:verified signer matches {expected_prefix} (under the required suite, if `reviewer_suite` is set); found [{}]",
                 path.display(),
                 found.join(", ")
             ),
@@ -879,6 +879,7 @@ fn weak_prefix(level: ValidationLevel, setting: &'static str, prefix: &str) -> O
 fn evaluate_verified_attestation(
     file: &EinmoFile,
     expected_prefix: Option<&str>,
+    expected_suite: Option<crate::SignatureSuite>,
     classifier: &crate::census::SignerClassifier,
 ) -> AttestationPolicyResult {
     let verified_signers: Vec<String> = file
@@ -893,10 +894,15 @@ fn evaluate_verified_attestation(
         .filter(|pubkey| crate::signature::is_computer_key(pubkey))
         .cloned()
         .collect::<Vec<_>>();
+    // The reviewer's attestation: a `stage:verified` stamp from the named
+    // key and, when a suite is required, under that suite. A stamp under
+    // another suite is not the reviewer's attestation, whoever's key it is.
     let expected_reviewer_match = expected_prefix.map(|prefix| {
-        verified_signers
-            .iter()
-            .any(|pubkey| pubkey.starts_with(prefix))
+        file.stamps().entries().iter().any(|stamp| {
+            stamp.key() == Stage::Verified.stamp_key()
+                && stamp.pubkey_hex().starts_with(prefix)
+                && expected_suite.is_none_or(|suite| stamp.suite() == suite)
+        })
     });
     let mut public_key_offenders = verified_signers
         .iter()
@@ -1419,8 +1425,12 @@ impl EinmoTestRunner {
             let Ok(file) = EinmoFile::from_file(&path) else {
                 continue; // SignatureInvalid is reported by the stage-pair check
             };
-            let policy =
-                evaluate_verified_attestation(&file, expected_prefix.as_deref(), &classifier);
+            let policy = evaluate_verified_attestation(
+                &file,
+                expected_prefix.as_deref(),
+                self.config.reviewer_suite(),
+                &classifier,
+            );
             let mut artifact_problems = Vec::new();
             if policy.verified_signers.is_empty() {
                 artifact_problems.push(Problem::MissingVerifiedAttestation { path: rel.clone() });
@@ -1441,7 +1451,16 @@ impl EinmoTestRunner {
             if let (Some(false), Some(prefix)) =
                 (policy.expected_reviewer_match, expected_prefix.as_ref())
             {
-                let mut found = policy.verified_signers.clone();
+                // A post-quantum key is 3968 hex characters: name each key
+                // found by its first 64, which is all of a version-1 key.
+                let mut found: Vec<String> = policy
+                    .verified_signers
+                    .iter()
+                    .map(|key| match key.get(..64) {
+                        Some(head) if key.len() > 64 => format!("{head}…"),
+                        _ => key.clone(),
+                    })
+                    .collect();
                 found.sort();
                 found.dedup();
                 artifact_problems.push(Problem::MissingExpectedReviewer {

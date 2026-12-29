@@ -1738,3 +1738,79 @@ fn naming_the_reviewers_post_quantum_key_makes_the_gate_require_it() {
     let gate = suite.run(&["verify", ".", "--level", "verified"]);
     assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
 }
+
+/// `[signing] reviewer_suite` makes the suite part of the requirement: a
+/// version-1 attestation no longer counts, even from the very key that is
+/// named. (Without it, a version-1 key that shared the named prefix would
+/// satisfy a requirement meant for the post-quantum key.)
+#[test]
+fn reviewer_suite_refuses_an_attestation_under_another_suite() {
+    let reviewer = "a long phrase only the reviewer knows";
+    let suite = checked_by("the checker's passphrase");
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        reviewer,
+    ]);
+    let census = suite.ok(&["census", ".", "--json"]);
+    let legacy_key = census
+        .out
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .flat_map(|value| find_pubkeys(&value))
+        .next_back()
+        .unwrap();
+    let config = |key: &str| {
+        std::fs::write(
+            suite.path().join("einmo.toml"),
+            format!(
+                "[signing]\nreviewer_key_prefix = \"{key}\"\nreviewer_suite = \"{PQ_SUITE}\"\n"
+            ),
+        )
+        .unwrap();
+    };
+
+    // The named key did sign — under version 1. That is not enough.
+    config(&legacy_key);
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("under the required suite"),
+        "{}",
+        gate.err
+    );
+
+    // Restamped, and named by the post-quantum key: it passes.
+    let ran = suite.ok(&[
+        "restamp",
+        ".",
+        "verified",
+        "--passphrase",
+        reviewer,
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
+    config(&report["pubkey"].as_str().unwrap()[..64]);
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
+}
+
+/// A suite einmo does not know, named in `einmo.toml`, is an error — not a
+/// requirement silently dropped.
+#[test]
+fn an_unknown_reviewer_suite_is_a_configuration_error() {
+    let suite = Suite::at_output();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        "[signing]\nreviewer_suite = \"mldsa87-v9\"\n",
+    )
+    .unwrap();
+    let ran = suite.run(&["verify", ".", "--level", "output", "--command", "cat"]);
+    assert_ne!(ran.code, 0, "{}", ran.out);
+    assert!(ran.err.contains("reviewer_suite"), "{}", ran.err);
+    assert!(ran.err.contains("unknown signature suite"), "{}", ran.err);
+}

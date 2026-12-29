@@ -535,6 +535,18 @@ only on artifacts that carry their post-quantum attestation: one with only
 the version-1 stamp fails as `missing-expected-reviewer` until it is
 restamped.
 
+To make the suite itself part of the requirement, add `reviewer_suite`:
+
+```toml
+[signing]
+reviewer_key_prefix = "<prefix of the reviewer's post-quantum key>"
+reviewer_suite = "mldsa65-ed25519-sha512-argon2id-v1"
+```
+
+With it set, only a `stage:verified` stamp under that suite counts as the
+reviewer's; a version-1 stamp does not, whatever key it is from. A suite
+name einmo does not know is a configuration error.
+
 What it does **not** do yet: no gate requires a post-quantum stamp unless
 the reviewer is named that way, new promotions still make version-1
 stamps, and the version-1 stamps beside it
