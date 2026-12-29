@@ -364,6 +364,10 @@ pub struct StampResponse {
     pub timestamp: String,
     /// What the stamp says made it.
     pub produced_by: String,
+    /// The signature suite the stamp was made under (`EIMP-91` prototype).
+    pub suite: String,
+    /// Whether that suite is post-quantum.
+    pub post_quantum: bool,
 }
 
 impl From<crate::review::Provenance> for ProvenanceResponse {
@@ -382,6 +386,8 @@ impl From<crate::review::Provenance> for ProvenanceResponse {
                     computer_key: s.computer_key,
                     timestamp: s.timestamp,
                     produced_by: s.produced_by,
+                    suite: s.suite,
+                    post_quantum: s.post_quantum,
                 })
                 .collect(),
         }
@@ -1720,6 +1726,8 @@ mod tests {
         for stamp in &p.stamps {
             assert_eq!(stamp.pubkey.len(), 64);
             assert!(!stamp.timestamp.is_empty());
+            assert_eq!(stamp.suite, "ed25519-argon2id-v1");
+            assert!(!stamp.post_quantum);
         }
         // `generate_and_accept` signs with the test's own passphrase or the
         // computer key; either way the flag agrees with the key itself.

@@ -272,7 +272,8 @@ function provenanceText(p, stage) {
   for (const s of p.stamps.filter(s => s.key.startsWith('stage:'))) {
     const who = s.computer_key ? 'the computer key (anyone can sign with it)' : `key ${s.pubkey.slice(0, 8)}…`;
     const here = s.key === `stage:${stage}` ? '  <- this stage' : '';
-    lines.push(`${visible(s.key)}: ${who}, ${visible(s.timestamp)}${here}`);
+    const pq = s.post_quantum ? ', post-quantum' : '';
+    lines.push(`${visible(s.key)}: ${who}${pq}, ${visible(s.timestamp)}${here}`);
   }
   return lines.join('\n') + '\n' + '─'.repeat(24) + '\n';
 }

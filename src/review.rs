@@ -153,6 +153,10 @@ pub struct StampSummary {
     pub timestamp: String,
     /// What the stamp says made it. The stamp's own claim.
     pub produced_by: String,
+    /// The signature suite the stamp was made under (`EIMP-91` prototype).
+    pub suite: String,
+    /// Whether that suite is post-quantum.
+    pub post_quantum: bool,
 }
 
 impl Provenance {
@@ -173,6 +177,8 @@ impl Provenance {
                     computer_key: crate::signature::is_computer_key(stamp.pubkey_hex()),
                     timestamp: stamp.timestamp().to_string(),
                     produced_by: stamp.produced_by().to_string(),
+                    suite: stamp.suite().identifier().to_string(),
+                    post_quantum: stamp.suite().is_post_quantum(),
                 })
                 .collect(),
         }
