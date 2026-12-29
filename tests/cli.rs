@@ -1870,3 +1870,52 @@ fn promote_with_post_quantum_makes_both_stamps() {
         again.out
     );
 }
+
+/// `[signing] also_stamp_suite` makes every promotion add the second
+/// stamp without being asked each time; naming the suite promotions
+/// already use, or one einmo does not know, is a configuration error.
+#[test]
+fn also_stamp_suite_makes_every_promotion_add_the_post_quantum_stamp() {
+    let suite = Suite::at_output();
+    let toml = suite.path().join("einmo.toml");
+    std::fs::write(
+        &toml,
+        format!("[signing]\nalso_stamp_suite = \"{PQ_SUITE}\"\n"),
+    )
+    .unwrap();
+    let ran = suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "the checker's passphrase",
+    ]);
+    assert!(
+        ran.out
+            .contains("post-quantum stamp added to 2 artifact(s) at checked"),
+        "{}",
+        ran.out
+    );
+    let shown = suite.ok(&["show", "checked/a.txt.einmo"]);
+    assert!(
+        shown.out.contains(&format!("suite={PQ_SUITE}")),
+        "{}",
+        shown.out
+    );
+
+    for (value, expected) in [
+        ("ed25519-argon2id-v1", "already stamps"),
+        ("mldsa87-v9", "unknown signature suite"),
+    ] {
+        std::fs::write(
+            &toml,
+            format!("[signing]\nalso_stamp_suite = \"{value}\"\n"),
+        )
+        .unwrap();
+        let ran = suite.run(&["verify", ".", "--level", "checked"]);
+        assert_ne!(ran.code, 0, "{value}: {}", ran.out);
+        assert!(ran.err.contains(expected), "{value}: {}", ran.err);
+    }
+}

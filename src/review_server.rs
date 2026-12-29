@@ -2392,6 +2392,65 @@ mod tests {
         );
     }
 
+    /// (`EIMP-91` prototype.) With `[signing] also_stamp_suite` set, a
+    /// promotion made through a review session carries the post-quantum
+    /// stamp too, and the response says so.
+    #[tokio::test]
+    async fn a_session_promotion_adds_the_post_quantum_stamp_when_configured() {
+        let tmp = seeded_suite();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            "[signing]\nalso_stamp_suite = \"mldsa65-ed25519-sha512-argon2id-v1\"\n",
+        )
+        .unwrap();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+
+        let req = Request::put(format!("/einmo/{session}/cases/a.foo/decision"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({"kind": "promote", "to": "checked"}))
+                    .unwrap(),
+            ))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap();
+        let req = Request::post(format!("/einmo/{session}/execute"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({"confirm": "PROMOTE"})).unwrap(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let report: ExecuteResponse = body_json(resp).await;
+        assert_eq!(report.executed.len(), 1);
+        assert!(
+            report.executed[0]
+                .detail
+                .contains("with a post-quantum stamp"),
+            "{}",
+            report.executed[0].detail
+        );
+
+        let file =
+            crate::EinmoFile::from_file(&tmp.path().join("checked").join("a.foo.einmo")).unwrap();
+        let checked: Vec<_> = file
+            .stamps()
+            .entries()
+            .iter()
+            .filter(|stamp| stamp.key() == "stage:checked")
+            .map(|stamp| stamp.suite())
+            .collect();
+        assert_eq!(
+            checked,
+            [
+                crate::SignatureSuite::Ed25519Argon2idV1,
+                crate::SignatureSuite::MlDsa65Ed25519Argon2idV1
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn invalid_stage_400s() {
         let tmp = seeded_suite();

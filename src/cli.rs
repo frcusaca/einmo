@@ -793,7 +793,7 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     // to: restamp adds the post-quantum stamp beside the one just made
     // (and beside any this key made there before; it only ever repeats
     // what the key already attested).
-    let restamped = if args.post_quantum {
+    let restamped = if args.post_quantum || config.also_stamp_suite().is_some() {
         Some(suite.restamp(to, &key, args.filter.as_deref(), ids.as_deref())?)
     } else {
         None

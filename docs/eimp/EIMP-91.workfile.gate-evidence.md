@@ -395,8 +395,20 @@ between them is evidence of conformance, not of side-channel safety.
 17. **`einmo promote … --post-quantum`**: promote, then restamp the same
     selection at the destination with the same key — both stamps from one
     passphrase entry. The version-1 stamp is still made; a promotion that
-    makes only the composite stamp is not built (the review server's
-    promotions do not have the flag either).
+    makes only the composite stamp is not built.
+18. **`[signing] also_stamp_suite`** (opt-in;
+    `TestConfig::with_also_stamp_suite`): every promotion in the suite,
+    from the command line or a review session, also adds the signer's
+    stamp under the named suite. In a review session the promotion stands
+    even if the second stamp cannot be made, and the result line says
+    which happened. Naming the suite promotions already use, or an unknown
+    one, is a configuration error. Tests:
+    `also_stamp_suite_makes_every_promotion_add_the_post_quantum_stamp`
+    (`tests/cli.rs`),
+    `a_session_promotion_adds_the_post_quantum_stamp_when_configured`
+    (`src/review_server.rs`). Library callers of `EinmoSuite::promote`
+    are not covered: the suite type has no configuration, so they call
+    `EinmoSuite::restamp` themselves.
 
 **Checked in a browser (2026-12-29).** Headless Chromium against
 `einmo-review-server --tcp` on a scratch suite whose baseline was promoted
@@ -414,7 +426,7 @@ was not compared with the RFC's own appendix.
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Added "The prototype branch": what steps 1 to 3 contain and
-the seventeen choices made in them.
+the eighteen choices made in them.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

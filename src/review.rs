@@ -1233,6 +1233,14 @@ impl EinmoReview {
             self.config
                 .refuse_reviewer_key_below_verified(to, key.passphrase())?;
             let keypair = StageKeypair::derive(key.passphrase());
+            // (`EIMP-91` prototype.) The same passphrase's key under the
+            // second suite, derived once per group, when the suite's
+            // configuration asks every promotion to stamp under it too.
+            let also = self.config.also_stamp_suite().map(|_| {
+                let composite = crate::composite::CompositeKeypair::derive(key.passphrase());
+                let hex = hex::encode(composite.public_key());
+                (composite, hex)
+            });
 
             if to == Stage::Verified {
                 let is_computer_key = crate::signature::is_computer_key(&keypair.pubkey_hex());
@@ -1263,7 +1271,7 @@ impl EinmoReview {
                 let case = EinmoCase::new(id.clone(), &directory);
                 match case.promote(from, to, &keypair) {
                     Ok(outcome) => {
-                        let (detail, non_human) = match outcome {
+                        let (mut detail, non_human) = match outcome {
                             PromoteOutcome::Promoted { non_human, .. } => {
                                 (format!("promoted {from} to {to}"), non_human)
                             }
@@ -1276,6 +1284,20 @@ impl EinmoReview {
                                 non_human,
                             ),
                         };
+                        if let Some((composite, hex)) = &also {
+                            // The promotion stands either way; say plainly
+                            // whether the second stamp was made.
+                            match case.restamp(to, &keypair.pubkey_hex(), composite, hex) {
+                                Ok(_) => detail.push_str(", with a post-quantum stamp"),
+                                Err(why) => {
+                                    use std::fmt::Write as _;
+                                    let _ = write!(
+                                        detail,
+                                        ", but the post-quantum stamp was NOT made: {why}"
+                                    );
+                                }
+                            }
+                        }
                         report.executed.push(Executed {
                             id,
                             detail,

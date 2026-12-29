@@ -224,6 +224,9 @@ pub struct TestConfig {
     /// The suite the reviewer's attestation must be under. See
     /// [`TestConfig::with_reviewer_suite`].
     reviewer_suite: Option<crate::SignatureSuite>,
+    /// A second suite every promotion also stamps under. See
+    /// [`TestConfig::with_also_stamp_suite`].
+    also_stamp_suite: Option<crate::SignatureSuite>,
     /// Hex prefixes of the keys allowed to vouch at the checked stage. See
     /// [`TestConfig::with_required_checker_keys`].
     checker_key_prefixes: Vec<String>,
@@ -299,6 +302,11 @@ impl TestConfig {
             reviewer_suite: toml
                 .signing
                 .reviewer_suite
+                .as_deref()
+                .and_then(|name| crate::SignatureSuite::from_identifier(name).ok()),
+            also_stamp_suite: toml
+                .signing
+                .also_stamp_suite
                 .as_deref()
                 .and_then(|name| crate::SignatureSuite::from_identifier(name).ok()),
             checker_key_prefixes: toml
@@ -600,6 +608,23 @@ impl TestConfig {
     pub fn with_reviewer_suite(mut self, suite: crate::SignatureSuite) -> Self {
         self.reviewer_suite = Some(suite);
         self
+    }
+
+    /// (`EIMP-91` prototype.) Make every promotion in this suite — from
+    /// the command line or a review session — also add the signer's stamp
+    /// under `suite`, beside the version-1 stamp
+    /// (`[signing] also_stamp_suite` in `einmo.toml`).
+    #[must_use]
+    pub fn with_also_stamp_suite(mut self, suite: crate::SignatureSuite) -> Self {
+        self.also_stamp_suite = Some(suite);
+        self
+    }
+
+    /// The second suite promotions also stamp under, if any. See
+    /// [`with_also_stamp_suite`](Self::with_also_stamp_suite).
+    #[must_use]
+    pub fn also_stamp_suite(&self) -> Option<crate::SignatureSuite> {
+        self.also_stamp_suite
     }
 
     /// The suite the reviewer's attestation must be under, if one is
@@ -1164,6 +1189,8 @@ pub struct SigningConfig {
     pub section_signer_prefix: Option<String>,
     /// Identifier of the suite the reviewer's attestation must be under.
     pub reviewer_suite: Option<String>,
+    /// Identifier of a second suite every promotion also stamps under.
+    pub also_stamp_suite: Option<String>,
     /// Hex prefixes of the keys allowed to vouch at the checked stage.
     pub checker_key_prefixes: Option<Vec<String>>,
     /// `[signing] verified_source`: `Some(true)` for `"interactive"` (and for
@@ -1298,6 +1325,11 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 .reviewer_suite
                 .clone()
                 .or(crate_wide.signing.reviewer_suite),
+            also_stamp_suite: per_suite
+                .signing
+                .also_stamp_suite
+                .clone()
+                .or(crate_wide.signing.also_stamp_suite),
             // A suite may name its own checkers, but an empty list does not
             // switch off a requirement set above it.
             checker_key_prefixes: match (
@@ -1411,6 +1443,7 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                 "collation",
                 "section_signer_prefix",
                 "reviewer_suite",
+                "also_stamp_suite",
                 "checker_key_prefixes",
                 "verified_source",
             ],
@@ -1510,6 +1543,17 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
             // ignored, it would leave the gate accepting every suite.
             crate::SignatureSuite::from_identifier(name)
                 .map_err(|e| EinmoError::Config(format!("[signing] reviewer_suite: {e}")))?;
+        }
+        config.signing.also_stamp_suite = text("also_stamp_suite")?;
+        if let Some(name) = &config.signing.also_stamp_suite {
+            let suite = crate::SignatureSuite::from_identifier(name)
+                .map_err(|e| EinmoError::Config(format!("[signing] also_stamp_suite: {e}")))?;
+            if suite == crate::SignatureSuite::current() {
+                return Err(EinmoError::Config(format!(
+                    "[signing] also_stamp_suite = {name:?}: every promotion already stamps \
+                     under that suite. Name a second one, or remove the setting"
+                )));
+            }
         }
         config.signing.stored_passphrases = [
             &config.signing.generated,

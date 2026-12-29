@@ -518,7 +518,14 @@ public key and a digest of every byte before it — so changing any of
 those, the stage name included, breaks it.
 
 `einmo promote … --post-quantum` does both at once: it promotes, then adds
-the post-quantum stamp from the same passphrase entry.
+the post-quantum stamp from the same passphrase entry. To have every
+promotion in a suite do so — from the command line and from a review
+session (the browser page or the vim client) — set it once:
+
+```toml
+[signing]
+also_stamp_suite = "mldsa65-ed25519-sha512-argon2id-v1"
+```
 
 - Nothing is removed or rewritten: the file as it was is a prefix of the
   file as it is.
