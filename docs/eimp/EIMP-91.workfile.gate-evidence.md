@@ -362,6 +362,16 @@ Further choices made in step 3:
 13. **The verified gate is unchanged**: it passes on the reviewer's
     version-1 stamp and neither requires nor objects to the composite one.
 
+**Cross-check against a second implementation (2026-12-29).**
+`scripts/eimp91_crosscheck` (a crate outside the workspace) runs `fips204`
+0.5.2 beside RustCrypto's `ml-dsa` 0.1.3 on the vector. Result: both
+derive the published ML-DSA-65 public key from the published seed; the
+published ML-DSA half verifies under both, with the empty and the 71-byte
+context, and is rejected by both under another ML-DSA context; and the two
+libraries' deterministic signatures of the same message representative are
+byte-identical. Neither library claims an independent audit; agreement
+between them is evidence of conformance, not of side-channel safety.
+
 Not done yet on the branch: promotion that makes claim stamps directly; a
 gate rule requiring a post-quantum stamp; suite statuses with dates
 (`EIMP-91` §S.6); the suite in the review page and vim client. The vector
