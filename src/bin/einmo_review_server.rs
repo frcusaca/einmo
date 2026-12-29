@@ -153,6 +153,11 @@ struct ListArgs {
     /// --differing` uses.
     #[arg(long)]
     differing: bool,
+    /// Every case, in a random order drawn afresh each time
+    /// (`ReviewMode::Random`). A worklist always read from the top gives
+    /// its first cases the most attention; this spreads it.
+    #[arg(long, conflicts_with = "differing")]
+    random: bool,
     /// Emit machine-readable JSON (one object per line).
     #[arg(long)]
     json: bool,
@@ -496,6 +501,8 @@ fn list_opts(args: &ListArgs) -> ReviewOpts {
     ReviewOpts {
         mode: if args.differing {
             ReviewMode::NewOrBroken
+        } else if args.random {
+            ReviewMode::Random
         } else {
             ReviewMode::Full
         },
@@ -1262,6 +1269,7 @@ mod tests {
             },
             filter: Some("a.foo".to_string()),
             differing: true,
+            random: false,
             json: false,
         };
         let opts = list_opts(&args);
@@ -1278,9 +1286,31 @@ mod tests {
             },
             filter: None,
             differing: false,
+            random: false,
             json: false,
         };
         assert_eq!(list_opts(&args).mode, ReviewMode::Full);
+    }
+
+    #[test]
+    fn list_random_selects_the_random_order_and_excludes_differing() {
+        let parsed = Cli::try_parse_from(["einmo-review-server", "list", "/tmp/s", "--random"])
+            .expect("--random parses");
+        let Command::List(args) = parsed.command else {
+            panic!("list");
+        };
+        assert_eq!(list_opts(&args).mode, ReviewMode::Random);
+        assert!(
+            Cli::try_parse_from([
+                "einmo-review-server",
+                "list",
+                "/tmp/s",
+                "--random",
+                "--differing"
+            ])
+            .is_err(),
+            "one order or one selection, not both"
+        );
     }
 
     // --- confirm_gate / plan_needs_verified_key (pure) ---
@@ -1534,6 +1564,7 @@ mod tests {
                 session: session_args(tmp.path(), session),
                 filter: None,
                 differing: false,
+                random: false,
                 json: false,
             })
             .is_ok()
