@@ -1692,3 +1692,49 @@ fn restamp_refuses_the_generation_stage() {
     assert_eq!(ran.code, 1);
     assert!(ran.err.contains("work file"), "{}", ran.err);
 }
+
+/// The upgrade, enforced. Name the reviewer by their post-quantum key and
+/// the verified gate fails on an artifact that carries only their
+/// version-1 attestation, and passes once they have restamped it.
+#[test]
+fn naming_the_reviewers_post_quantum_key_makes_the_gate_require_it() {
+    let reviewer = "a long phrase only the reviewer knows";
+    let suite = checked_by("the checker's passphrase");
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        reviewer,
+    ]);
+    // Restamp one case, to learn the reviewer's post-quantum key.
+    let ran = suite.ok(&[
+        "restamp",
+        ".",
+        "verified",
+        "a.txt",
+        "--passphrase",
+        reviewer,
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
+    let key = report["pubkey"].as_str().unwrap();
+    assert_eq!(key.len(), 3968);
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        format!("[signing]\nreviewer_key_prefix = \"{}\"\n", &key[..64]),
+    )
+    .unwrap();
+
+    // b.txt has only the version-1 attestation.
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(gate.err.contains("b.txt"), "{}", gate.err);
+    assert!(!gate.err.contains("a.txt"), "{}", gate.err);
+
+    suite.ok(&["restamp", ".", "verified", "--passphrase", reviewer]);
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
+}

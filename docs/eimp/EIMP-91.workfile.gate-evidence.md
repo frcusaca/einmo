@@ -359,8 +359,22 @@ Further choices made in step 3:
 12. **`restamp` at `verified` shows no preview of what will be signed**,
     unlike `promote checked to verified`: which artifacts are the caller's
     is not known until the passphrase is. It prints the list afterwards.
-13. **The verified gate is unchanged**: it passes on the reviewer's
-    version-1 stamp and neither requires nor objects to the composite one.
+13. **The verified gate's code is unchanged.** It passes on a
+    `stage:verified` stamp from the key `reviewer_key_prefix` names,
+    under either suite.
+14. **Requiring the post-quantum attestation needs no new setting**: name
+    the reviewer by a prefix of their composite key, and an artifact with
+    only the version-1 attestation fails (`missing-expected-reviewer`)
+    until restamped (`tests/cli.rs`,
+    `naming_the_reviewers_post_quantum_key_makes_the_gate_require_it`).
+    The gate matches the prefix against the key's hex and does not check
+    which suite the matching stamp is under; a version-1 key ground to
+    share the prefix would match, exactly as a ground key matches a
+    version-1 prefix today (the minimum prefix length is the defence in
+    both cases). A per-suite reviewer setting (`EIMP-91` §S.3) would close
+    that; it is not built.
+15. **The review server reports `suite` and `post_quantum` per stamp**;
+    the page and vim client append ", post-quantum" to such a stamp.
 
 **Cross-check against a second implementation (2026-12-29).**
 `scripts/eimp91_crosscheck` (a crate outside the workspace) runs `fips204`
@@ -373,8 +387,7 @@ byte-identical. Neither library claims an independent audit; agreement
 between them is evidence of conformance, not of side-channel safety.
 
 Not done yet on the branch: promotion that makes claim stamps directly; a
-gate rule requiring a post-quantum stamp; suite statuses with dates
-(`EIMP-91` §S.6); the suite in the review page and vim client. The vector
+per-suite reviewer setting; suite statuses with dates (`EIMP-91` §S.6). The vector
 was not compared with the RFC's own appendix.
 
 ## Last Updated
@@ -382,7 +395,7 @@ was not compared with the RFC's own appendix.
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: Added "The prototype branch": what steps 1 to 3 contain and
-the thirteen choices made in them.
+the fifteen choices made in them.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

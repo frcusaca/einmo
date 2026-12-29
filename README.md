@@ -527,8 +527,17 @@ those, the stage name included, breaks it.
   stamps per suite and says which suites are post-quantum.
 - Each such stamp adds about 9 kB to the artifact.
 
-What it does **not** do yet: no gate requires a post-quantum stamp, new
-promotions still make version-1 stamps, and the version-1 stamps beside it
+**Requiring it.** A reviewer is named by a prefix of their key, and the
+post-quantum key is a different key. Set `reviewer_key_prefix` to a prefix
+of the reviewer's post-quantum key (`einmo restamp … --json` prints it as
+`pubkey`; `einmo census --json` lists it) and the verified gate passes
+only on artifacts that carry their post-quantum attestation: one with only
+the version-1 stamp fails as `missing-expected-reviewer` until it is
+restamped.
+
+What it does **not** do yet: no gate requires a post-quantum stamp unless
+the reviewer is named that way, new promotions still make version-1
+stamps, and the version-1 stamps beside it
 are as forgeable as before by anyone who can break Ed25519. The choices
 made in the prototype are listed for review in
 `docs/eimp/EIMP-91.workfile.gate-evidence.md`.
