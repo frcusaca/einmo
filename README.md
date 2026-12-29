@@ -488,6 +488,51 @@ newer one signed. Only the header's number is read to decide this; a damaged
 artifact, or one claiming an older or unparseable version, is reported as
 before.
 
+### Prototype: a post-quantum stamp (`einmo restamp`)
+
+> **This exists only on the branch `eimp-91-stamp-format-prototype`.** It
+> implements part of `EIMP-91`, a draft the maintainer has not accepted.
+> The stamp format may still change. An einmo without this prototype
+> refuses a file that carries the new stamp, so do not use it on a suite
+> you share.
+
+A version-1 stamp is an Ed25519 signature over the bytes before it. It is
+not post-quantum, and it does not sign its own name: a `stage:checked`
+stamp re-labelled `stage:verified` still verifies.
+
+`einmo restamp <suite> <stage>` adds, beside each stamp your passphrase
+already made at that stage, a second stamp of the same stage from the same
+passphrase:
+
+```bash
+einmo restamp my_suite checked --interactive
+einmo restamp my_suite verified --interactive   # the reviewer, as always
+```
+
+The new stamp is made under the suite
+`mldsa65-ed25519-sha512-argon2id-v1`: ML-DSA-65 (FIPS 204) together with
+Ed25519, combined as RFC 10073 specifies (`id-MLDSA65-Ed25519-SHA512`).
+It verifies only if both signatures do. What it signs is its own claim —
+the suite, the stage name, the time, the producing einmo, the signer's
+public key and a digest of every byte before it — so changing any of
+those, the stage name included, breaks it.
+
+- Nothing is removed or rewritten: the file as it was is a prefix of the
+  file as it is.
+- You may re-attest only what you attested. Artifacts with no stamp of
+  that stage from your passphrase's key are left alone and listed.
+- Running it again adds nothing.
+- The empty passphrase is the computer key under this suite too.
+- `einmo show` prints `suite=…` on such a stamp, and `einmo census` counts
+  stamps per suite and says which suites are post-quantum.
+- Each such stamp adds about 9 kB to the artifact.
+
+What it does **not** do yet: no gate requires a post-quantum stamp, new
+promotions still make version-1 stamps, and the version-1 stamps beside it
+are as forgeable as before by anyone who can break Ed25519. The choices
+made in the prototype are listed for review in
+`docs/eimp/EIMP-91.workfile.gate-evidence.md`.
+
 ### Sealing the verified stage (post-quantum)
 
 Every per-artifact stamp is an Ed25519 signature, which a sufficiently
@@ -2372,6 +2417,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "Prototype: a post-quantum stamp (`einmo restamp`)" —
+on the `eimp-91-stamp-format-prototype` branch only; `EIMP-91` remains a
+draft.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

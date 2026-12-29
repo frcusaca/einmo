@@ -54,6 +54,20 @@ enum Command {
     /// moment a behavior change is consciously accepted as the new baseline,
     /// and nothing more.
     Promote(PromoteArgs),
+    /// PROTOTYPE (`EIMP-91`, a draft the maintainer has not accepted): add a
+    /// post-quantum stamp beside each stamp your passphrase already made at
+    /// a stage.
+    ///
+    /// For every artifact at the stage that carries a stamp of that stage
+    /// from your passphrase's key, appends a second stamp of the same stage
+    /// from the same passphrase's post-quantum key (ML-DSA-65 with
+    /// Ed25519). The new stamp signs its own stage name, time and producer
+    /// along with everything before it, so it cannot be re-labelled as
+    /// another stage. Nothing is removed or rewritten; artifacts someone
+    /// else signed are left alone and listed; running it twice changes
+    /// nothing. The stamp format may still change, and an einmo without
+    /// this prototype refuses a file that carries such a stamp.
+    Restamp(RestampArgs),
     /// Move files from a stage into flagged/ (advisory line, no stamp).
     Flag(FlagArgs),
     /// Retract (demote) artifacts from a stage, cascading forward through
@@ -125,6 +139,35 @@ struct PromoteArgs {
     #[arg(long)]
     interactive: bool,
     /// Override the directory-walk depth limit (tier 1).
+    #[arg(long)]
+    walk_depth_limit: Option<usize>,
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
+struct RestampArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The stage to re-attest (`output`, `checked`, or `verified`).
+    stage: String,
+    /// Specific `.einmo` files. Use `-` to read paths from stdin.
+    #[arg(num_args = 0..)]
+    files: Vec<PathBuf>,
+    /// Restrict to inputs matching this glob.
+    #[arg(long)]
+    filter: Option<String>,
+    /// Explicit passphrase. Empty string = the computer key.
+    #[arg(long)]
+    passphrase: Option<String>,
+    /// Read one passphrase line from stdin.
+    #[arg(long)]
+    stdin_passphrase: bool,
+    /// Force the interactive prompt.
+    #[arg(long)]
+    interactive: bool,
+    /// Override the directory-walk depth limit.
     #[arg(long)]
     walk_depth_limit: Option<usize>,
     /// Emit machine-readable JSON.
@@ -430,6 +473,7 @@ pub fn cli_main(args: Vec<OsString>) -> ExitCode {
 fn dispatch(command: Command) -> Result<ExitCode> {
     match command {
         Command::Promote(a) => cmd_promote(a),
+        Command::Restamp(a) => cmd_restamp(a),
         Command::Flag(a) => cmd_flag(a),
         Command::Retract(a) => cmd_retract(a),
         Command::Compare(a) => cmd_compare(a),
@@ -718,7 +762,14 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
         eprint!("{}", attestation_preview(&work_dir, from, &preview));
         shown = Some(previewed_bytes(&config, from, to, &preview));
     }
-    let key = resolve_promotion_key(to, &args, &config, stdin_passphrase)?;
+    let key = resolve_promotion_key(
+        to,
+        args.passphrase.as_deref(),
+        args.interactive,
+        &config,
+        stdin_passphrase,
+        true,
+    )?;
     if let Some(shown) = shown {
         // Typing a passphrase takes time. What is signed must be what was
         // listed before it was typed.
@@ -870,21 +921,30 @@ fn attestation_preview(
 
 /// Resolve the destination stage's key (only `* to verified` truly needs one;
 /// the `output to checked`/config defaults resolve without a prompt).
+/// The key a command signs `to` with, by the documented cascade.
+/// `new_attestation` is true for a promotion and false for `restamp`,
+/// which adds no new attestation: it may only repeat one the key already
+/// made, so the rule that keeps the reviewer's key out of the lower stages
+/// has nothing to refuse.
 fn resolve_promotion_key(
     to: Stage,
-    args: &PromoteArgs,
+    cli_passphrase: Option<&str>,
+    interactive: bool,
     config: &TestConfig,
     stdin_line: Option<String>,
+    new_attestation: bool,
 ) -> Result<KeySource> {
     let env_pass = std::env::var("EINMO_PASSPHRASE").ok();
     let inputs = KeyCascadeInputs {
-        cli_passphrase: args.passphrase.as_deref(),
+        cli_passphrase,
         stdin_passphrase: stdin_line.as_deref(),
-        interactive: args.interactive,
+        interactive,
         env_passphrase: env_pass.as_deref(),
     };
     let key = resolve_stage_key(to, &inputs, config, prompt_tty)?;
-    config.refuse_reviewer_key_below_verified(to, key.passphrase())?;
+    if new_attestation {
+        config.refuse_reviewer_key_below_verified(to, key.passphrase())?;
+    }
     warn_if_guessable(to, &key);
     if let Some(source) = untyped_verified_source(to, &inputs, config) {
         eprintln!(
@@ -929,6 +989,80 @@ fn warn_if_guessable(stage: Stage, key: &KeySource) {
     {
         eprintln!("einmo: warning: {warning}");
     }
+}
+
+fn cmd_restamp(args: RestampArgs) -> Result<ExitCode> {
+    let stage = Stage::parse(&args.stage)?;
+    let mut config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    if let Some(limit) = args.walk_depth_limit {
+        config = config.with_walk_depth_limit(limit);
+    }
+    // The passphrase line first, then any file names (as `promote`).
+    let stdin_passphrase = if args.stdin_passphrase {
+        Some(read_stdin_line()?)
+    } else {
+        None
+    };
+    let files = resolve_files(args.files)?;
+    let ids = files_ref_to_ids(&files, &config)?;
+    require_named_at(ids.as_deref(), stage, &config, "restamp")?;
+    note_live_review(&args.work_dir, "Restamping");
+    let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
+    let key = resolve_promotion_key(
+        stage,
+        args.passphrase.as_deref(),
+        args.interactive,
+        &config,
+        stdin_passphrase,
+        false,
+    )?;
+    let report = suite.restamp(stage, &key, args.filter.as_deref(), ids.as_deref())?;
+    let suite_name = crate::SignatureSuite::MlDsa65Ed25519Argon2idV1.identifier();
+    if args.json {
+        let paths = |paths: &[PathBuf]| -> Vec<String> {
+            paths.iter().map(|p| p.display().to_string()).collect()
+        };
+        println!(
+            "{}",
+            serde_json::json!({
+                "stage": stage.to_string(),
+                "suite": suite_name,
+                "pubkey": report.pubkey_hex,
+                "non_human": report.non_human,
+                "restamped": paths(&report.restamped),
+                "already": paths(&report.already),
+                "not_signed_by_this_key": paths(&report.not_signed_by_this_key),
+            })
+        );
+    } else {
+        println!(
+            "restamped {} artifact(s) at {stage} under {suite_name} (key {}…){}",
+            report.restamped.len(),
+            &report.pubkey_hex[..16],
+            if report.non_human {
+                " — the computer key: anyone can make this stamp"
+            } else {
+                ""
+            }
+        );
+        if !report.already.is_empty() {
+            println!(
+                "{} already carried this key's stamp under that suite",
+                report.already.len()
+            );
+        }
+        if !report.not_signed_by_this_key.is_empty() {
+            println!(
+                "{} left alone: this key has no {stage} stamp on them, and only whoever \
+                 signed them can re-attest:",
+                report.not_signed_by_this_key.len()
+            );
+            for path in &report.not_signed_by_this_key {
+                println!("  {}", visible_text(&path.display().to_string()));
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn cmd_flag(args: FlagArgs) -> Result<ExitCode> {
@@ -1539,8 +1673,14 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
         println!("sections: {}", meta.sections.join(", "));
         println!("stamps:");
         for stamp in file.stamps().entries() {
+            // A version-1 stamp names no suite and prints as it always
+            // has. Any other suite is named.
+            let suite = match stamp.suite() {
+                crate::SignatureSuite::Ed25519Argon2idV1 => String::new(),
+                other => format!(" suite={other}"),
+            };
             println!(
-                "  {} pubkey={}… {} [{}]{}",
+                "  {} pubkey={}… {} [{}]{suite}{}",
                 stamp.key(),
                 &stamp.pubkey_hex()[..stamp.pubkey_hex().len().min(8)],
                 stamp.timestamp(),
@@ -1887,9 +2027,16 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
         out.push_str("no stamps found\n");
     }
     for (suite, stamps) in &by_suite {
+        let post_quantum = crate::SignatureSuite::from_identifier(suite)
+            .is_ok_and(crate::SignatureSuite::is_post_quantum);
         let _ = writeln!(
             out,
-            "signature suite {suite}: {stamps} stamp(s), not post-quantum"
+            "signature suite {suite}: {stamps} stamp(s), {}",
+            if post_quantum {
+                "post-quantum"
+            } else {
+                "not post-quantum"
+            }
         );
     }
     match config.required_section_signer() {
@@ -3059,6 +3206,7 @@ mod tests {
                 }],
                 anonymous_only: 0,
                 stamps: 9,
+                stamps_by_suite: [(crate::LEGACY_SIGNATURE_SUITE, 9)].into(),
             }],
         };
         let text = census_text(&census, &config);

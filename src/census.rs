@@ -187,6 +187,8 @@ pub struct StageCensus {
     pub anonymous_only: usize,
     /// Every stamp on this stage's artifacts, in any role.
     pub stamps: usize,
+    /// Those stamps, by the signature suite each was made under.
+    pub stamps_by_suite: BTreeMap<&'static str, usize>,
 }
 
 /// The census of a whole suite. See [`stamp_census`].
@@ -203,15 +205,14 @@ impl StampCensus {
         self.stages.iter().map(|s| s.stamps).sum()
     }
 
-    /// Stamps per signature suite. Today there is exactly one suite, so this
-    /// has at most one entry; it is a map so that a report built on it does
-    /// not change shape when a second suite exists.
+    /// Stamps per signature suite, over every stage.
     #[must_use]
     pub fn stamps_by_suite(&self) -> BTreeMap<&'static str, usize> {
-        let total = self.total_stamps();
         let mut by_suite = BTreeMap::new();
-        if total > 0 {
-            by_suite.insert(LEGACY_SIGNATURE_SUITE, total);
+        for stage in &self.stages {
+            for (suite, count) in &stage.stamps_by_suite {
+                *by_suite.entry(*suite).or_insert(0) += count;
+            }
         }
         by_suite
     }
@@ -240,6 +241,7 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             signers: Vec::new(),
             anonymous_only: 0,
             stamps: 0,
+            stamps_by_suite: BTreeMap::new(),
         };
         let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
         for case in suite.cases() {
@@ -253,6 +255,12 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             };
             census.artifacts += 1;
             census.stamps += file.stamps().entries().len();
+            for stamp in file.stamps().entries() {
+                *census
+                    .stamps_by_suite
+                    .entry(stamp.suite().identifier())
+                    .or_insert(0) += 1;
+            }
             // One artifact counts once per distinct key, however many stamps
             // that key left on it.
             let mut keys: Vec<&str> = file

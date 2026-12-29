@@ -41,6 +41,24 @@ pub struct PromotionReport {
     pub promoted: Vec<Promoted>,
 }
 
+/// The result of re-attesting a stage under the post-quantum suite
+/// (`EIMP-91` §S.5, prototype). Paths are mirror-relative.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestampReport {
+    /// Artifacts that received a new stamp.
+    pub restamped: Vec<PathBuf>,
+    /// Artifacts that already carried this key's post-quantum stamp.
+    pub already: Vec<PathBuf>,
+    /// Artifacts with no stamp of this stage from this key: someone else
+    /// attested them, and only they can re-attest.
+    pub not_signed_by_this_key: Vec<PathBuf>,
+    /// Whether the key is the well-known empty-passphrase key.
+    pub non_human: bool,
+    /// The post-quantum public key the stamps were made under, hex
+    /// (3968 characters; like any einmo key it is named by a prefix).
+    pub pubkey_hex: String,
+}
+
 /// The result of flagging.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FlagReport {

@@ -381,19 +381,6 @@ impl Stamp {
         self.suite
     }
 
-    /// A short name for the signing key: the public key itself for the
-    /// legacy suite (64 hex characters), and the SHA-256 of the public key
-    /// for a suite whose keys are too long to quote.
-    #[must_use]
-    pub fn key_fingerprint(&self) -> String {
-        match self.suite {
-            crate::SignatureSuite::Ed25519Argon2idV1 => self.pubkey_hex.clone(),
-            crate::SignatureSuite::MlDsa65Ed25519Argon2idV1 => hex::decode(&self.pubkey_hex)
-                .map(|key| crate::composite::fingerprint(&key))
-                .unwrap_or_default(),
-        }
-    }
-
     /// Serialize to the canonical one-line JSON wire form (no trailing LF).
     fn to_json_line(&self) -> String {
         let wire = StampWire {
@@ -574,6 +561,24 @@ impl Stamps {
         self.entries
             .iter()
             .any(|s| s.key() == stage_key && s.pubkey_hex == pubkey_hex)
+    }
+
+    /// (`EIMP-91` prototype.) Whether a claim stamp for `stage_key` from
+    /// `pubkey_hex` is present.
+    #[must_use]
+    pub(crate) fn has_claim_stamp_from(&self, stage_key: &str, pubkey_hex: &str) -> bool {
+        self.entries.iter().any(|s| {
+            s.key() == stage_key && s.signs == StampRole::Claim && s.pubkey_hex == pubkey_hex
+        })
+    }
+
+    /// Whether a version-1 stage stamp for `stage_key` from `pubkey_hex`
+    /// is present.
+    #[must_use]
+    pub(crate) fn has_legacy_stage_stamp_from(&self, stage_key: &str, pubkey_hex: &str) -> bool {
+        self.entries.iter().any(|s| {
+            s.key() == stage_key && s.signs == StampRole::PriorBytes && s.pubkey_hex == pubkey_hex
+        })
     }
 
     /// Parse the STAMPS section: one JSON object per non-empty line.
@@ -1214,13 +1219,12 @@ mod tests {
             crate::SignatureSuite::MlDsa65Ed25519Argon2idV1
         );
         assert_eq!(
-            claim.key_fingerprint(),
-            crate::composite::CompositeKeypair::derive("a reviewer").public_key_fingerprint()
+            claim.pubkey_hex(),
+            crate::signature::composite_pubkey_hex("a reviewer")
         );
         for legacy in &stamps.entries()[..stamps.entries().len() - 1] {
             assert_eq!(legacy.suite(), crate::SignatureSuite::Ed25519Argon2idV1);
             assert!(!legacy.to_json_line().contains("suite"));
-            assert_eq!(legacy.key_fingerprint(), legacy.pubkey_hex());
         }
         // Round trip: what is written is what is read.
         let reread = Stamps::parse(&stamps.serialize()).unwrap();

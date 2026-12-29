@@ -291,8 +291,10 @@ Choices made, each the maintainer's to change (`EIMP-91` §S.9):
 4. **Deterministic ML-DSA signing** (FIPS 204's deterministic variant), so a
    stamp is reproducible as today's Ed25519 stamps are. FIPS 204's default
    is the hedged variant.
-5. **A key is named by the SHA-256 of its 1984 bytes** (64 hex characters),
-   for configuration and display.
+5. **A key is named as every einmo key is: by a prefix of its hex.** The
+   first 32 bytes of an ML-DSA public key are a random seed, so a prefix
+   is as distinguishing as a version-1 key's. (A SHA-256 fingerprint was
+   tried and dropped: it gave one key two names.)
 6. **Status on the branch:** the composite is `Accepted`, the legacy suite
    still `Current`. Making the composite `Current` is the format change.
 
@@ -329,7 +331,7 @@ Further choices made in step 2:
 9. **Certification stamps (`compiled`, `configured`) are unchanged** and
    remain Ed25519. They certify keys, not content.
 10. **A composite stamp's `pubkey` is the whole 1984-byte key in hex** (3968
-    characters) and its signature 4500 base64 characters: about 8.6 kB per
+    characters) and its signature 4500 base64 characters: about 9 kB per
     stamp line against 300 bytes today. `reviewer_key_prefix` matches a
     prefix of that hex; matching the SHA-256 fingerprint instead is open.
 
@@ -337,17 +339,40 @@ Gates updated so the new stamp cannot slip past them: the computer key and
 passphrases stored in `einmo.toml` are recognised under both suites, and
 the guard against a reviewer signing below `verified` checks both.
 
-Not done yet on the branch: a command that makes claim stamps (`restamp`,
-or promotion under the new suite); showing the suite in `show`, the census
-and the review page; a gate rule for "verified must be post-quantum". The
-vector was not compared with the RFC's own appendix.
+**Step 3 — `einmo restamp` (`EIMP-91` §S.5). The first command that
+writes the new stamp.**
+
+`einmo restamp <suite> <stage>` appends, to each artifact at the stage
+that carries a version-1 stamp of that stage from the passphrase's key, a
+claim stamp of the same stage from the same passphrase's composite key.
+`show` prints `suite=…`; the census counts stamps per suite. Run by hand
+in a scratch suite and covered by seven tests in `tests/cli.rs`
+(`restamp_*`, `a_restamped_*`, `restamping_*`), one of which performs the
+re-labelling attack against both kinds of stamp: the version-1 forgery
+verifies, the claim-stamp forgery is refused.
+
+Further choices made in step 3:
+
+11. **`restamp` does not apply the "reviewer's key may only sign at
+    verified" guard.** It adds no new attestation, only repeats one the
+    key already made at that stage.
+12. **`restamp` at `verified` shows no preview of what will be signed**,
+    unlike `promote checked to verified`: which artifacts are the caller's
+    is not known until the passphrase is. It prints the list afterwards.
+13. **The verified gate is unchanged**: it passes on the reviewer's
+    version-1 stamp and neither requires nor objects to the composite one.
+
+Not done yet on the branch: promotion that makes claim stamps directly; a
+gate rule requiring a post-quantum stamp; suite statuses with dates
+(`EIMP-91` §S.6); the suite in the review page and vim client. The vector
+was not compared with the RFC's own appendix.
 
 ## Last Updated
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)
-**Changes**: Added "The prototype branch": what steps 1 and 2 contain and
-the ten choices made in them.
+**Changes**: Added "The prototype branch": what steps 1 to 3 contain and
+the thirteen choices made in them.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)
