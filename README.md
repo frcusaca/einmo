@@ -610,6 +610,19 @@ It passes when **all** of the following hold:
    - `DIFF` — on cases that reference another case
    - `COMMENTS` — only if your suite is configured to require it
 
+   A section of one of these names that either stage holds and the other
+   lacks is a difference: a second output or a `DIFF` that the code no
+   longer produces fails the gate, whichever side still has it.
+
+   At `--level output` the gate also fails, whatever the comparison says,
+   if its own run of the code fell short — the suite's time limit stopped
+   it before every case, or a case was not generated (a crash marker from
+   an earlier run stood in the way). `generated/` then still holds an
+   earlier run's results for those cases; they may match the baseline
+   exactly and say nothing about the code as it is now. The gate prints
+   `output gate: FAILED: the code was not run for every case`, and
+   `--json` lists the reasons under `not_regenerated`.
+
 5. **Nothing is orphaned.** No file sits in `output/` whose `input/` file you
    deleted.
 
@@ -1461,7 +1474,8 @@ three flags (see Configuration Precedence below):
 2. If `rerun_catastrophes` is enabled, the crumb is overwritten and the test
    re-runs normally.
 3. If neither applies, the suite **fails** with a message naming the crumb
-   path and suggesting both flags.
+   path and suggesting both flags. The output gate (`einmo verify --level
+   output`) fails on it too, without comparing: the case was not run.
 
 ## Configuration Precedence
 
@@ -2331,8 +2345,11 @@ einmo verify dev_suite/ --stage checked                           # all files
 einmo verify --all dev_suite/ important_test.einmo                # just one
 
 # 5. Confirm the computer key signed everything (no personal key leaked in).
-#    5b846599 is the start of the well-known empty-passphrase public key:
-einmo confirm-signatures dev_suite/checked 5b846599 --require-all
+#    This is the well-known empty-passphrase public key. --require-all
+#    needs at least 32 characters of a key (a shorter prefix is one anyone
+#    could make a key to match), a path that exists, and artifacts in it:
+einmo confirm-signatures dev_suite/checked \
+  5b846599cda83acb9a67774f4d6970a396e0efb72cb508e544ef3c94c90e4853 --require-all
 
 # 6. Show a specific file's stamp chain to inspect provenance:
 einmo show dev_suite/checked/important_test.einmo
@@ -2414,6 +2431,13 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The gate's comparison counts a section only one stage holds;
+the output gate fails when its own run fell short (`not_regenerated`);
+`confirm-signatures --require-all` needs a 32-character key prefix, an
+existing path and at least one artifact (example updated).
 
 **Date**: 2026-12-29 (3)
 **Updated By**: Claude Code (Fable 5.2)

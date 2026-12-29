@@ -177,9 +177,17 @@ pub fn compare(
 /// existing is that `einmo test` and `einmo review` compare sections the
 /// SAME way.
 pub(crate) fn compare_sections(a: &EinmoFile, b: &EinmoFile, policy: MatchSections) -> Vec<String> {
-    // Required-section names are taken from A; a missing section in B counts as
-    // a difference too.
-    let required = required_sections(a, policy);
+    // Required-section names are taken from BOTH files: a section either one
+    // holds and the other lacks is a difference. (They were once taken from
+    // A alone, so an `OUTPUT[1]` or `DIFF` that only the later stage held —
+    // one the code no longer produces — was never compared, and every gate
+    // passed over it.)
+    let mut required = required_sections(a, policy);
+    for name in required_sections(b, policy) {
+        if !required.contains(&name) {
+            required.push(name);
+        }
+    }
     let mut diverged = Vec::new();
     for name in required {
         let body_a = a.section(&name).map(|s| s.body());
@@ -318,6 +326,38 @@ mod tests {
             Section::new("OUTPUT", output),
             Section::new("COMMENTS", comments),
         ]
+    }
+
+    /// A section only the later stage holds is a difference, in either
+    /// direction: a second output or a DIFF that the code no longer
+    /// produces must not pass a gate because the earlier stage lacks it.
+    #[test]
+    fn a_section_only_one_stage_holds_is_a_difference_in_both_directions() {
+        let (_tmp, config) = suite();
+        fs::create_dir_all(config.input_path()).unwrap();
+        fs::write(config.input_path().join("a.foo"), "{5;}").unwrap();
+        write_file(
+            &config.stage_dir(Stage::Output),
+            "a.foo",
+            body("{5;}", "5", ""),
+            "",
+        );
+        let mut more = body("{5;}", "5", "");
+        more.insert(
+            2,
+            Section::new("OUTPUT[1]", "an output nothing produces now"),
+        );
+        write_file(&config.stage_dir(Stage::Checked), "a.foo", more, "");
+
+        for (left, right) in [
+            (Stage::Output, Stage::Checked),
+            (Stage::Checked, Stage::Output),
+        ] {
+            let r = compare(&config, left, right, MatchSections::InputOutput, None).unwrap();
+            assert!(r.matching.is_empty(), "{left} against {right}: {r:?}");
+            assert_eq!(r.differing.len(), 1, "{left} against {right}");
+            assert_eq!(r.differing[0].sections, ["OUTPUT[1]"]);
+        }
     }
 
     #[test]

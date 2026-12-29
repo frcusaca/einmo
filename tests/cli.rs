@@ -636,13 +636,28 @@ fn retract_removes_the_named_case_even_after_its_input_is_gone() {
 #[test]
 fn confirm_signatures_counts_matches_and_fails_only_when_all_are_required() {
     let suite = Suite::at_output();
-    let all = suite.ok(&["confirm-signatures", ".", "5b846599", "--require-all"]);
+    let computer = "5b846599cda83acb9a67774f4d6970a396e0efb72cb508e544ef3c94c90e4853";
+    let all = suite.ok(&["confirm-signatures", ".", computer, "--require-all"]);
     assert!(
-        all.out
-            .contains("4 file(s) match prefix \"5b846599\", 0 do not"),
+        all.out.contains("4 file(s) match prefix") && all.out.contains(", 0 do not"),
         "{}",
         all.out
     );
+    // A check a release rests on does not pass on nothing: a prefix anyone
+    // could make a key to match (the empty one matches every key), a path
+    // that is not there, a directory with no artifacts.
+    for weak in ["", "5", "5b846599"] {
+        let refused = suite.run(&["confirm-signatures", ".", weak, "--require-all"]);
+        assert_eq!(refused.code, 1, "{weak:?}: {}", refused.out);
+        assert!(refused.err.contains("names one key"), "{}", refused.err);
+    }
+    let missing = suite.run(&["confirm-signatures", "no/such/dir", computer]);
+    assert_ne!(missing.code, 0, "{}", missing.out);
+    assert!(missing.err.contains("no such file"), "{}", missing.err);
+    std::fs::create_dir(suite.path().join("empty")).unwrap();
+    let empty = suite.run(&["confirm-signatures", "empty", computer, "--require-all"]);
+    assert_ne!(empty.code, 0, "{}", empty.out);
+    assert!(empty.err.contains("nothing --require-all could confirm"));
     let none = suite.ok(&["confirm-signatures", ".", "ffff"]);
     assert!(
         none.out
@@ -650,7 +665,8 @@ fn confirm_signatures_counts_matches_and_fails_only_when_all_are_required() {
         "{}",
         none.out
     );
-    let required = suite.run(&["confirm-signatures", ".", "ffff", "--require-all"]);
+    let stranger = "f".repeat(64);
+    let required = suite.run(&["confirm-signatures", ".", &stranger, "--require-all"]);
     assert_eq!(required.code, 1);
 }
 
@@ -1076,6 +1092,46 @@ fn a_run_cut_short_by_the_suite_time_limit_is_a_failure() {
         "{}",
         gate.err
     );
+
+    // And it fails when `generated/` still holds an earlier run's results
+    // for the case not reached. Those match the baseline perfectly (they
+    // are what it was made from) and say nothing about the code now.
+    std::fs::remove_file(suite.path().join("einmo.toml")).unwrap();
+    suite.generate();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        "[suite]\nsuite_duration_limit = 1\nparallel = 1\n",
+    )
+    .unwrap();
+    for json in [false, true] {
+        let mut args = vec![
+            "verify",
+            ".",
+            "--level",
+            "output",
+            "--command",
+            "sleep 2; cat",
+        ];
+        if json {
+            args.push("--json");
+        }
+        assert!(suite.exists("generated/b.txt.einmo"), "left from before");
+        let gate = suite.run(&args);
+        assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+        if json {
+            let report: serde_json::Value = serde_json::from_str(gate.out.trim()).unwrap();
+            assert_eq!(report["gate"], "failed", "{report}");
+            assert_eq!(report["not_regenerated"].as_array().unwrap().len(), 1);
+            assert_eq!(report["integrity_violations"].as_array().unwrap().len(), 0);
+        } else {
+            assert!(
+                gate.out
+                    .contains("output gate: FAILED: the code was not run for every case"),
+                "{}",
+                gate.out
+            );
+        }
+    }
 }
 
 /// `list --json` is valid JSON whatever a case is named.

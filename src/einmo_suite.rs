@@ -2552,7 +2552,7 @@ fn run_git(args: &[&str]) -> Option<String> {
 pub(crate) fn body_sections(file: &EinmoFile, only: Option<&str>) -> Vec<(String, String)> {
     file.sections()
         .iter()
-        .filter(|s| !s.name().eq_ignore_ascii_case("STAMPS"))
+        .filter(|s| s.name() != "STAMPS")
         .filter(|s| only.is_none_or(|w| s.name().eq_ignore_ascii_case(w)))
         .map(|s| (s.name().to_string(), s.body().to_string()))
         .collect()
