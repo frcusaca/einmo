@@ -388,6 +388,94 @@ pub struct ReviewItem {
     pub flags: Vec<crate::RaisedFlag>,
 }
 
+/// (`EIMP-22` §S.3, prototype.) One case among the pending promotions to
+/// a stage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoveredCase {
+    /// The case.
+    pub id: EinmoId,
+    /// Whether promoting it changes what the destination holds: there is
+    /// nothing there yet, or something else.
+    pub changed: bool,
+    /// Whether this session served its source as it now stands
+    /// ([`EinmoReview::was_opened`]).
+    pub opened: bool,
+}
+
+/// (`EIMP-22` §S.3, prototype.) What the pending promotions to one stage
+/// rest on. See [`EinmoReview::coverage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coverage {
+    /// The destination stage.
+    pub to: Stage,
+    /// Every case about to be promoted there, in id order.
+    pub cases: Vec<CoveredCase>,
+}
+
+impl Coverage {
+    fn count(&self, changed: bool, opened: Option<bool>) -> usize {
+        self.cases
+            .iter()
+            .filter(|case| case.changed == changed && opened.is_none_or(|o| case.opened == o))
+            .count()
+    }
+
+    /// The changed cases never opened, in id order: what is about to be
+    /// signed for unseen *and* new.
+    #[must_use]
+    pub fn changed_never_opened(&self) -> Vec<&EinmoId> {
+        self.cases
+            .iter()
+            .filter(|case| case.changed && !case.opened)
+            .map(|case| &case.id)
+            .collect()
+    }
+
+    /// How many cases were never opened, changed or not.
+    #[must_use]
+    pub fn never_opened(&self) -> usize {
+        self.cases.iter().filter(|case| !case.opened).count()
+    }
+
+    /// The view a reviewer is shown before signing, in words rather than
+    /// a percentage: "183 never opened, all unchanged" is a reasonable
+    /// thing to attest; "9 never opened, 4 of them changed" is not, and
+    /// reads differently.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let stage = self.to.dir_name();
+        let verb = if self.to == Stage::Verified {
+            "attesting"
+        } else {
+            "promoting"
+        };
+        let mut text = format!(
+            "{verb} {} case(s) to {stage}\n  new or changed against {stage:<10} {:>5}    opened {:>5}\n  same as {stage} holds now      {:>5}    opened {:>5}\n",
+            self.cases.len(),
+            self.count(true, None),
+            self.count(true, Some(true)),
+            self.count(false, None),
+            self.count(false, Some(true)),
+        );
+        let never = self.never_opened();
+        let unseen = self.changed_never_opened();
+        let note = if never == 0 {
+            String::new()
+        } else if unseen.is_empty() {
+            "   (all the same as what is there now)".to_string()
+        } else {
+            format!("   ({} of them NEW OR CHANGED)", unseen.len())
+        };
+        text.push_str(&format!(
+            "  never opened in this session {never:>5}{note}\n"
+        ));
+        for id in unseen {
+            text.push_str(&format!("    not opened, and changed: {id}\n"));
+        }
+        text
+    }
+}
+
 /// Key custody, held separately from [`EinmoReview`] (`EIMP-1` §S.4). A
 /// `checked`-stage promotion always uses `to_checked`; a `verified`-stage
 /// promotion always uses `to_verified` (absent means the promotion cannot
@@ -1076,6 +1164,39 @@ impl EinmoReview {
         effects
     }
 
+    /// (`EIMP-22` §S.3, prototype.) What the pending promotions rest on,
+    /// one entry per destination stage that has any, verified last: how
+    /// many cases are new or changed against what the destination holds,
+    /// how many of each were opened in this session, and which were never
+    /// opened.
+    ///
+    /// Advisory, like [`unopened_promotions`](Self::unopened_promotions):
+    /// `execute` does not consult it, and "opened" means served to the
+    /// session, not read by a person.
+    #[must_use]
+    pub fn coverage(&self) -> Vec<Coverage> {
+        let mut by_stage: Vec<Coverage> = Vec::new();
+        for (id, to, effect) in self.promotion_effects() {
+            let Some(from) = source_stage_for_promote(&self.config, &id, to) else {
+                continue;
+            };
+            let case = CoveredCase {
+                changed: effect != crate::PromotionEffect::SameContent,
+                opened: self.was_opened(&id, from),
+                id,
+            };
+            match by_stage.iter_mut().find(|coverage| coverage.to == to) {
+                Some(coverage) => coverage.cases.push(case),
+                None => by_stage.push(Coverage {
+                    to,
+                    cases: vec![case],
+                }),
+            }
+        }
+        by_stage.sort_by_key(|coverage| coverage.to);
+        by_stage
+    }
+
     /// A digest of `plan`: every action, and for each the content its
     /// decision was made on. Two plans with the same digest would do the
     /// same things to the same bytes.
@@ -1734,6 +1855,82 @@ mod tests {
         assert!(!review.was_opened(&a, Stage::Output));
         review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
         assert_eq!(review.unopened_promotions(), [a]);
+    }
+
+    /// (`EIMP-22` §S.3, prototype.) The coverage view separates what is new
+    /// or changed from what the destination already holds, and says in
+    /// words which unopened cases are which.
+    #[test]
+    fn coverage_tells_unopened_and_unchanged_from_unopened_and_changed() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        // `a` changes after checked was signed; `b` stays as checked has it.
+        write_input(tmp.path(), "a.foo", "{9+9+9;}");
+        generate_and_accept(tmp.path());
+        let review = EinmoReview::open(tmp.path());
+        let (a, b) = (id_of("a.foo"), id_of("b.foo"));
+        assert!(review.coverage().is_empty(), "nothing is pending");
+        for id in [&a, &b] {
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        }
+
+        let [coverage] = &review.coverage()[..] else {
+            panic!("one destination stage: {:?}", review.coverage());
+        };
+        assert_eq!(coverage.to, Stage::Checked);
+        let case = |id: &EinmoId, changed, opened| CoveredCase {
+            id: id.clone(),
+            changed,
+            opened,
+        };
+        assert_eq!(
+            coverage.cases,
+            [case(&a, true, false), case(&b, false, false)]
+        );
+        assert_eq!(coverage.changed_never_opened(), [&a]);
+        let summary = coverage.summary();
+        assert!(
+            summary.starts_with("promoting 2 case(s) to checked\n"),
+            "{summary}"
+        );
+        assert!(summary.contains("(1 of them NEW OR CHANGED)"), "{summary}");
+        assert!(
+            summary.contains("not opened, and changed: a.foo"),
+            "{summary}"
+        );
+
+        // The changed case opened: what is left unopened is all unchanged.
+        review.body(&a, Stage::Output).unwrap();
+        let coverage = &review.coverage()[0];
+        assert_eq!(
+            coverage.cases,
+            [case(&a, true, true), case(&b, false, false)]
+        );
+        assert!(coverage.changed_never_opened().is_empty());
+        assert_eq!(coverage.never_opened(), 1);
+        let summary = coverage.summary();
+        assert!(
+            summary.contains("(all the same as what is there now)"),
+            "{summary}"
+        );
+        assert!(!summary.contains("NEW OR CHANGED"), "{summary}");
+
+        // Everything opened: no parenthesis at all.
+        review.body(&b, Stage::Output).unwrap();
+        let summary = review.coverage()[0].summary();
+        assert!(
+            summary.contains("never opened in this session     0\n"),
+            "{summary}"
+        );
+
+        // Retractions and flags are not promotions and are not counted.
+        review.decide(
+            a.clone(),
+            Decision::Retract {
+                from: Stage::Checked,
+            },
+        );
+        assert_eq!(review.coverage()[0].cases.len(), 1);
     }
 
     /// Retractions and flags sign for nothing; only promotions are listed.

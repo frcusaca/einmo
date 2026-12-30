@@ -472,6 +472,15 @@ async function showPlan() {
     div.innerHTML = `<span class="kind ${escHtml(kind)}">${escHtml(kind)}</span> ${escHtml(visible(a.id))}${target ? ' → ' + escHtml(target) : ''}${effect}`;
     el.appendChild(div);
   }
+  // What the pending promotions rest on, in the server's own words.
+  for (const coverage of (plan.coverage || [])) {
+    const view = document.createElement('pre');
+    view.className = 'action coverage';
+    view.style.whiteSpace = 'pre-wrap';
+    if (coverage.changed_never_opened.length > 0) view.style.color = 'var(--yellow)';
+    view.textContent = visible(coverage.summary);
+    el.appendChild(view);
+  }
   if (plan.unopened && plan.unopened.length > 0) {
     const warn = document.createElement('div');
     warn.className = 'action';

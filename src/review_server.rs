@@ -720,6 +720,41 @@ impl From<crate::review::ActiveClaim> for ClaimResponse {
 }
 
 /// `GET /einmo/<session>/plan` response body — a preview of what
+/// (`EIMP-22` §S.3, prototype.) The coverage of the pending promotions to
+/// one stage, as numbers and as the text a reviewer is shown.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CoverageResponse {
+    /// The destination stage.
+    pub to: String,
+    /// Cases about to be promoted there.
+    pub total: usize,
+    /// Of those, new or changed against what the destination holds.
+    pub changed: usize,
+    /// Never opened in this session.
+    pub never_opened: usize,
+    /// Never opened and new or changed, by id.
+    pub changed_never_opened: Vec<String>,
+    /// [`crate::Coverage::summary`]: the view in words.
+    pub summary: String,
+}
+
+impl From<crate::Coverage> for CoverageResponse {
+    fn from(coverage: crate::Coverage) -> Self {
+        CoverageResponse {
+            to: coverage.to.dir_name().to_string(),
+            total: coverage.cases.len(),
+            changed: coverage.cases.iter().filter(|case| case.changed).count(),
+            never_opened: coverage.never_opened(),
+            changed_never_opened: coverage
+                .changed_never_opened()
+                .into_iter()
+                .map(|id| id.as_str().to_string())
+                .collect(),
+            summary: coverage.summary(),
+        }
+    }
+}
+
 /// `POST … /execute` would do right now; also the end-of-pass summary the
 /// client renders (EIMP-2 §5).
 #[derive(Debug, Serialize, Deserialize)]
@@ -742,6 +777,10 @@ pub struct PlanResponse {
     /// ([`EinmoReview::promotion_effects`]). Advisory.
     #[serde(default)]
     pub effects: Vec<PromotionEffectResponse>,
+    /// (`EIMP-22` §S.3, prototype.) What the pending promotions rest on,
+    /// per destination stage ([`EinmoReview::coverage`]). Advisory.
+    #[serde(default)]
+    pub coverage: Vec<CoverageResponse>,
     /// Names this plan and the content each decision was made on
     /// ([`EinmoReview::plan_digest`]). Sent back as `plan` in the execute
     /// request, it makes the execution apply to this plan or to nothing.
@@ -806,6 +845,7 @@ async fn get_plan(
         .collect();
     Ok(Json(PlanResponse {
         digest: review.plan_digest(&plan),
+        coverage: review.coverage().into_iter().map(Into::into).collect(),
         unopened,
         evaluator_errors,
         effects,
@@ -2765,6 +2805,26 @@ mod tests {
         let plan: PlanResponse = body_json(app.clone().oneshot(plan_req()).await.unwrap()).await;
         assert_eq!(plan.actions.len(), 1);
         assert_eq!(plan.unopened, ["a.foo"]);
+        // (`EIMP-22` prototype.) The same, as the coverage view: one case,
+        // new at checked, not opened.
+        let [coverage] = &plan.coverage[..] else {
+            panic!("{:?}", plan.coverage);
+        };
+        assert_eq!(
+            (
+                coverage.to.as_str(),
+                coverage.total,
+                coverage.changed,
+                coverage.never_opened
+            ),
+            ("checked", 1, 1, 1)
+        );
+        assert_eq!(coverage.changed_never_opened, ["a.foo"]);
+        assert!(
+            coverage.summary.contains("(1 of them NEW OR CHANGED)"),
+            "{}",
+            coverage.summary
+        );
 
         let req = Request::get(format!("/einmo/{session}/cases/a.foo/body/output"))
             .body(Body::empty())
@@ -2775,6 +2835,8 @@ mod tests {
         );
         let plan: PlanResponse = body_json(app.oneshot(plan_req()).await.unwrap()).await;
         assert!(plan.unopened.is_empty(), "{:?}", plan.unopened);
+        assert_eq!(plan.coverage[0].never_opened, 0);
+        assert!(plan.coverage[0].changed_never_opened.is_empty());
     }
 
     /// The plan names a pending promotion whose result records an

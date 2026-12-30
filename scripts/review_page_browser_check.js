@@ -77,8 +77,12 @@ const { chromium } = require('playwright-core');
   }
   await page.keyboard.press('p'); await settle();
   check(await page.$eval('#plan-overlay', e => getComputedStyle(e).display !== 'none'), '"p" did not open the plan');
-  const planned = await page.$$eval('#plan-actions > *', els => els.length);
+  const planned = await page.$$eval('#plan-actions > :not(.coverage)', els => els.length);
   check(planned === names.length, `the plan shows ${planned} action(s) for ${names.length} decision(s)`);
+  // (EIMP-22 prototype.) Before confirming: what the promotions rest on.
+  const coverage = await page.$$eval('#plan-actions > .coverage', els => els.map(e => e.textContent).join('\n'));
+  check(coverage.includes(`${names.length} case(s) to checked`), `the plan's coverage view does not count the cases: ${JSON.stringify(coverage)}`);
+  check(coverage.includes('never opened in this session'), 'the coverage view does not say what was never opened');
   // Typing in the plan must not act as keys on the page behind it.
   await page.fill('#plan-confirm', 'PROMOTE');
   await page.click('#plan-overlay button:has-text("execute")', { timeout: 5000 });
