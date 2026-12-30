@@ -2255,6 +2255,30 @@ impl Suite {
     }
 }
 
+/// Found by review (on the human-presence branch, and true here): a
+/// delegation is signed by the reviewer's key, and relabelled
+/// `stage:verified` it must not stand as a case the reviewer attested.
+#[test]
+fn a_delegation_filed_under_verified_is_not_a_test_case() {
+    let (suite, agent) = Suite::with_identified_signers();
+    let delegated = suite.delegate("ci", &agent, "2026-01-01", "2999-01-01");
+    assert_eq!(delegated.code, 0, "{}", delegated.err);
+    let record = std::fs::read_to_string(suite.path().join("einmo.agents/ci.einmo")).unwrap();
+    let relabelled = record.replace("\"stage:delegation\"", "\"stage:verified\"");
+    assert_ne!(relabelled, record);
+    let planted = suite.path().join("verified/einmo.agents/ci.einmo");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, relabelled).unwrap();
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err
+            .contains("is where einmo keeps its own signed records"),
+        "{}",
+        gate.err
+    );
+}
+
 /// The whole exchange: the reviewer delegates; the agent promotes with its
 /// claim; the claim is shown beside the result and the gate passes; the
 /// agent cannot attest; revoking leaves what was signed standing and

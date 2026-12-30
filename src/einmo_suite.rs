@@ -1731,14 +1731,35 @@ impl EinmoTestRunner {
     fn agent_problems(&self, stage: Stage) -> Result<Vec<Problem>> {
         let delegations = crate::delegation::Delegations::load(&self.config)?;
         let required = self.config.requires_identified_signers();
-        if !required && delegations.valid().is_empty() && delegations.refused().is_empty() {
-            return Ok(Vec::new());
-        }
-        let classifier = crate::census::SignerClassifier::new(&self.config);
         let dir = self.config.stage_dir(stage);
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
         let mut out = Vec::new();
+        // A delegation or revocation is signed by the reviewer's key, and
+        // a stamp does not sign its own name: relabelled `stage:verified`
+        // and filed under `verified/`, the record would stand as a case
+        // the reviewer attested. No case has this name.
+        for rel in &present {
+            let agents = crate::delegation::AGENTS_DIR;
+            if rel
+                .strip_prefix("flagged")
+                .unwrap_or(rel)
+                .starts_with(agents)
+            {
+                out.push(Problem::ArtifactUnsound {
+                    path: rel.clone(),
+                    detail: format!(
+                        "`{agents}/` is where einmo keeps its own signed records: an artifact \
+                         under that name at {stage} is a record somebody moved there, not a \
+                         test case"
+                    ),
+                });
+            }
+        }
+        if !required && delegations.valid().is_empty() && delegations.refused().is_empty() {
+            return Ok(out);
+        }
+        let classifier = crate::census::SignerClassifier::new(&self.config);
         // A file in `einmo.agents/` that does not count is not silently
         // nothing: somebody meant it to delegate.
         // Reported whatever the setting, and at both levels: a delegation

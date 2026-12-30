@@ -226,10 +226,15 @@ Fixed on the branch, each with a test named after the fault:
   (`restamp`) fails the verified gate, as an agent's does (choice 3).
 - **Same-second times.** Times are whole seconds and a claim dated in the
   second of a revocation counts as after it.
-- The same reviewer found that a reviewer-signed record relabelled
-  `stage:verified` can stand as an attested artifact on the human-presence
-  branch. A delegation here is signed the same way, so the same holds
-  here; the fix made there (reserved names) is not on this branch yet.
+- **Relabelled records, remainder.** A delegation is signed by the
+  reviewer's key, and relabelled `stage:verified` under
+  `verified/einmo.agents/` it stood as a reviewer-attested case (found on
+  the human-presence branch; true here). Fixed here the same way: both
+  gates refuse any artifact under `einmo.agents/`
+  (`src/einmo_suite.rs` `agent_problems`, with a test). What stays open is
+  that this is a reserved name checked by this version of einmo; a cleaner
+  fix signs delegations over a message no artifact can begin with, which
+  is a format decision.
 
 ## Not built
 
