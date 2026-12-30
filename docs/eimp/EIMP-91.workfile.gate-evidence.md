@@ -536,6 +536,17 @@ valid version-1 file and nothing notices (low; inherent).** So
 is also named by a key prefix, and an SLH-DSA public key likewise begins
 with a seed its maker chooses. See the evidence ledger.
 
+**5. A stamp that cannot be relabelled was reported as if it could (low;
+fixed 2026-12-30).** The rule "the reviewer's key signed below verified"
+exists because a version-1 stamp does not sign its stage name. It also
+reported the reviewer's post-quantum stamp at `checked`, which does sign
+its stage name, in words untrue of it. Seen while running both prototype
+branches' settings together. The rule now passes over a stamp that signs
+its own stage name (`Stamp::signs_its_stage_name`); the version-1 stamp
+beside it is still reported. Test:
+`only_a_stamp_that_can_be_relabelled_is_reported_below_verified`, which
+fails without the change.
+
 What held: the composite construction against RFC 10073 as far as the
 reviewer read it (not the appendix vectors); both halves must verify;
 malformed keys and signatures; suite switching and unknown suites; key
@@ -593,6 +604,11 @@ the maintainer's.
   built on this one and cannot merge before it.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Second review section, item 5: the reviewer's post-quantum
+stamp below verified is no longer reported as relabellable.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)

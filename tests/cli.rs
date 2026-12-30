@@ -1735,6 +1735,52 @@ fn a_restamped_stamp_cannot_be_relabelled_as_verified() {
     assert!(shown.err.contains("stage:verified"), "{}", shown.err);
 }
 
+/// "The reviewer's key signed below verified" is about re-labelling. The
+/// reviewer's version-1 stamp at `checked` can be re-labelled and is
+/// reported; their post-quantum stamp beside it signs its stage name,
+/// cannot be, and is not — it used to be reported in words untrue of it.
+#[test]
+fn only_a_stamp_that_can_be_relabelled_is_reported_below_verified() {
+    let reviewer = "a long phrase only the reviewer knows";
+    let suite = checked_by(reviewer);
+    let ran = suite.ok(&[
+        "restamp",
+        ".",
+        "checked",
+        "--passphrase",
+        reviewer,
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
+    let name = report["signer"].as_str().unwrap().to_string();
+    // The reviewer's version-1 key, from their own `stage:checked` stamp.
+    let text = std::fs::read_to_string(suite.path().join("checked/a.txt.einmo")).unwrap();
+    let legacy = text
+        .lines()
+        .filter(|line| line.contains("\"key\":\"stage:checked\"") && line.contains("prior-bytes"))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .flat_map(|value| find_pubkeys(&value))
+        .next()
+        .unwrap();
+    assert_eq!(legacy.len(), 64);
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        format!("[signing]\nreviewer_key_prefix = [\"{legacy}\", \"{name}\"]\n"),
+    )
+    .unwrap();
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_ne!(gate.code, 0, "{}", gate.out);
+    let text = format!("{}{}", gate.out, gate.err);
+    // One report per artifact: the version-1 stamp's, by that key's name.
+    let reports = text.matches("signed at stage:checked").count();
+    let artifacts = std::fs::read_dir(suite.path().join("checked"))
+        .unwrap()
+        .count();
+    assert_eq!(reports, artifacts, "{text}");
+    assert!(text.contains(&legacy[..16]), "{text}");
+    assert!(!text.contains(&name[..16]), "{text}");
+}
+
 /// A restamped artifact goes on through the pipeline: promotion carries
 /// the post-quantum stamp forward, and the reviewer can restamp `verified`
 /// with the verified gate still passing.
