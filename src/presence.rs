@@ -154,6 +154,9 @@ pub struct Enrollment {
     device: AuthenticatorKey,
     kind: DeviceKind,
     removed_at: Option<String>,
+    /// The presence records its removal lists: the ones made with it that
+    /// still count.
+    kept: Vec<String>,
 }
 
 impl Enrollment {
@@ -263,12 +266,17 @@ fn signed_record(
 struct Record {
     body: toml::Table,
     signer: String,
-    generated: String,
 }
 
 /// Read a signed record: verified bytes, the expected name, exactly one
 /// body section, and exactly one stamp, named `stamp_key`.
-fn read_record(path: &Path, test: &str, section: &str, stamp_key: &str) -> Result<Record> {
+fn read_record(
+    path: &Path,
+    suite: &str,
+    test: &str,
+    section: &str,
+    stamp_key: &str,
+) -> Result<Record> {
     let bytes = std::fs::read(path).map_err(|e| EinmoError::io(path, e))?;
     let refuse = |why: String| EinmoError::Verification(format!("{}: {why}", path.display()));
     let file = crate::verify_bytes(&bytes).map_err(|e| refuse(e.to_string()))?;
@@ -276,6 +284,14 @@ fn read_record(path: &Path, test: &str, section: &str, stamp_key: &str) -> Resul
         return Err(refuse(format!(
             "signed as {:?}, not as {test:?}",
             file.metadata().test
+        )));
+    }
+    // A record is for ONE suite: a copy placed in another suite the same
+    // reviewer owns says nothing there.
+    if file.metadata().suite != suite {
+        return Err(refuse(format!(
+            "signed for the suite {:?}, not for {suite:?}",
+            file.metadata().suite
         )));
     }
     let [only] = file.sections() else {
@@ -297,7 +313,6 @@ fn read_record(path: &Path, test: &str, section: &str, stamp_key: &str) -> Resul
     Ok(Record {
         body,
         signer: stamp.pubkey_hex().to_string(),
-        generated: file.metadata().generated.clone(),
     })
 }
 
@@ -404,10 +419,21 @@ pub fn remove(config: &TestConfig, name: &str, reviewer: &KeySource) -> Result<P
     if path.exists() {
         return config_error(format!("{name:?} is already removed"));
     }
+    // The removal lists the records made with the device so far: those
+    // stay, and no other record of this device counts, whatever date it
+    // carries. (A record's date is its writer's word; this list is the
+    // reviewer's.)
+    let kept: Vec<String> = Presence::load(config)?
+        .touches
+        .iter()
+        .filter(|touch| touch.enrollment == name)
+        .map(|touch| text(&touch.name))
+        .collect();
     let body = format!(
-        "device_key = {}\nremoved_at = {}\n",
+        "device_key = {}\nremoved_at = {}\nkept = [{}]\n",
         text(&enrollment.device.to_openssh_line()),
         text(&crate::signature::now_iso8601()),
+        kept.join(", "),
     );
     let bytes = signed_record(
         config,
@@ -425,6 +451,7 @@ fn read_enrollment(config: &TestConfig, name: &str) -> Result<Enrollment> {
     let path = enrollment_path(config.work_dir(), name);
     let record = read_record(
         &path,
+        config.suite_name(),
         &format!("{REVIEWERS_DIR}/{name}"),
         "ENROLLMENT",
         "stage:enrollment",
@@ -447,18 +474,33 @@ fn read_enrollment(config: &TestConfig, name: &str) -> Result<Enrollment> {
         return Err(refuse("calls an ordinary SSH key hardware".to_string()));
     }
     let label = field(&record.body, "label").map_err(|e| refuse(e.to_string()))?;
+    let mut kept = Vec::new();
     let removal = removal_path(config.work_dir(), name);
     let removed_at = if removal.exists() {
         let removed = read_record(
             &removal,
+            config.suite_name(),
             &format!("{REVIEWERS_DIR}/{name}.removed"),
             "REMOVAL",
             "stage:removal",
         )?;
         let same_device =
             field(&removed.body, "device_key").is_ok_and(|line| line == device.to_openssh_line());
-        match field(&removed.body, "removed_at") {
-            Ok(at) if same_device && removed.signer == record.signer => Some(at.to_string()),
+        let listed: Option<Vec<String>> = removed
+            .body
+            .get("kept")
+            .and_then(toml::Value::as_array)
+            .and_then(|names| {
+                names
+                    .iter()
+                    .map(|name| name.as_str().map(str::to_string))
+                    .collect()
+            });
+        match (field(&removed.body, "removed_at"), listed) {
+            (Ok(at), Some(listed)) if same_device && removed.signer == record.signer => {
+                kept = listed;
+                Some(at.to_string())
+            }
             _ => {
                 return Err(EinmoError::Verification(format!(
                     "{}: is not this device's reviewer removing this device",
@@ -476,6 +518,7 @@ fn read_enrollment(config: &TestConfig, name: &str) -> Result<Enrollment> {
         device,
         kind,
         removed_at,
+        kept,
     })
 }
 
@@ -562,6 +605,7 @@ fn record_names(dir: &Path, skip: &str) -> Result<Vec<String>> {
 /// `stage:verified` stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
+    suite: String,
     stamp_key: String,
     artifacts: Vec<(String, [u8; 32])>,
 }
@@ -592,7 +636,7 @@ impl Batch {
     /// The challenge (`EIMP-02` §S.4):
     ///
     /// ```text
-    /// batch     = SHA-512( field(reviewer key) ‖ for each artifact, in order:
+    /// batch     = SHA-512( field(suite name) ‖ field(reviewer key) ‖ for each artifact, in order:
     ///                      field(path) ‖ field(SHA-256 of its bytes) )
     /// challenge = SHA-512( "einmo:presence:v1" 0x00 ‖ field(stamp suite) ‖
     ///                      field("verified") ‖ field(batch) )
@@ -603,6 +647,7 @@ impl Batch {
     #[must_use]
     pub fn challenge(&self) -> [u8; 64] {
         let mut batch = Sha512::new();
+        put_field(&mut batch, self.suite.as_bytes());
         put_field(&mut batch, self.stamp_key.as_bytes());
         for (path, digest) in &self.artifacts {
             put_field(&mut batch, path.as_bytes());
@@ -621,8 +666,16 @@ impl Batch {
     /// the challenge, which commits to all of it.
     #[must_use]
     pub fn message(&self) -> String {
+        // Every artifact is named: what the device signs says what the
+        // touch is for, not only how many.
+        let paths: String = self
+            .artifacts
+            .iter()
+            .map(|(path, _)| format!("  {path:?}\n"))
+            .collect();
         format!(
-            "einmo presence v1\nstage: verified\nreviewer key: {}\nartifacts: {}\nchallenge: {}\n",
+            "einmo presence v1\nstage: verified\nsuite: {:?}\nreviewer key: {}\nartifacts: {}\n{paths}challenge: {}\n",
+            self.suite,
             self.stamp_key,
             self.artifacts.len(),
             hex::encode(self.challenge())
@@ -655,6 +708,8 @@ fn verified_artifacts(config: &TestConfig) -> Result<Vec<(String, EinmoFile)>> {
     let (present, _) = crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())?;
     let mut artifacts: Vec<(String, EinmoFile)> = present
         .into_iter()
+        // What sits in the flagged sink was pulled out of the stage.
+        .filter(|rel| !rel.starts_with("flagged"))
         .filter_map(|rel| {
             let file = EinmoFile::from_file(&dir.join(&rel)).ok()?;
             Some((rel.to_string_lossy().into_owned(), file))
@@ -667,6 +722,10 @@ fn verified_artifacts(config: &TestConfig) -> Result<Vec<(String, EinmoFile)>> {
 /// One presence record, read and checked.
 #[derive(Debug, Clone)]
 struct Touch {
+    /// The record's file name stem.
+    name: String,
+    /// The enrollment whose device made it.
+    enrollment: String,
     stamp_key: String,
     level: PresenceLevel,
     artifacts: Vec<(String, [u8; 32])>,
@@ -675,6 +734,7 @@ struct Touch {
 /// The presence evidence of one suite.
 #[derive(Debug, Clone, Default)]
 pub struct Presence {
+    suite: String,
     enrollments: Enrollments,
     touches: Vec<Touch>,
     /// Records that are present and wrong, each with its path and why.
@@ -692,6 +752,7 @@ impl Presence {
         let enrollments = Enrollments::load(config)?;
         let dir = config.work_dir().join(PRESENCE_DIR);
         let mut presence = Presence {
+            suite: config.suite_name().to_string(),
             enrollments,
             ..Presence::default()
         };
@@ -711,6 +772,7 @@ impl Presence {
     fn read_touch(&self, path: &Path, name: &str) -> Result<Touch> {
         let record = read_record(
             path,
+            &self.suite,
             &format!("{PRESENCE_DIR}/{name}"),
             "PRESENCE",
             "stage:presence",
@@ -718,25 +780,29 @@ impl Presence {
         let refuse = |why: String| EinmoError::Verification(why);
         let device = AuthenticatorKey::from_openssh_line(field(&record.body, "device_key")?)?;
         let stamp_key = field(&record.body, "stamp_key")?;
-        let Some(enrollment) =
-            self.enrollments.valid.iter().find(|enrollment| {
+        // One device key may be enrolled under two names (removed, then
+        // enrolled again): the record says which it was made under.
+        let named = field(&record.body, "reviewer").ok();
+        let of_this_device = || {
+            self.enrollments.valid.iter().filter(|enrollment| {
                 enrollment.device == device && enrollment.stamp_key == stamp_key
             })
+        };
+        let Some(enrollment) = of_this_device()
+            .find(|enrollment| Some(enrollment.name.as_str()) == named)
+            .or_else(|| of_this_device().next())
         else {
             return Err(refuse(
                 "signed by a device that is not enrolled for this reviewer".to_string(),
             ));
         };
-        // The record's date is whoever wrote it's word. It keeps an honest
-        // reviewer's old touches after they remove a device; it does not
-        // stop someone holding a removed device from writing an old date.
-        if enrollment
-            .removed_at
-            .as_deref()
-            .is_some_and(|at| record.generated.as_str() >= at)
-        {
+        // After a removal, the records its reviewer listed in it count
+        // and no other does. The record's own date is not consulted: it
+        // is its writer's word.
+        if enrollment.removed_at.is_some() && !enrollment.kept.iter().any(|kept| kept == name) {
             return Err(refuse(format!(
-                "made with the device {:?} after it was removed",
+                "made with the device {:?} and not among the records its removal keeps: it \
+                 was made after the device was removed",
                 enrollment.name
             )));
         }
@@ -764,6 +830,7 @@ impl Presence {
             })
             .collect::<Result<Vec<_>>>()?;
         let batch = Batch {
+            suite: self.suite.clone(),
             stamp_key: stamp_key.to_string(),
             artifacts,
         };
@@ -777,6 +844,8 @@ impl Presence {
             batch.message().as_bytes(),
         )?;
         Ok(Touch {
+            name: name.to_string(),
+            enrollment: enrollment.name.clone(),
             stamp_key: batch.stamp_key,
             level: enrollment.level(assertion),
             artifacts: batch.artifacts,
@@ -857,10 +926,17 @@ impl Presence {
             let Some(digest) = attested_digests(&file, &enrollment.stamp_key).pop() else {
                 continue; // this reviewer did not attest it
             };
-            // Covered already, as well as this device could cover it.
+            // Covered already, as well as this device could cover it — or
+            // as well as the suite asks, where the device can give more.
+            let target = match enrollment.kind {
+                DeviceKind::Software => PresenceLevel::Software,
+                DeviceKind::Hardware => config
+                    .required_presence()
+                    .clamp(PresenceLevel::Hardware, PresenceLevel::HardwareVerified),
+            };
             let covered = self.touches.iter().any(|touch| {
                 touch.stamp_key == enrollment.stamp_key
-                    && touch.level >= best_level(enrollment)
+                    && touch.level >= target
                     && touch.artifacts.contains(&(path.clone(), digest))
             });
             if !covered {
@@ -868,17 +944,10 @@ impl Presence {
             }
         }
         Ok(Batch {
+            suite: self.suite.clone(),
             stamp_key: enrollment.stamp_key.clone(),
             artifacts,
         })
-    }
-}
-
-/// The most a device of this kind gives without user verification.
-fn best_level(enrollment: &Enrollment) -> PresenceLevel {
-    match enrollment.kind {
-        DeviceKind::Software => PresenceLevel::Software,
-        DeviceKind::Hardware => PresenceLevel::Hardware,
     }
 }
 
@@ -986,6 +1055,7 @@ mod tests {
     #[test]
     fn a_challenge_is_for_one_batch_and_no_other() {
         let batch = |key: &str, artifacts: &[(&str, u8)]| Batch {
+            suite: "s".to_string(),
             stamp_key: key.to_string(),
             artifacts: artifacts
                 .iter()
@@ -1009,10 +1079,18 @@ mod tests {
             assert_ne!(base.challenge(), other.challenge(), "{other:?}");
             assert_ne!(base.message(), other.message());
         }
+        // Found by review: the same batch in another suite.
+        let elsewhere = Batch {
+            suite: "t".to_string(),
+            ..base.clone()
+        };
+        assert_ne!(base.challenge(), elsewhere.challenge());
         let message = base.message();
         assert!(message.ends_with(&format!("challenge: {}\n", hex::encode(base.challenge()))));
         assert!(
-            message.contains("reviewer key: k1\nartifacts: 2\n"),
+            message.contains(
+                "suite: \"s\"\nreviewer key: k1\nartifacts: 2\n  \"a\"\n  \"b\"\nchallenge: "
+            ),
             "{message}"
         );
     }

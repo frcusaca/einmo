@@ -69,7 +69,7 @@ challenge: 33011c16e71932721e410303f3346281e35a85375c7eef66b461caaccbdd789e…
 | The gate rule: `Problem::InsufficientPresence`, `Problem::PresenceInvalid` | `src/einmo_suite.rs` (`presence_problems`) | end-to-end |
 | Commands `enroll`, `unenroll`, `presence`, `presence-challenge`, `presence-record`, `presence-attest` | `src/cli.rs` | 4 end-to-end tests in `tests/cli.rs` |
 
-State at the last commit: 725 tests pass (`cargo nextest run --workspace`);
+State at the last commit: 728 tests pass (`cargo nextest run --workspace`);
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and rustdoc
 with `-D warnings` are clean.
 
@@ -174,6 +174,57 @@ which of those it answers.
     challenge and signature pass through a new directory only the user can
     enter.
 
+## Independent review, 2026-12-29: what was fixed and what is open
+
+A second agent, given the code and the specification but not the reasoning
+behind them, attacked this branch and reproduced each finding with the
+built binary. The SSHSIG verifier held against everything it tried
+(malformed input, key-type confusion, weak keys, replay across namespace
+or message). **Several statements in the choices above were wrong as first
+written**; they are corrected here rather than silently edited.
+
+Fixed on the branch, each with a test:
+
+| # | What was wrong | Fix | Where |
+|---|---|---|---|
+| F1 | A removed device gave presence to attestations made after its removal: the record's date, which removal relied on, is under the computer key and anyone can rewrite it (**choices 14 and 15 were false for this**) | The reviewer-signed removal lists the records that stay; no other record of that device counts, and a record's date is no longer consulted | `src/presence.rs` `remove`, `read_touch` |
+| F2 | An enrollment is signed by the reviewer's key, and relabelled `stage:verified` under `verified/einmo.reviewers/` it stood as a reviewer-attested case — a weakening of what `jia` enforces | The verified gate refuses any artifact under `einmo.reviewers/` or `einmo.presence/` | `src/einmo_suite.rs` `presence_problems` |
+| F3 | An enrollment copied into another suite of the same reviewer counted there; the challenge left out the suite (**choice 7 did not say so**) | A record counts only in the suite named in its signed metadata; the suite name is in the challenge and in the signed text | `src/presence.rs` `read_record`, `Batch` |
+| F4, part | The text the device signs said only how many artifacts | It names every artifact | `Batch::message` |
+| F5 | Re-attesting a changed case left the gate red until the older record was deleted, which discarded other cases' presence | An older record is reported only while nothing covers the current bytes | `presence_problems` |
+| F6 | A device that had given `hardware` could not be asked again for `hardware-verified` | What is pending is measured against the level the suite requires | `Presence::pending` |
+| F7 | `presence-attest` left its scratch directory when `ssh-keygen` failed | Removed on every path | `src/cli.rs` |
+| F8 | One device key enrolled under two names: the first by name won | The record's own enrollment name is used | `read_touch` |
+| F10 | Cases in `verified/flagged/` were graded for presence under another path | The flagged sink is skipped | `presence_problems`, `verified_artifacts` |
+
+**Open — these need a design decision, not a patch:**
+
+- **F1, remainder. Deleting the removal file undoes the removal**, as
+  deleting a revocation does on the agent-identity branch. Git history
+  shows it; the gate cannot. A fix needs state a writer cannot subtract
+  from.
+- **F4, remainder. A touch covers everything pending for that reviewer**,
+  including cases an agent holding the passphrase attested earlier. The
+  signed text now names them, but a security key shows no text. This is
+  the route for an agent with the passphrase and no device, and it is the
+  main limit of the prototype.
+- **F2, remainder.** The fix is a reserved name checked by this version of
+  einmo. A version without the check accepts the relabelled record. A
+  cleaner fix signs enrollments over a message no artifact can begin with,
+  which is a format decision.
+- **F3, remainder.** The suite *name* is what binds. Two repositories with
+  the same suite name and reviewer share enrollments.
+- **F9 (also on `jia`).** An empty `.git` file inside the suite directory
+  cuts the `einmo.toml` chain, so a requirement set higher up is not seen.
+  Git will not commit such a file, so this is a local evasion only.
+- Not reproduced, reasoned from the code: a wrapper named `ssh-keygen`
+  earlier in `PATH` can hand the device another challenge than the one
+  listed; record writes take no lock; `einmo.reviewers/` and
+  `einmo.presence/` are outside any seal of `verified/`.
+- Confirmed by the reviewer, and stated in "What presence evidence does
+  not establish": an agent holding the passphrase can enroll a key of its
+  own and reach `hardware-verified` with a green gate.
+
 ## Not built
 
 - The touch inside `einmo promote` and inside the review page (choice 9;
@@ -199,6 +250,12 @@ security-key-shaped public key — and the only thing that stops that counting
 is a person reading the enrollment file before it is committed.
 
 ## Last Updated
+
+**Date**: 2026-12-29 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "Independent review": nine faults found by a second
+agent and fixed (F1 to F8 in part or whole, F10), what is left open and
+why, and which earlier statements in this file were wrong.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

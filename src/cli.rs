@@ -2301,14 +2301,25 @@ fn cmd_presence_attest(args: PresenceAttestArgs) -> Result<ExitCode> {
     // A fresh private directory: the challenge and the signature are
     // nobody else's to replace between the two steps.
     let scratch = private_scratch_dir()?;
+    let armored = sign_with_ssh_keygen(&scratch, args.key.as_ref(), &batch.message());
+    // Nothing in it is secret; it is removed, however the signing went,
+    // because it is no longer needed.
+    let _ = std::fs::remove_dir_all(&scratch);
+    let (path, level) = crate::presence::record(&config, &args.reviewer, &armored?)?;
+    report_recorded(&path, level);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Have `ssh-keygen` sign `message` with the key file `key`, in `scratch`.
+fn sign_with_ssh_keygen(scratch: &Path, key: &std::ffi::OsStr, message: &str) -> Result<String> {
     let challenge = scratch.join("challenge");
-    std::fs::write(&challenge, batch.message()).map_err(|e| EinmoError::io(&challenge, e))?;
+    std::fs::write(&challenge, message).map_err(|e| EinmoError::io(&challenge, e))?;
     // The program and its arguments are fixed here; nothing from the
     // suite's files chooses what runs. It inherits the terminal, so the
     // device's own prompts (touch, PIN) reach the person.
     let status = std::process::Command::new("ssh-keygen")
         .args(["-Y", "sign", "-n", crate::presence::NAMESPACE, "-f"])
-        .arg(&args.key)
+        .arg(key)
         .arg(&challenge)
         .status()
         .map_err(|e| EinmoError::io("ssh-keygen", e))?;
@@ -2318,12 +2329,7 @@ fn cmd_presence_attest(args: PresenceAttestArgs) -> Result<ExitCode> {
         ));
     }
     let signature = scratch.join("challenge.sig");
-    let armored = std::fs::read_to_string(&signature).map_err(|e| EinmoError::io(&signature, e));
-    // Nothing in it is secret; it is removed because it is no longer needed.
-    let _ = std::fs::remove_dir_all(&scratch);
-    let (path, level) = crate::presence::record(&config, &args.reviewer, &armored?)?;
-    report_recorded(&path, level);
-    Ok(ExitCode::SUCCESS)
+    std::fs::read_to_string(&signature).map_err(|e| EinmoError::io(&signature, e))
 }
 
 fn cmd_census(args: CensusArgs) -> Result<ExitCode> {

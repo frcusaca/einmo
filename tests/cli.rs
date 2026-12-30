@@ -1672,6 +1672,141 @@ impl Suite {
     }
 }
 
+/// Found by review. A removal lists the records that stay; a record made
+/// after it does not count whatever date it carries, and a record is not
+/// graded by its own date at all.
+#[test]
+fn a_removed_device_gives_nothing_to_what_was_attested_after_its_removal() {
+    let suite = Suite::attested("hardware");
+    let key = device(1);
+    assert_eq!(suite.enroll("desk", &key, "hardware", REVIEWER).code, 0);
+    assert_eq!(suite.touch("desk", &key, FLAG_USER_PRESENT).code, 0);
+    suite.ok(&["verify", ".", "--level", "verified"]);
+
+    suite.ok(&["unenroll", ".", "--name", "desk", "--passphrase", REVIEWER]);
+    // What it covered before stays covered.
+    suite.ok(&["verify", ".", "--level", "verified"]);
+
+    // Somebody holding the device takes the removal away, covers a later
+    // attestation, and puts the removal back.
+    let removal = suite.path().join("einmo.reviewers/desk.removed.einmo");
+    let aside = suite.path().join("removal.aside");
+    std::fs::rename(&removal, &aside).unwrap();
+    std::fs::write(suite.path().join("input/c.txt"), "three\n").unwrap();
+    suite.ok(&["generate", ".", "--command", "cat"]);
+    for (from, to, phrase) in [
+        ("generated", "output", ""),
+        ("output", "checked", ""),
+        ("checked", "verified", REVIEWER),
+    ] {
+        suite.ok(&["promote", from, "to", to, ".", "--passphrase", phrase]);
+    }
+    let later = suite.touch("desk", &key, FLAG_USER_PRESENT);
+    assert_eq!(later.code, 0, "{}", later.err);
+    std::fs::rename(&aside, &removal).unwrap();
+
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("not among the records its removal keeps"),
+        "{}",
+        gate.err
+    );
+    assert!(
+        gate.err
+            .contains("c.txt.einmo: attested with presence `none`"),
+        "{}",
+        gate.err
+    );
+    assert!(!gate.err.contains("a.txt.einmo: attested"), "{}", gate.err);
+}
+
+/// Found by review. An enrollment is the reviewer's decision for one
+/// suite; and, relabelled `stage:verified`, it must not stand as a case the
+/// reviewer attested.
+#[test]
+fn an_enrollment_is_for_its_own_suite_and_is_never_a_test_case() {
+    let suite = Suite::attested("hardware");
+    let key = device(1);
+    assert_eq!(suite.enroll("desk", &key, "hardware", REVIEWER).code, 0);
+    assert_eq!(suite.touch("desk", &key, FLAG_USER_PRESENT).code, 0);
+    suite.ok(&["verify", ".", "--level", "verified"]);
+    let enrollment =
+        std::fs::read_to_string(suite.path().join("einmo.reviewers/desk.einmo")).unwrap();
+
+    // Relabelled and filed as a verified case.
+    let relabelled = enrollment.replace("\"stage:enrollment\"", "\"stage:verified\"");
+    assert_ne!(relabelled, enrollment);
+    let planted = suite.path().join("verified/einmo.reviewers/desk.einmo");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, relabelled).unwrap();
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err
+            .contains("is where einmo keeps its own signed records"),
+        "{}",
+        gate.err
+    );
+    std::fs::remove_file(&planted).unwrap();
+    suite.ok(&["verify", ".", "--level", "verified"]);
+
+    // Copied into another suite of the same reviewer.
+    let other = Suite::attested("hardware");
+    let config = std::fs::read_to_string(other.path().join("einmo.toml")).unwrap();
+    std::fs::write(
+        other.path().join("einmo.toml"),
+        format!("[suite]\nname = \"another\"\n\n{config}"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(other.path().join("einmo.reviewers")).unwrap();
+    std::fs::write(other.path().join("einmo.reviewers/desk.einmo"), &enrollment).unwrap();
+    let listed = other.run(&["presence", "."]);
+    assert!(
+        format!("{}{}", listed.out, listed.err).contains("signed for the suite"),
+        "{}\n{}",
+        listed.out,
+        listed.err
+    );
+    assert_ne!(other.touch("desk", &key, FLAG_USER_PRESENT).code, 0);
+}
+
+/// Found by review. Re-attesting a changed case and touching again leaves
+/// the gate green: the older record is history. And a device that gave
+/// `hardware` can be asked again where the suite wants `hardware-verified`.
+#[test]
+fn a_second_touch_supersedes_and_can_raise_the_level() {
+    let suite = Suite::attested("hardware");
+    let key = device(1);
+    assert_eq!(suite.enroll("desk", &key, "hardware", REVIEWER).code, 0);
+    assert_eq!(suite.touch("desk", &key, FLAG_USER_PRESENT).code, 0);
+    suite.ok(&["verify", ".", "--level", "verified"]);
+
+    std::fs::write(suite.path().join("input/a.txt"), "changed\n").unwrap();
+    suite.ok(&["generate", ".", "--command", "cat"]);
+    for (from, to, phrase) in [
+        ("generated", "output", ""),
+        ("output", "checked", ""),
+        ("checked", "verified", REVIEWER),
+    ] {
+        suite.ok(&["promote", from, "to", to, ".", "--passphrase", phrase]);
+    }
+    assert_eq!(suite.verified_gate().code, 1);
+    assert_eq!(suite.touch("desk", &key, FLAG_USER_PRESENT).code, 0);
+    suite.ok(&["verify", ".", "--level", "verified"]);
+
+    let config = std::fs::read_to_string(suite.path().join("einmo.toml")).unwrap();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        config.replace("\"hardware\"", "\"hardware-verified\""),
+    )
+    .unwrap();
+    assert_eq!(suite.verified_gate().code, 1);
+    let again = suite.touch("desk", &key, FLAG_USER_PRESENT | FLAG_USER_VERIFIED);
+    assert_eq!(again.code, 0, "{}", again.err);
+    suite.ok(&["verify", ".", "--level", "verified"]);
+}
+
 fn device(seed: u8) -> SoftwareAuthenticator {
     SoftwareAuthenticator::from_seed([seed; 32])
 }

@@ -1580,6 +1580,32 @@ impl EinmoTestRunner {
                 why: why.clone(),
             })
             .collect();
+        let dir = self.config.stage_dir(Stage::Verified);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
+        // An enrollment or removal is signed by the reviewer's key, and a
+        // stamp does not sign its own name: relabelled `stage:verified`
+        // and filed under `verified/`, the record would stand as a case
+        // the reviewer attested. No case has these names.
+        for rel in &present {
+            let reserved = [
+                crate::presence::REVIEWERS_DIR,
+                crate::presence::PRESENCE_DIR,
+            ];
+            if let Some(dir) = reserved
+                .iter()
+                .find(|dir| rel.strip_prefix("flagged").unwrap_or(rel).starts_with(dir))
+            {
+                out.push(Problem::ArtifactUnsound {
+                    path: rel.clone(),
+                    detail: format!(
+                        "`{dir}/` is where einmo keeps its own signed records: an artifact \
+                         under that name at verified is a record somebody moved there, not a \
+                         test case the reviewer attested"
+                    ),
+                });
+            }
+        }
         if need == PresenceLevel::None && presence.has_no_records() {
             return Ok(out);
         }
@@ -1593,15 +1619,19 @@ impl EinmoTestRunner {
                 });
             }
         }
-        let dir = self.config.stage_dir(Stage::Verified);
-        let (present, _) =
-            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
         for rel in present {
+            // What sits in the flagged sink was pulled out of the stage.
+            if rel.starts_with("flagged") {
+                continue;
+            }
             let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
                 continue; // reported by the stage-pair check
             };
             let path = rel.to_string_lossy();
-            if presence.covers_other_bytes(&path, &file) {
+            let have = presence.level_of(&path, &file);
+            // An older record for bytes since re-attested is history, not
+            // a fault, once a record covers what is there now.
+            if have < need && presence.covers_other_bytes(&path, &file) {
                 out.push(Problem::PresenceInvalid {
                     path: rel.clone(),
                     why: "a presence record names this artifact with other bytes than the \
@@ -1609,7 +1639,6 @@ impl EinmoTestRunner {
                         .to_string(),
                 });
             }
-            let have = presence.level_of(&path, &file);
             if have < need {
                 out.push(Problem::InsufficientPresence {
                     path: rel.clone(),
