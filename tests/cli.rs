@@ -1780,6 +1780,17 @@ fn a_restamped_artifact_promotes_and_the_reviewer_can_restamp_verified() {
         "{}",
         ran.out
     );
+    // Found by review: at verified it says what is there before it signs,
+    // because a relabelled version-1 stamp looks like an attestation.
+    for said in [
+        "about to re-attest",
+        "(2 at verified)",
+        "  a.txt.einmo\n",
+        "  b.txt.einmo\n",
+        "stop now",
+    ] {
+        assert!(ran.err.contains(said), "{said:?} not in:\n{}", ran.err);
+    }
     let gate = suite.run(&["verify", ".", "--level", "verified"]);
     assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
     let shown = suite.ok(&["show", "verified/a.txt.einmo"]);

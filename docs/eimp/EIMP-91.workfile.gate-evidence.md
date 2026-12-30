@@ -507,7 +507,11 @@ that can no longer be told from a real one. `jia` already refuses the
 reviewer's key below verified when `reviewer_key_prefix` is set, which
 bounds this to suites that signed before naming a reviewer. A fix would
 have `restamp` at verified list what it is about to sign and ask, as
-`promote` does (choice 12 left that out).
+`promote` does (choice 12 left that out). **Partly done, later the same
+day:** `restamp … verified` now lists every artifact at verified, with the
+warning, before the passphrase is asked for. It is a notice, not a check:
+with `--passphrase` on the command line nothing waits for an answer, and
+einmo itself still cannot tell a relabelled stamp from a real one.
 
 **3. `minimum_suite` at output and checked is met by anyone's post-quantum
 stamp (low; open, by design of those stages).**
@@ -528,6 +532,11 @@ derivation; `restamp` by another passphrase; the `einmo.toml` chain not
 lowering `minimum_suite`.
 
 ## Last Updated
+
+**Date**: 2026-12-29 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Finding 2 of the second review: `restamp` at verified lists
+what is there before signing; what that does and does not do.
 
 **Date**: 2026-12-29 (3)
 **Updated By**: Claude Code (Fable 5.2)
