@@ -259,6 +259,11 @@ pub struct CaseSummary {
     /// unsigned text: a message to act on, not evidence of its author.
     #[serde(default)]
     pub flags: Vec<FlagResponse>,
+    /// [`EinmoReview::content_mark`]: changes when the bytes of any of the
+    /// case's artifacts change. A client that has drawn the case redraws
+    /// it when this moves.
+    #[serde(default)]
+    pub content: String,
 }
 
 /// One standing flag on a case ([`crate::RaisedFlag`] on the wire).
@@ -281,6 +286,8 @@ impl From<crate::review::ReviewItem> for CaseSummary {
                 .map(|(s, st)| (s.dir_name().to_string(), st))
                 .collect(),
             decision: item.decision.as_ref().map(decision_tag),
+            // Set by the handlers, which have the session to ask.
+            content: String::new(),
             flags: item
                 .flags
                 .into_iter()
@@ -308,7 +315,21 @@ async fn list_cases(
 ) -> Result<Json<Vec<CaseSummary>>, ApiError> {
     let review = state.get(session)?;
     let items = review.items().map_err(ApiError::from)?;
-    Ok(Json(items.into_iter().map(CaseSummary::from).collect()))
+    Ok(Json(
+        items
+            .into_iter()
+            .map(|item| marked(&review, item))
+            .collect(),
+    ))
+}
+
+/// The worklist row for `item`, with its content mark.
+fn marked(review: &EinmoReview, item: crate::review::ReviewItem) -> CaseSummary {
+    let content = review.content_mark(&item.id);
+    CaseSummary {
+        content,
+        ..CaseSummary::from(item)
+    }
 }
 
 async fn case_detail(
@@ -320,7 +341,7 @@ async fn case_detail(
     items
         .into_iter()
         .find(|i| i.id == id)
-        .map(CaseSummary::from)
+        .map(|item| marked(&review, item))
         .map(Json)
         .ok_or_else(|| ApiError::UnknownCase(id.as_str().to_string()))
 }
@@ -1679,6 +1700,44 @@ mod tests {
         let cases: Vec<CaseSummary> = body_json(resp).await;
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].id, "a.foo");
+    }
+
+    /// A row of the worklist carries a mark of the case's content, so a
+    /// page that has drawn a case can tell that the file under it changed
+    /// — the row's status and decision do not say so.
+    #[tokio::test]
+    async fn a_case_row_says_when_the_content_under_it_changed() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let app = router(state.clone());
+        let req = Request::post("/einmo/sessions")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "suite": tmp.path() })).unwrap(),
+            ))
+            .unwrap();
+        let created: CreateSessionResponse =
+            body_json(app.clone().oneshot(req).await.unwrap()).await;
+        let list = || async {
+            let req = Request::get(format!("/einmo/{}/cases", created.session))
+                .body(Body::empty())
+                .unwrap();
+            let cases: Vec<CaseSummary> = body_json(app.clone().oneshot(req).await.unwrap()).await;
+            cases
+        };
+        let before = list().await;
+        assert_eq!(before[0].content.len(), 16);
+        assert_eq!(
+            list().await[0].content,
+            before[0].content,
+            "unchanged, same mark"
+        );
+
+        let artifact = tmp.path().join("output/a.foo.einmo");
+        let mut bytes = std::fs::read(&artifact).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(&artifact, bytes).unwrap();
+        assert_ne!(list().await[0].content, before[0].content);
     }
 
     /// A session cannot be opened over a path that is not a suite.
