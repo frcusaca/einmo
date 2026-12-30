@@ -462,7 +462,78 @@ such a file; the `EIMP-12` prototype's first delegation did. Fixed:
 (`src/format.rs`) use it. Test:
 `an_envelope_signed_only_by_a_claim_stamp_verifies`.
 
+## A second independent review, 2026-12-29: a forgery, fixed; what is open
+
+A second agent, given the code and the specification but not the reasoning
+behind them, attacked this branch and reproduced each finding with the
+built binary. **It contradicts the earlier statement in this file that an
+independent review found "no forgery and no gate bypass", and choices 5,
+11, 13, 14 and 16 of §"The prototype branch" were wrong as written.**
+
+**1. Anyone could make a key the gates read as the reviewer's (high;
+fixed).** A signer was named by a prefix of the public key. The first 32
+bytes of a composite key are the ML-DSA half's matrix seed (`rho`), which
+whoever makes the key chooses. The reviewer made a working ML-DSA-65 key
+beginning with another person's key and a `stage:verified` stamp under it;
+the verified gate passed, `census` said `reviewer`, and
+`confirm-signatures` matched. It worked against a suite configured only
+with a version-1 reviewer key, so merging the branch as it stood would
+have weakened existing suites.
+
+Fix: a key that is not a version-1 key is **named by the SHA-256 of the
+whole key** (`composite::fingerprint`), and a configured prefix is compared
+with that name (`signature::signer_identity`), at every place a signer is
+matched: the verified gate, the reviewer-below-verified rule, checkers,
+`census`, `confirm-signatures`, and the promotion-time refusal. `show
+--full-keys`, `census --json` and `restamp --json` print the name
+(`signer`). The reviewer's three forged suites now fail the gate; a unit
+test (`a_composite_key_is_not_named_by_its_leading_bytes`) holds it.
+
+Consequences, each the maintainer's to weigh:
+
+- `reviewer_key_prefix` holds one name. A suite that sets `minimum_suite`
+  names the reviewer's post-quantum key (its hash); the version-1 key then
+  no longer matches a post-quantum stamp. That is the reviewer's case (c)
+  turned the right way round, and it means **migration changes
+  `einmo.toml`**.
+- Nothing in a file links a reviewer's version-1 key to their composite
+  key. The link is the passphrase, at `restamp`.
+
+**2. `restamp` repeats a relabelled stamp (medium; open).** A version-1
+stamp does not sign its stage name (`D31`). Where a reviewer's key signed
+at `checked`, that stamp relabelled `stage:verified` is taken by `restamp`
+as an attestation to repeat, and the result is a post-quantum attestation
+that can no longer be told from a real one. `jia` already refuses the
+reviewer's key below verified when `reviewer_key_prefix` is set, which
+bounds this to suites that signed before naming a reviewer. A fix would
+have `restamp` at verified list what it is about to sign and ask, as
+`promote` does (choice 12 left that out).
+
+**3. `minimum_suite` at output and checked is met by anyone's post-quantum
+stamp (low; open, by design of those stages).**
+
+**4. Without `minimum_suite`, removing the post-quantum stamp leaves a
+valid version-1 file and nothing notices (low; inherent).** So
+`--post-quantum` and `also_stamp_suite` protect nothing until
+`minimum_suite` is set. This file did not say so before.
+
+**Found on the way, on `jia`:** the seal's signer (`section_signer_prefix`)
+is also named by a key prefix, and an SLH-DSA public key likewise begins
+with a seed its maker chooses. See the evidence ledger.
+
+What held: the composite construction against RFC 10073 as far as the
+reviewer read it (not the appendix vectors); both halves must verify;
+malformed keys and signatures; suite switching and unknown suites; key
+derivation; `restamp` by another passphrase; the `einmo.toml` chain not
+lowering `minimum_suite`.
+
 ## Last Updated
+
+**Date**: 2026-12-29 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "A second independent review": the forged-reviewer-key
+finding and its fix (a composite key is named by the hash of the whole
+key), three open findings, and which earlier statements here were wrong.
 
 **Date**: 2026-12-29 (2)
 **Updated By**: Claude Code (Fable 5.2)

@@ -147,10 +147,9 @@ impl SignerClassifier {
     #[must_use]
     pub fn is_identified_checker(&self, pubkey_hex: &str) -> bool {
         !self.public.iter().any(|known| known == pubkey_hex)
-            && self
-                .checker_prefixes
-                .iter()
-                .any(|prefix| pubkey_hex.starts_with(prefix.as_str()))
+            && self.checker_prefixes.iter().any(|prefix| {
+                crate::signature::signer_identity(pubkey_hex).starts_with(prefix.as_str())
+            })
     }
 
     /// Classify one stamp's public key.
@@ -169,7 +168,11 @@ impl SignerClassifier {
             return SignerClass::Agent;
         }
         match &self.reviewer_prefix {
-            Some(prefix) if pubkey_hex.starts_with(prefix.as_str()) => SignerClass::Reviewer,
+            Some(prefix)
+                if crate::signature::signer_identity(pubkey_hex).starts_with(prefix.as_str()) =>
+            {
+                SignerClass::Reviewer
+            }
             _ if self.is_identified_checker(pubkey_hex) => SignerClass::Checker,
             _ => SignerClass::Unknown,
         }
@@ -427,6 +430,47 @@ mod tests {
 
     fn pubkey(passphrase: &str) -> String {
         crate::signature::StageKeypair::derive(passphrase).pubkey_hex()
+    }
+
+    /// Found by review. The leading 32 bytes of a composite key are the
+    /// ML-DSA half's matrix seed, which whoever makes the key chooses: a
+    /// key can be made to begin with anybody's key. So a composite key is
+    /// named by the hash of all of it, and its own leading bytes name
+    /// nobody.
+    #[test]
+    fn a_composite_key_is_not_named_by_its_leading_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let alice = pubkey("alice-passphrase");
+        let alice_composite = crate::signature::composite_pubkey_hex("alice-passphrase");
+        // Keys as a forger makes them: beginning with Alice's version-1
+        // key, or with the start of her composite key.
+        let forged_from = |start: &str| format!("{start}{}", &"5a".repeat(1984)[start.len()..]);
+        for (configured, forged) in [
+            (alice.as_str(), forged_from(&alice)),
+            (&alice_composite[..64], forged_from(&alice_composite[..64])),
+        ] {
+            let config = config_in(tmp.path()).with_reviewer_key_prefix(configured);
+            assert_eq!(forged.len(), alice_composite.len());
+            assert!(forged.starts_with(configured));
+            assert_ne!(classify_signer(&forged, &config), SignerClass::Reviewer);
+            let checkers = config_in(tmp.path()).with_required_checker_keys([configured]);
+            assert_ne!(classify_signer(&forged, &checkers), SignerClass::Checker);
+        }
+        // Her composite key is named by its hash, in full or by a prefix.
+        let name = crate::signature::signer_identity(&alice_composite).into_owned();
+        assert_eq!(name.len(), 64);
+        assert!(!alice_composite.starts_with(&name));
+        for configured in [&name[..], &name[..32]] {
+            let config = config_in(tmp.path()).with_reviewer_key_prefix(configured);
+            assert_eq!(
+                classify_signer(&alice_composite, &config),
+                SignerClass::Reviewer
+            );
+        }
+        // A version-1 key is named by itself, as before.
+        let config = config_in(tmp.path()).with_reviewer_key_prefix(&alice[..32]);
+        assert_eq!(classify_signer(&alice, &config), SignerClass::Reviewer);
+        assert_eq!(crate::signature::signer_identity("zz"), "(not a key)");
     }
 
     #[test]

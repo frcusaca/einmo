@@ -1435,6 +1435,7 @@ fn cmd_restamp(args: RestampArgs) -> Result<ExitCode> {
                 "stage": stage.to_string(),
                 "suite": suite_name,
                 "pubkey": report.pubkey_hex,
+                "signer": crate::signature::signer_identity(&report.pubkey_hex),
                 "non_human": report.non_human,
                 "restamped": paths(&report.restamped),
                 "already": paths(&report.already),
@@ -1445,7 +1446,7 @@ fn cmd_restamp(args: RestampArgs) -> Result<ExitCode> {
         println!(
             "restamped {} artifact(s) at {stage} under {suite_name} (key {}…){}",
             report.restamped.len(),
-            &report.pubkey_hex[..16],
+            crate::signature::short_signer(&report.pubkey_hex, 16),
             if report.non_human {
                 " — the computer key: anyone can make this stamp"
             } else {
@@ -2142,18 +2143,25 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
         for stamp in file.stamps().entries() {
             // A version-1 stamp names no suite and prints as it always
             // has. Any other suite is named.
+            let key = stamp.pubkey_hex();
+            // A key of another suite is long, and is NAMED by a hash of
+            // all of it: that name is what a key prefix in `einmo.toml`
+            // is compared with, so it is what is shown.
             let suite = match stamp.suite() {
                 crate::SignatureSuite::Ed25519Argon2idV1 => String::new(),
+                other if args.full_keys => format!(
+                    " suite={other} signer={}",
+                    crate::signature::signer_identity(key)
+                ),
                 other => format!(" suite={other}"),
             };
-            let key = stamp.pubkey_hex();
             println!(
                 "  {} pubkey={} {} [{}]{suite}{}",
                 stamp.key(),
                 if args.full_keys {
                     key.to_string()
                 } else {
-                    format!("{}…", &key[..key.len().min(8)])
+                    format!("{}…", crate::signature::short_signer(key, 8))
                 },
                 stamp.timestamp(),
                 visible_text(stamp.produced_by()),
@@ -2501,6 +2509,7 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
             "unverifiable": ids(&stage.unverifiable),
             "signers": stage.signers.iter().map(|signer| serde_json::json!({
                 "pubkey": signer.pubkey_hex,
+                "signer": crate::signature::signer_identity(&signer.pubkey_hex),
                 "class": signer.class.word(),
                 "artifacts": signer.artifacts,
             })).collect::<Vec<_>>(),
@@ -2592,7 +2601,7 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
                 "  {:<9} {:>5} artifact(s)  {}…{note}",
                 signer.class.word(),
                 signer.artifacts,
-                &signer.pubkey_hex[..signer.pubkey_hex.len().min(16)],
+                crate::signature::short_signer(&signer.pubkey_hex, 16),
             );
         }
         match seal_state(config, stage.stage) {

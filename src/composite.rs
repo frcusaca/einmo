@@ -222,7 +222,13 @@ pub fn verify(public_key: &[u8], ctx: &[u8], message: &[u8], signature: &[u8]) -
     mldsa_ok & ed25519_ok
 }
 
-/// The SHA-256 of a composite public key, hex.
+/// The name of a composite public key: the SHA-256, in hex, of the WHOLE
+/// key — both halves.
+///
+/// A composite key is never named by its own leading bytes. Those are the
+/// ML-DSA half's `rho`, a matrix seed its owner chooses freely: anyone can
+/// make a working key that begins with any 32 bytes they like, another
+/// person's key included.
 #[must_use]
 pub fn fingerprint(public_key: &[u8]) -> String {
     hex::encode(Sha256::digest(public_key))

@@ -1881,9 +1881,13 @@ fn naming_the_reviewers_post_quantum_key_makes_the_gate_require_it() {
     let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
     let key = report["pubkey"].as_str().unwrap();
     assert_eq!(key.len(), 3968);
+    // Named by the hash of the whole key, never by its leading bytes.
+    let name = report["signer"].as_str().unwrap();
+    assert_eq!(name.len(), 64);
+    assert!(!key.starts_with(name));
     std::fs::write(
         suite.path().join("einmo.toml"),
-        format!("[signing]\nreviewer_key_prefix = \"{}\"\n", &key[..64]),
+        format!("[signing]\nreviewer_key_prefix = \"{name}\"\n"),
     )
     .unwrap();
 
@@ -1959,7 +1963,7 @@ fn minimum_suite_refuses_a_reviewer_attestation_under_an_older_suite() {
         "--json",
     ]);
     let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
-    config(&report["pubkey"].as_str().unwrap()[..64]);
+    config(report["signer"].as_str().unwrap());
     let gate = suite.run(&["verify", ".", "--level", "verified"]);
     assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
 }
@@ -2118,7 +2122,7 @@ fn minimum_suite_is_met_stage_by_stage_by_each_signer_restamping() {
         suite.path().join("einmo.toml"),
         format!(
             "[signing]\nreviewer_key_prefix = \"{}\"\n\n[crypto]\nminimum_suite = \"{PQ_SUITE}\"\n",
-            &report["pubkey"].as_str().unwrap()[..64]
+            report["signer"].as_str().unwrap()
         ),
     )
     .unwrap();

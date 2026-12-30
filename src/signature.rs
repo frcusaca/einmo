@@ -660,6 +660,31 @@ pub(crate) fn now_iso8601() -> String {
         .expect("ISO-8601 formatting cannot fail")
 }
 
+/// What a configured key prefix is compared with: how a signer is NAMED.
+///
+/// A version-1 key (32 bytes) is named by itself. Any other key — a
+/// composite one — is named by [`crate::composite::fingerprint`] of the
+/// whole key, never by its own leading bytes, which its owner can choose
+/// (see there). A key that is not hex has no name and matches nothing.
+#[must_use]
+pub fn short_signer(pubkey_hex: &str, length: usize) -> String {
+    let name = signer_identity(pubkey_hex);
+    name[..name.len().min(length)].to_string()
+}
+
+/// What a configured key prefix is compared with: how a signer is NAMED.
+/// (Shown to a person shortened, by [`short_signer`].)
+#[must_use]
+pub fn signer_identity(pubkey_hex: &str) -> std::borrow::Cow<'_, str> {
+    if pubkey_hex.len() == 64 {
+        return std::borrow::Cow::Borrowed(pubkey_hex);
+    }
+    match hex::decode(pubkey_hex) {
+        Ok(bytes) => std::borrow::Cow::Owned(crate::composite::fingerprint(&bytes)),
+        Err(_) => std::borrow::Cow::Borrowed("(not a key)"),
+    }
+}
+
 impl Stamps {
     /// An empty stamp chain.
     #[must_use]
@@ -679,12 +704,14 @@ impl Stamps {
         self.entries.iter().rev().find(|s| s.is_stage())
     }
 
-    /// `true` if any stamp's pubkey starts with `prefix`.
+    /// `true` if any stamp's signer is named by `prefix`
+    /// (the key itself for a version-1 key, the hash of the whole key
+    /// for any other).
     #[must_use]
     pub fn stamped_by(&self, prefix: &str) -> bool {
         self.entries
             .iter()
-            .any(|s| s.pubkey_hex.starts_with(prefix))
+            .any(|s| signer_identity(&s.pubkey_hex).starts_with(prefix))
     }
 
     /// `true` if a stamp under `stage_key` (e.g. `"stage:output"`) exists
