@@ -1068,7 +1068,7 @@ fn weak_prefix(level: ValidationLevel, setting: &'static str, prefix: &str) -> O
 
 fn evaluate_verified_attestation(
     file: &EinmoFile,
-    expected_prefix: Option<&str>,
+    expected_names: &[&str],
     expected_suite: Option<crate::SignatureSuite>,
     classifier: &crate::census::SignerClassifier,
 ) -> AttestationPolicyResult {
@@ -1087,10 +1087,15 @@ fn evaluate_verified_attestation(
     // The reviewer's attestation: a `stage:verified` stamp from the named
     // key and, when a suite is required, under that suite. A stamp under
     // another suite is not the reviewer's attestation, whoever's key it is.
-    let expected_reviewer_match = expected_prefix.map(|prefix| {
+    // (The reviewer may be configured under several names: their key
+    // under each suite. Any of them, under an accepted suite, is theirs.)
+    let expected_reviewer_match = (!expected_names.is_empty()).then(|| {
         file.stamps().entries().iter().any(|stamp| {
+            let name = crate::signature::signer_identity(stamp.pubkey_hex());
             stamp.key() == Stage::Verified.stamp_key()
-                && crate::signature::signer_identity(stamp.pubkey_hex()).starts_with(prefix)
+                && expected_names
+                    .iter()
+                    .any(|expected| name.starts_with(expected))
                 && expected_suite.is_none_or(|minimum| stamp.suite() >= minimum)
         })
     });
@@ -1617,16 +1622,18 @@ impl EinmoTestRunner {
         let dir = self.config.stage_dir(Stage::Verified);
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
-        let expected_prefix = self.config.reviewer_key_prefix().map(str::to_string);
+        let expected_names = self.config.reviewer_key_names();
+        // For messages: the name, or the names with "or" between them.
+        let expected_prefix = (!expected_names.is_empty()).then(|| expected_names.join(" or "));
         // Built once: it derives the key of every passphrase stored in
         // einmo.toml, and each derivation is a deliberate Argon2id cost.
         let classifier = crate::census::SignerClassifier::new(&self.config);
         let mut out = Vec::new();
-        if let Some(prefix) = &expected_prefix {
+        for name in &expected_names {
             out.extend(weak_prefix(
                 ValidationLevel::Verified,
                 "reviewer_key_prefix",
-                prefix,
+                name,
             ));
         }
         // Something is held out as verified, and nothing says by whom it
@@ -1641,7 +1648,7 @@ impl EinmoTestRunner {
             };
             let policy = evaluate_verified_attestation(
                 &file,
-                expected_prefix.as_deref(),
+                &expected_names,
                 self.config.minimum_suite(),
                 &classifier,
             );
@@ -1665,15 +1672,12 @@ impl EinmoTestRunner {
             if let (Some(false), Some(prefix)) =
                 (policy.expected_reviewer_match, expected_prefix.as_ref())
             {
-                // A post-quantum key is 3968 hex characters: name each key
-                // found by its first 64, which is all of a version-1 key.
+                // Each key found, by its name: a version-1 key itself, the
+                // hash of the whole of any other.
                 let mut found: Vec<String> = policy
                     .verified_signers
                     .iter()
-                    .map(|key| match key.get(..64) {
-                        Some(head) if key.len() > 64 => format!("{head}…"),
-                        _ => key.clone(),
-                    })
+                    .map(|key| crate::signature::signer_identity(key).into_owned())
                     .collect();
                 found.sort();
                 found.dedup();
@@ -1693,9 +1697,10 @@ impl EinmoTestRunner {
     /// Has the configured reviewer's key signed anything in `checked/` at a
     /// stage below verified? Asked only when a reviewer key is configured.
     fn reviewer_key_below_verified_problems(&self) -> Result<Vec<Problem>> {
-        let Some(prefix) = self.config.reviewer_key_prefix().filter(|p| !p.is_empty()) else {
+        let names = self.config.reviewer_key_names();
+        if names.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         let dir = self.config.stage_dir(Stage::Checked);
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
@@ -1705,8 +1710,9 @@ impl EinmoTestRunner {
                 continue; // reported by the stage-pair check
             };
             for stamp in file.stamps().entries() {
+                let name = crate::signature::signer_identity(stamp.pubkey_hex());
                 if stamp.key() != Stage::Verified.stamp_key()
-                    && crate::signature::signer_identity(stamp.pubkey_hex()).starts_with(prefix)
+                    && names.iter().any(|reviewer| name.starts_with(reviewer))
                 {
                     out.push(Problem::ReviewerKeyBelowVerified {
                         path: rel.clone(),

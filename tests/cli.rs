@@ -1780,6 +1780,17 @@ fn a_restamped_artifact_promotes_and_the_reviewer_can_restamp_verified() {
         "{}",
         ran.out
     );
+    // Found by review: at verified it says what is there before it signs,
+    // because a relabelled version-1 stamp looks like an attestation.
+    for said in [
+        "about to re-attest",
+        "(2 at verified)",
+        "  a.txt.einmo\n",
+        "  b.txt.einmo\n",
+        "stop now",
+    ] {
+        assert!(ran.err.contains(said), "{said:?} not in:\n{}", ran.err);
+    }
     let gate = suite.run(&["verify", ".", "--level", "verified"]);
     assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
     let shown = suite.ok(&["show", "verified/a.txt.einmo"]);
@@ -1901,10 +1912,98 @@ fn naming_the_reviewers_post_quantum_key_makes_the_gate_require_it() {
     let gate = suite.run(&["verify", ".", "--level", "verified"]);
     assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
 }
+/// (The maintainer's decision of 2026-12-30.) `reviewer_key_prefix` may
+/// list the reviewer's key under each suite, so the one `einmo.toml` is
+/// right before the migration, during it, and after `minimum_suite` is set.
+#[test]
+fn one_einmo_toml_names_the_reviewer_through_a_migration() {
+    let reviewer = "a long phrase only the reviewer knows";
+    let suite = checked_by("the checker's passphrase");
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        reviewer,
+    ]);
+    let census = suite.ok(&["census", ".", "--json"]);
+    let legacy = census
+        .out
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .flat_map(|value| find_pubkeys(&value))
+        .next_back()
+        .unwrap();
+    // Learn the post-quantum name from one restamped case.
+    let ran = suite.ok(&[
+        "restamp",
+        ".",
+        "verified",
+        "a.txt",
+        "--passphrase",
+        reviewer,
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
+    let name = report["signer"].as_str().unwrap().to_string();
+    let config = |minimum: &str| {
+        std::fs::write(
+            suite.path().join("einmo.toml"),
+            format!("[signing]\nreviewer_key_prefix = [\"{legacy}\", \"{name}\"]\n{minimum}"),
+        )
+        .unwrap();
+    };
+    let gate = || suite.run(&["verify", ".", "--level", "verified"]);
+
+    // During: one case restamped, one not; no minimum yet. Both are the
+    // reviewer's.
+    config("");
+    let during = gate();
+    assert_eq!(during.code, 0, "{}\n{}", during.out, during.err);
+    let census = suite.ok(&["census", "."]);
+    assert!(
+        census.out.contains(&format!("{legacy} or {name}")),
+        "{}",
+        census.out
+    );
+
+    // The minimum is set before the migration is finished: the case with
+    // only a version-1 attestation is named, the other is not.
+    suite.ok(&[
+        "restamp",
+        ".",
+        "checked",
+        "--passphrase",
+        "the checker's passphrase",
+    ]);
+    let minimum = format!("\n[crypto]\nminimum_suite = \"{PQ_SUITE}\"\n");
+    config(&minimum);
+    let early = gate();
+    assert_eq!(early.code, 1, "{}\n{}", early.out, early.err);
+    assert!(
+        early
+            .err
+            .contains("b.txt.einmo: expected reviewer is absent"),
+        "{}",
+        early.err
+    );
+    assert!(
+        !early.err.contains("a.txt.einmo: expected reviewer"),
+        "{}",
+        early.err
+    );
+
+    // After: everything restamped; the same file.
+    suite.ok(&["restamp", ".", "verified", "--passphrase", reviewer]);
+    let after = gate();
+    assert_eq!(after.code, 0, "{}\n{}", after.out, after.err);
+}
 
 /// `[crypto] minimum_suite` makes the suite part of the requirement: a
 /// version-1 attestation no longer counts, even from the very key that is
-/// named. (Without it, a version-1 key that shared the named prefix would
+/// named. (See also `one_einmo_toml_names_the_reviewer_through_a_migration`.) (Without it, a version-1 key that shared the named prefix would
 /// satisfy a requirement meant for the post-quantum key.)
 #[test]
 fn minimum_suite_refuses_a_reviewer_attestation_under_an_older_suite() {
@@ -2281,6 +2380,45 @@ fn a_delegation_filed_under_verified_is_not_a_test_case() {
         "{}",
         gate.err
     );
+}
+
+/// (The maintainer's decision of 2026-12-30.) Found by review: a
+/// revocation was lifted by moving its file away. Now the roster says it
+/// was revoked, and nothing the agent signs counts.
+#[test]
+fn deleting_a_revocation_does_not_bring_the_delegation_back() {
+    let (suite, agent) = Suite::with_identified_signers();
+    assert_eq!(
+        suite
+            .delegate("ci", &agent, "2026-01-01", "2999-01-01")
+            .code,
+        0
+    );
+    let listed = suite.ok(&["delegations", "."]);
+    assert!(
+        listed.out.contains("roster 1, signed by the reviewer"),
+        "{}",
+        listed.out
+    );
+    suite.ok(&["undelegate", ".", "--name", "ci", "--passphrase", REVIEWER]);
+    std::fs::remove_file(suite.path().join("einmo.agents/ci.revoked.einmo")).unwrap();
+
+    let listed = suite.ok(&["delegations", "."]);
+    assert!(
+        listed
+            .out
+            .contains("was revoked, the roster says, and its revocation is missing"),
+        "{}",
+        listed.out
+    );
+    let late = suite.agent_promotes(&["--claim", "claim.toml"]);
+    assert_ne!(late.code, 0, "{}", late.out);
+    assert!(!suite.exists("checked/a.txt.einmo"));
+    // And without the roster, nothing counts either.
+    std::fs::remove_file(suite.path().join("einmo.agents/roster.einmo")).unwrap();
+    let late = suite.agent_promotes(&["--claim", "claim.toml"]);
+    assert_ne!(late.code, 0, "{}", late.out);
+    assert!(!suite.exists("checked/a.txt.einmo"));
 }
 
 /// The whole exchange: the reviewer delegates; the agent promotes with its

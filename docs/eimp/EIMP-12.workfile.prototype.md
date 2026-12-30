@@ -215,6 +215,25 @@ and the test suite does not have.
 
 **Open — these need a design decision, not a patch:**
 
+- **R2 — decided by the maintainer 2026-12-30: a signed roster; built.**
+  `einmo.agents/roster.einmo` is the reviewer's signed, numbered list of
+  every delegation and the revocation that ended it, each by the SHA-256
+  of its file. A delegation counts only as the latest roster lists it:
+  a deleted revocation leaves "revoked, and its revocation is missing";
+  a restored delegation is a file the roster does not list; no roster, or
+  one not signed by the configured reviewer, and nothing counts.
+  `delegate` and `undelegate` sign a new roster, one number higher
+  (`undelegate` of a name whose file was deleted by hand takes it off).
+  `delegations` prints the number. Code: `src/delegation.rs` (`Roster`,
+  `read_roster`, `write_roster`, `Delegations::load`). Tests:
+  `a_file_taken_away_brings_nothing_back`,
+  `deleting_a_revocation_does_not_bring_the_delegation_back`.
+  **What it does not do:** an older roster put back together with the
+  files it listed is a consistent older state. The number exists so a
+  record kept elsewhere can say which roster is current; einmo keeps no
+  such record. And R5 below is untouched: someone who still holds a
+  revoked key can date a claim before the revocation.
+  What follows is the finding as first written.
 - **R2. A revocation is undone by removing its file, and a removed
   delegation by restoring it** (**choice 7 overstated this**). Nothing the
   reviewer signed says a revocation exists. Git history shows the removal;
@@ -276,6 +295,11 @@ file to `einmo.agents/`; only the reviewer can make one that counts.
   that branch.
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: R2 — the signed roster (the maintainer's decision): what was
+built, its tests, and what it does not do.
 
 **Date**: 2026-12-29 (3)
 **Updated By**: Claude Code (Fable 5.2)

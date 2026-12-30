@@ -1164,12 +1164,23 @@ fn cmd_delegations(args: CensusArgs) -> Result<ExitCode> {
             .collect();
         println!(
             "{}",
-            serde_json::json!({ "delegations": valid, "refused": loaded.refused() })
+            serde_json::json!({
+                "roster": loaded.roster_number(),
+                "delegations": valid,
+                "refused": loaded.refused(),
+            })
         );
         return Ok(ExitCode::SUCCESS);
     }
     if loaded.valid().is_empty() && loaded.refused().is_empty() {
         println!("no delegations");
+    }
+    if let Some(number) = loaded.roster_number() {
+        println!(
+            "roster {number}, signed by the reviewer: only what it lists counts. (An older \
+             roster put back with its files would read the same way; note this number \
+             where it cannot be changed.)"
+        );
     }
     for delegation in loaded.valid() {
         let terms = delegation.terms();
@@ -1415,6 +1426,43 @@ fn cmd_restamp(args: RestampArgs) -> Result<ExitCode> {
     require_named_at(ids.as_deref(), stage, &config, "restamp")?;
     note_live_review(&args.work_dir, "Restamping");
     let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
+    // At verified, say what is there BEFORE the passphrase is asked for,
+    // as `promote` does. A version-1 stamp does not sign its stage name:
+    // a file whose `stage:checked` stamp was relabelled looks, to this
+    // command, like one this key attested, and re-attesting it makes that
+    // permanent. The person is the check.
+    if stage == Stage::Verified {
+        let dir = config.stage_dir(stage);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())?;
+        let named: Option<Vec<PathBuf>> = ids.as_ref().map(|ids| {
+            ids.iter()
+                .map(|id| crate::stage::mirror_input_path(Path::new(id.as_str())))
+                .collect()
+        });
+        let listed: Vec<&PathBuf> = present
+            .iter()
+            .filter(|rel| !rel.starts_with("flagged"))
+            .filter(|rel| named.as_ref().is_none_or(|named| named.contains(rel)))
+            .collect();
+        eprintln!(
+            "einmo: about to re-attest, under your key, every artifact below that carries its \
+             version-1 `stage:verified` stamp ({} at verified{}):",
+            listed.len(),
+            if args.filter.is_some() {
+                ", before --filter"
+            } else {
+                ""
+            }
+        );
+        for rel in &listed {
+            eprintln!("  {}", rel.display());
+        }
+        eprintln!(
+            "einmo: a version-1 stamp does not say which stage it was made for. If any of \
+             these is one you did not attest at verified, stop now."
+        );
+    }
     let key = resolve_promotion_key(
         stage,
         args.passphrase.as_deref(),
@@ -2490,6 +2538,7 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
     };
     serde_json::json!({
         "reviewer_key_prefix": config.reviewer_key_prefix(),
+        "reviewer_key_names": config.reviewer_key_names(),
         "stamps_by_suite": census.stamps_by_suite(),
         "post_quantum_stamps": 0,
         "required_section_signer": config.required_section_signer(),
@@ -2545,18 +2594,16 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
         }
         None => out.push_str("no sealer required: the verified gate ignores seals\n"),
     }
-    match config.reviewer_key_prefix() {
-        Some(prefix) => {
+    match config.reviewer_key_names().join(" or ") {
+        prefix if !prefix.is_empty() => {
             let _ = writeln!(out, "reviewer key prefix configured: {prefix}");
         }
-        None => {
-            out.push_str("no reviewer key configured: no key can be reported as a reviewer's\n")
-        }
+        _ => out.push_str("no reviewer key configured: no key can be reported as a reviewer's\n"),
     }
     let configured_prefixes = config
-        .reviewer_key_prefix()
-        .map(|prefix| ("reviewer_key_prefix", prefix))
+        .reviewer_key_names()
         .into_iter()
+        .map(|prefix| ("reviewer_key_prefix", prefix))
         .chain(
             config
                 .required_section_signer()

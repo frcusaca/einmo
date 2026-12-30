@@ -83,7 +83,7 @@ pub struct SignerClassifier {
     /// Keys anyone can derive: the computer key, the stock compiled key, and
     /// the key of every passphrase written in `einmo.toml`.
     public: Vec<String>,
-    reviewer_prefix: Option<String>,
+    reviewer_names: Vec<String>,
     checker_prefixes: Vec<String>,
     /// Keys the suite's delegations name as agents'.
     agents: Vec<String>,
@@ -128,10 +128,11 @@ impl SignerClassifier {
                 })
                 .unwrap_or_default(),
             public,
-            reviewer_prefix: config
-                .reviewer_key_prefix()
-                .filter(|prefix| !prefix.is_empty())
-                .map(str::to_string),
+            reviewer_names: config
+                .reviewer_key_names()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             // An empty prefix would match every key; it names none.
             checker_prefixes: config
                 .required_checker_keys()
@@ -167,14 +168,17 @@ impl SignerClassifier {
         if self.agents.iter().any(|agent| agent == pubkey_hex) {
             return SignerClass::Agent;
         }
-        match &self.reviewer_prefix {
-            Some(prefix)
-                if crate::signature::signer_identity(pubkey_hex).starts_with(prefix.as_str()) =>
+        let name = crate::signature::signer_identity(pubkey_hex);
+        match () {
+            () if self
+                .reviewer_names
+                .iter()
+                .any(|reviewer| name.starts_with(reviewer.as_str())) =>
             {
                 SignerClass::Reviewer
             }
-            _ if self.is_identified_checker(pubkey_hex) => SignerClass::Checker,
-            _ => SignerClass::Unknown,
+            () if self.is_identified_checker(pubkey_hex) => SignerClass::Checker,
+            () => SignerClass::Unknown,
         }
     }
 }

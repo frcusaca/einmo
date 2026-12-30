@@ -491,11 +491,22 @@ test (`a_composite_key_is_not_named_by_its_leading_bytes`) holds it.
 
 Consequences, each the maintainer's to weigh:
 
-- `reviewer_key_prefix` holds one name. A suite that sets `minimum_suite`
-  names the reviewer's post-quantum key (its hash); the version-1 key then
-  no longer matches a post-quantum stamp. That is the reviewer's case (c)
-  turned the right way round, and it means **migration changes
-  `einmo.toml`**.
+- `reviewer_key_prefix` held one name, so a suite that set
+  `minimum_suite` had to swap the name in `einmo.toml` at the same moment.
+  **Decided by the maintainer, 2026-12-30: allow a list.**
+  `reviewer_key_prefix = ["<version-1 key>", "<post-quantum name>"]` names
+  the same reviewer under each suite; either matches, and `minimum_suite`
+  still decides which stamps count. One name written as a string is as
+  before. Up the `einmo.toml` chain a nearer file may lengthen a name or
+  leave one out, and may not add a key the file above does not name
+  (`config::stricter_names`). `census` prints the names with "or" between
+  them and its JSON has `reviewer_key_names`. Tests:
+  `the_reviewer_may_be_named_by_a_list_of_their_keys`,
+  `a_nearer_file_narrows_the_reviewers_names_and_cannot_add_one`,
+  `one_einmo_toml_names_the_reviewer_through_a_migration` (end to end:
+  before the minimum, minimum set too early, after). Not done: the library
+  type still has `reviewer_key_prefix()` returning the first name; README
+  §configuration on this branch does not describe the list.
 - Nothing in a file links a reviewer's version-1 key to their composite
   key. The link is the passphrase, at `restamp`.
 
@@ -507,7 +518,11 @@ that can no longer be told from a real one. `jia` already refuses the
 reviewer's key below verified when `reviewer_key_prefix` is set, which
 bounds this to suites that signed before naming a reviewer. A fix would
 have `restamp` at verified list what it is about to sign and ask, as
-`promote` does (choice 12 left that out).
+`promote` does (choice 12 left that out). **Partly done, later the same
+day:** `restamp … verified` now lists every artifact at verified, with the
+warning, before the passphrase is asked for. It is a notice, not a check:
+with `--passphrase` on the command line nothing waits for an answer, and
+einmo itself still cannot tell a relabelled stamp from a real one.
 
 **3. `minimum_suite` at output and checked is met by anyone's post-quantum
 stamp (low; open, by design of those stages).**
@@ -528,6 +543,16 @@ derivation; `restamp` by another passphrase; the `einmo.toml` chain not
 lowering `minimum_suite`.
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `reviewer_key_prefix` may be a list (the maintainer's
+decision): what was built, the tests, and what was not done.
+
+**Date**: 2026-12-29 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Finding 2 of the second review: `restamp` at verified lists
+what is there before signing; what that does and does not do.
 
 **Date**: 2026-12-29 (3)
 **Updated By**: Claude Code (Fable 5.2)

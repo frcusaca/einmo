@@ -34,6 +34,149 @@ const STAMP_KEY: &str = "stage:delegation";
 /// The body section, and stamp, of a revocation.
 const REVOCATION_SECTION: &str = "REVOCATION";
 const REVOCATION_STAMP_KEY: &str = "stage:revocation";
+/// The roster's file name stem: `einmo.agents/roster.einmo`.
+const ROSTER: &str = "roster";
+const ROSTER_SECTION: &str = "ROSTER";
+const ROSTER_STAMP_KEY: &str = "stage:roster";
+
+/// The reviewer's signed, numbered list of every delegation of the suite
+/// and, for each, the revocation that ended it if one did — each named by
+/// the SHA-256 of its file.
+///
+/// A delegation counts only as the latest roster lists it. So a file taken
+/// away cannot bring anything back: deleting a revocation leaves the
+/// roster saying "revoked, by a file that is missing", and restoring a
+/// deleted delegation restores a file the roster does not list. `delegate`
+/// and `undelegate` sign a new roster, one number higher, each time.
+///
+/// What it does not do: an older roster put back together with the files
+/// it listed is a consistent older state. The number is there so that a
+/// record kept elsewhere (a commit message, a release note) can say which
+/// roster is current; einmo keeps no such record.
+#[derive(Debug, Clone, Default)]
+struct Roster {
+    number: u64,
+    signer: String,
+    /// `(name, delegation digest, revocation digest or "")`.
+    live: Vec<(String, String, String)>,
+}
+
+fn roster_path(work_dir: &Path) -> PathBuf {
+    work_dir.join(AGENTS_DIR).join(format!("{ROSTER}.einmo"))
+}
+
+/// The SHA-256 of a file's bytes, hex; empty if there is no such file.
+fn file_digest(path: &Path) -> String {
+    use sha2::{Digest as _, Sha256};
+    std::fs::read(path)
+        .map(|bytes| hex::encode(Sha256::digest(bytes)))
+        .unwrap_or_default()
+}
+
+/// Every delegation name the directory holds a file for, sorted.
+fn names_on_disk(work_dir: &Path) -> Result<Vec<String>> {
+    let dir = work_dir.join(AGENTS_DIR);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| EinmoError::io(&dir, e))?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|file| file.strip_suffix(".einmo").map(str::to_string))
+        .filter(|stem| !stem.ends_with(".revoked") && stem != ROSTER)
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+fn read_roster(config: &TestConfig) -> Result<Option<Roster>> {
+    let path = roster_path(config.work_dir());
+    if !path.exists() {
+        return Ok(None);
+    }
+    let (body, signer) = read_record(
+        &path,
+        config.suite_name(),
+        &format!("{AGENTS_DIR}/{ROSTER}"),
+        ROSTER_SECTION,
+        ROSTER_STAMP_KEY,
+    )?;
+    let refuse = |why: &str| EinmoError::Verification(format!("{}: {why}", path.display()));
+    let table: toml::Table = body.parse().map_err(|_| refuse("is not readable"))?;
+    let number = table
+        .get("number")
+        .and_then(toml::Value::as_integer)
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| refuse("has no number"))?;
+    let live = table
+        .get("live")
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| refuse("has no list"))?
+        .iter()
+        .map(|entry| {
+            let fields: Option<Vec<&str>> = entry
+                .as_array()
+                .and_then(|fields| fields.iter().map(toml::Value::as_str).collect());
+            match fields.as_deref() {
+                Some([name, delegation, revocation]) => Ok((
+                    (*name).to_string(),
+                    (*delegation).to_string(),
+                    (*revocation).to_string(),
+                )),
+                _ => Err(refuse("has an entry that is not name, hash, hash")),
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(Roster {
+        number,
+        signer,
+        live,
+    }))
+}
+
+/// Sign a new roster, one number above the last, listing every delegation
+/// file `principal` signed as it now stands, with its revocation if any.
+fn write_roster(config: &TestConfig, principal: &StageKeypair) -> Result<u64> {
+    let work_dir = config.work_dir();
+    let number = match read_roster(config) {
+        Ok(Some(roster)) => roster.number + 1,
+        Ok(None) => 1,
+        Err(error) => {
+            return Err(EinmoError::Config(format!(
+                "{error}. The roster cannot be read, so its number cannot be continued: \
+                 restore it, or delete it to begin again at 1"
+            )));
+        }
+    };
+    let mut entries = String::new();
+    for name in names_on_disk(work_dir)? {
+        let Ok(delegation) = validate_name(&name).and_then(|()| read_one(config, &name)) else {
+            continue; // not a delegation that reads: nothing to list
+        };
+        if delegation.principal_key != principal.pubkey_hex() {
+            continue; // another key's: not this principal's to list
+        }
+        entries.push_str(&format!(
+            "  [{:?}, {:?}, {:?}],\n",
+            name,
+            file_digest(&delegation_path(work_dir, &name)),
+            file_digest(&revocation_path(work_dir, &name)),
+        ));
+    }
+    let bytes = signed_record(
+        config,
+        format!("{AGENTS_DIR}/{ROSTER}"),
+        ROSTER_SECTION,
+        format!("number = {number}\nlive = [\n{entries}]\n"),
+        ROSTER_STAMP_KEY,
+        principal,
+    )?;
+    let path = roster_path(work_dir);
+    crate::stage::ensure_parent_dir(&path)?;
+    std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))?;
+    Ok(number)
+}
 
 /// The terms a principal signs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,11 +419,12 @@ fn validate_name(name: &str) -> Result<()> {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if plain {
+    if plain && name != ROSTER {
         Ok(())
     } else {
         Err(EinmoError::Config(format!(
-            "a delegation's name is letters, digits, `-` and `_` (at most 64): {name:?}"
+            "a delegation's name is letters, digits, `-` and `_` (at most 64), and not \
+             `{ROSTER}`: {name:?}"
         )))
     }
 }
@@ -351,6 +495,7 @@ pub fn delegate(
     )?;
     crate::stage::ensure_parent_dir(&path)?;
     std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))?;
+    write_roster(config, principal)?;
     Ok(path)
 }
 
@@ -364,6 +509,17 @@ pub fn delegate(
 pub fn revoke(config: &TestConfig, name: &str, principal: &KeySource) -> Result<PathBuf> {
     let principal = &StageKeypair::derive(principal.passphrase());
     validate_name(name)?;
+    // A delegation whose file was deleted by hand is still on the roster,
+    // which then names a missing file: signing a new roster takes it off.
+    if !delegation_path(config.work_dir(), name).exists()
+        && read_roster(config)?.is_some_and(|roster| {
+            roster.signer == principal.pubkey_hex()
+                && roster.live.iter().any(|(listed, _, _)| listed == name)
+        })
+    {
+        write_roster(config, principal)?;
+        return Ok(roster_path(config.work_dir()));
+    }
     let delegation = read_one(config, name)?;
     if delegation.principal_key != principal.pubkey_hex() {
         return Err(EinmoError::Config(format!(
@@ -388,7 +544,19 @@ pub fn revoke(config: &TestConfig, name: &str, principal: &KeySource) -> Result<
         principal,
     )?;
     std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))?;
+    write_roster(config, principal)?;
     Ok(path)
+}
+
+/// Whether `pubkey_hex` is the suite's configured reviewer's, by the
+/// signer's NAME: a key of another suite can be made to begin with any
+/// bytes.
+fn is_reviewer(config: &TestConfig, pubkey_hex: &str) -> bool {
+    let name = crate::signature::signer_identity(pubkey_hex);
+    config
+        .reviewer_key_names()
+        .iter()
+        .any(|reviewer| name.starts_with(reviewer))
 }
 
 fn refuse_public_principal(principal: &StageKeypair) -> Result<()> {
@@ -498,6 +666,8 @@ fn read_one(config: &TestConfig, name: &str) -> Result<Delegation> {
 /// authorizes.
 #[derive(Debug, Clone, Default)]
 pub struct Delegations {
+    /// The number of the roster in force, if one reads.
+    roster_number: Option<u64>,
     valid: Vec<Delegation>,
     /// Files that are present and do not count, each with why.
     refused: Vec<String>,
@@ -513,40 +683,90 @@ impl Delegations {
     ///
     /// Returns [`EinmoError::Io`] if the directory cannot be listed.
     pub fn load(config: &TestConfig) -> Result<Self> {
-        let dir = config.work_dir().join(AGENTS_DIR);
+        let work_dir = config.work_dir();
         let mut loaded = Delegations::default();
-        if !dir.is_dir() {
-            return Ok(loaded);
+        let names = names_on_disk(work_dir)?;
+        // The roster first: nothing counts but as it lists it.
+        let roster = match read_roster(config) {
+            Ok(Some(roster)) if is_reviewer(config, &roster.signer) => roster,
+            Ok(Some(roster)) => {
+                loaded.refused.push(format!(
+                    "{ROSTER}: signed by {}…, which is not this suite's configured reviewer; \
+                     no delegation counts",
+                    &roster.signer[..16]
+                ));
+                Roster::default()
+            }
+            Ok(None) if names.is_empty() => return Ok(loaded),
+            Ok(None) => {
+                loaded.refused.push(format!(
+                    "{ROSTER}: there is none ({}); no delegation counts without the \
+                     reviewer's roster — `einmo delegate` and `einmo undelegate` sign one",
+                    roster_path(work_dir).display()
+                ));
+                Roster::default()
+            }
+            Err(error) => {
+                loaded
+                    .refused
+                    .push(format!("{ROSTER}: {error}; no delegation counts"));
+                Roster::default()
+            }
+        };
+        loaded.roster_number = (roster.number > 0).then_some(roster.number);
+        for (listed, _, _) in &roster.live {
+            if !names.contains(listed) {
+                loaded.refused.push(format!(
+                    "{listed}: on the roster, and its file is missing (`einmo undelegate \
+                     --name {listed}` signs a roster without it)"
+                ));
+            }
         }
-        let mut names: Vec<String> = std::fs::read_dir(&dir)
-            .map_err(|e| EinmoError::io(&dir, e))?
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter_map(|file| file.strip_suffix(".einmo").map(str::to_string))
-            .filter(|stem| !stem.ends_with(".revoked"))
-            .collect();
-        names.sort();
         for name in names {
-            let read = validate_name(&name).and_then(|()| read_one(config, &name));
-            match read {
-                Ok(delegation) => match config.reviewer_key_prefix() {
-                    Some(prefix)
-                        if !prefix.is_empty()
-                            // By the signer's NAME: a key of another suite
-                            // can be made to begin with any bytes.
-                            && crate::signature::signer_identity(&delegation.principal_key)
-                                .starts_with(prefix) =>
-                    {
-                        loaded.valid.push(delegation);
+            let read = validate_name(&name)
+                .and_then(|()| read_one(config, &name))
+                .map_err(|error| error.to_string())
+                .and_then(|delegation| {
+                    let refuse = |why: &str| Err(why.to_string());
+                    let Some((_, delegation_digest, revocation_digest)) =
+                        roster.live.iter().find(|(listed, _, _)| *listed == name)
+                    else {
+                        return refuse(
+                            "is not on the reviewer's roster: it was taken off it, or never \
+                             put on",
+                        );
+                    };
+                    if *delegation_digest != file_digest(&delegation_path(work_dir, &name)) {
+                        return refuse("is not the file the reviewer's roster lists");
                     }
-                    _ => loaded.refused.push(format!(
-                        "{name}: signed by {}…, which is not this suite's configured reviewer",
-                        &delegation.principal_key[..16]
-                    )),
-                },
+                    let revocation = file_digest(&revocation_path(work_dir, &name));
+                    if *revocation_digest != revocation {
+                        return refuse(if revocation.is_empty() {
+                            "was revoked, the roster says, and its revocation is missing"
+                        } else {
+                            "has a revocation the reviewer's roster does not list"
+                        });
+                    }
+                    Ok(delegation)
+                });
+            match read {
+                Ok(delegation) if is_reviewer(config, &delegation.principal_key) => {
+                    loaded.valid.push(delegation);
+                }
+                Ok(delegation) => loaded.refused.push(format!(
+                    "{name}: signed by {}…, which is not this suite's configured reviewer",
+                    &delegation.principal_key[..16]
+                )),
                 Err(error) => loaded.refused.push(format!("{name}: {error}")),
             }
         }
         Ok(loaded)
+    }
+
+    /// The number of the reviewer's roster in force, if one reads.
+    #[must_use]
+    pub fn roster_number(&self) -> Option<u64> {
+        self.roster_number
     }
 
     /// The delegations that count.
@@ -767,14 +987,98 @@ mod tests {
         let copied = delegation_path(payments.work_dir(), "ci");
         std::fs::create_dir_all(copied.parent().unwrap()).unwrap();
         std::fs::copy(&signed, &copied).unwrap();
+        // With its roster, which is for the other suite too.
+        std::fs::copy(
+            roster_path(low.work_dir()),
+            roster_path(payments.work_dir()),
+        )
+        .unwrap();
         let loaded = Delegations::load(&payments).unwrap();
         assert!(loaded.valid().is_empty());
         assert!(!loaded.names_agent(&agent));
+        assert_eq!(loaded.refused().len(), 2, "{:?}", loaded.refused());
+        for refused in loaded.refused() {
+            assert!(
+                refused.contains("signed for the suite \"lowstakes\""),
+                "{refused}"
+            );
+        }
+    }
+
+    /// (The maintainer's decision of 2026-12-30, after the independent
+    /// review: a revocation was undone by deleting its file.) A delegation
+    /// counts only as the reviewer's latest roster lists it, so a file
+    /// taken away brings nothing back.
+    #[test]
+    fn a_file_taken_away_brings_nothing_back() {
+        let principal = KeySource::from_passphrase("the maintainer's passphrase");
+        let (_tmp, config) = suite_for(&principal);
+        let work = config.work_dir().to_path_buf();
+        let load = || Delegations::load(&config).unwrap();
+        let refused_says = |what: &str| {
+            let loaded = load();
+            assert!(
+                loaded
+                    .refused()
+                    .iter()
+                    .any(|refused| refused.contains(what)),
+                "{what:?} not in {:?}",
+                loaded.refused()
+            );
+            loaded
+        };
+
+        delegate(&config, "ci", &terms(&agent_key()), &principal).unwrap();
+        assert_eq!(load().roster_number(), Some(1));
+        revoke(&config, "ci", &principal).unwrap();
+        let loaded = load();
+        assert_eq!(loaded.roster_number(), Some(2));
+        assert!(loaded.refused().is_empty(), "{:?}", loaded.refused());
+        assert!(loaded.valid()[0].revoked_at().is_some());
+
+        // The revocation is deleted: the delegation does not come back.
+        let revocation = revocation_path(&work, "ci");
+        let kept = std::fs::read(&revocation).unwrap();
+        std::fs::remove_file(&revocation).unwrap();
+        let loaded = refused_says("was revoked, the roster says, and its revocation is missing");
+        assert!(loaded.valid().is_empty());
+        assert!(!loaded.names_agent(&agent_key()));
+        std::fs::write(&revocation, &kept).unwrap();
+        assert!(load().refused().is_empty());
+
+        // A delegation is deleted by hand, taken off the roster, and then
+        // put back: it is a file the roster does not list.
+        let other = StageKeypair::derive("another agent's key").pubkey_hex();
+        let path = delegate(&config, "night", &terms(&other), &principal).unwrap();
+        assert_eq!(load().valid().len(), 2);
+        let kept = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        refused_says("night: on the roster, and its file is missing");
+        revoke(&config, "night", &principal).unwrap();
+        let loaded = load();
+        assert_eq!(loaded.roster_number(), Some(4));
+        assert!(loaded.refused().is_empty(), "{:?}", loaded.refused());
+        std::fs::write(&path, &kept).unwrap();
+        let loaded = refused_says("night: is not on the reviewer's roster");
+        assert!(!loaded.names_agent(&other));
+        std::fs::remove_file(&path).unwrap();
+
+        // An altered roster, somebody else's roster, and none at all: no
+        // delegation counts.
+        let roster = roster_path(&work);
+        let genuine = std::fs::read_to_string(&roster).unwrap();
+        std::fs::write(&roster, genuine.replace("number = 4", "number = 9")).unwrap();
+        assert!(refused_says("roster: ").valid().is_empty());
+        std::fs::remove_file(&roster).unwrap();
+        assert!(refused_says("roster: there is none").valid().is_empty());
+        write_roster(&config, &StageKeypair::derive("somebody else entirely")).unwrap();
         assert!(
-            loaded.refused()[0].contains("signed for the suite \"lowstakes\""),
-            "{:?}",
-            loaded.refused()
+            refused_says("which is not this suite's configured reviewer; no delegation counts")
+                .valid()
+                .is_empty()
         );
+        // "roster" is not a delegation's name.
+        assert!(delegate(&config, ROSTER, &terms(&other), &principal).is_err());
     }
 
     #[test]
