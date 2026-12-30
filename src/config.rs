@@ -1188,9 +1188,17 @@ fn load_einmo_toml(work_dir: &Path) -> (EinmoTomlConfig, Option<String>) {
         }
     };
 
-    let crate_wide = find_crate_wise_toml(work_dir)
-        .and_then(|path| read(&path))
-        .unwrap_or_default();
+    // Every einmo.toml from the repository root down to the directory
+    // holding the suite, farthest first, each merged over the ones above
+    // it. A nearer file may add settings and tighten them; where it would
+    // replace who must sign, that is a conflict and nothing proceeds.
+    let mut conflicts: Vec<String> = Vec::new();
+    let mut crate_wide = EinmoTomlConfig::default();
+    for path in toml_chain(work_dir) {
+        if let Some(config) = read(&path) {
+            crate_wide = merge_toml_checked(crate_wide, config, &path, &mut conflicts);
+        }
+    }
 
     // The suite's own file: the first candidate that exists is the one in
     // effect. If it cannot be read, a later candidate is NOT used in its
@@ -1201,7 +1209,7 @@ fn load_einmo_toml(work_dir: &Path) -> (EinmoTomlConfig, Option<String>) {
     ];
     let merged = match candidates.iter().find(|path| path.exists()) {
         Some(path) => match read(path) {
-            Some(per_suite) => merge_toml(crate_wide, per_suite),
+            Some(per_suite) => merge_toml_checked(crate_wide, per_suite, path, &mut conflicts),
             None => crate_wide,
         },
         None => crate_wide,
@@ -1215,97 +1223,122 @@ fn load_einmo_toml(work_dir: &Path) -> (EinmoTomlConfig, Option<String>) {
             candidates[1].display()
         ));
     }
+    if let Some(conflict) = conflicts.into_iter().next() {
+        unreadable.get_or_insert(conflict);
+    }
     (merged, unreadable)
 }
 
-fn find_crate_wise_toml(work_dir: &Path) -> Option<PathBuf> {
+/// The `einmo.toml` files above a suite that apply to it, farthest first:
+/// one per directory from the repository root (the first directory, going
+/// up, that holds `.git`) down to the directory holding the suite.
+///
+/// Nothing above the repository root is read, and outside a repository
+/// nothing above the suite is read at all: a file in a shared parent
+/// (`/tmp/einmo.toml`) is not this suite's policy (INDEX decision 17,
+/// decided 2026-12-29).
+fn toml_chain(work_dir: &Path) -> Vec<PathBuf> {
     // Resolve first. `Path::parent` of a relative path stops at the current
     // directory, so `einmo verify .` run from inside the suite would never
     // look above it — and a restriction set in the repository's own
     // `einmo.toml` would apply or not depending on where the command ran.
     let cwd = std::env::current_dir().unwrap_or_default();
-    find_crate_wise_toml_from(work_dir, &cwd)
+    toml_chain_from(work_dir, &cwd)
 }
 
-/// [`find_crate_wise_toml`] with the current directory given explicitly.
-fn find_crate_wise_toml_from(work_dir: &Path, cwd: &Path) -> Option<PathBuf> {
+/// [`toml_chain`] with the current directory given explicitly.
+fn toml_chain_from(work_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
     let anchored = cwd.join(work_dir); // `join` keeps an absolute work_dir as is
     let work_dir = anchored.canonicalize().unwrap_or(anchored);
-    let mut dir = work_dir.parent()?;
-    loop {
-        let candidate = dir.join("einmo.toml");
-        if candidate.exists() {
-            return Some(candidate);
-        }
-        dir = dir.parent()?;
+    if work_dir.join(".git").exists() {
+        return Vec::new(); // the suite is the repository root: only its own file
     }
-}
-
-/// The `einmo.toml` files above the one [`find_crate_wise_toml`] uses,
-/// nearest first. einmo reads the nearest and none of these.
-fn unread_toml_above(work_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
-    let Some(used) = find_crate_wise_toml_from(work_dir, cwd) else {
-        return Vec::new();
-    };
-    let mut above = Vec::new();
-    let mut dir = used.parent().and_then(Path::parent);
+    let mut found = Vec::new();
+    let mut dir = work_dir.parent();
     while let Some(here) = dir {
         let candidate = here.join("einmo.toml");
         if candidate.exists() {
-            above.push(candidate);
+            found.push(candidate);
+        }
+        if here.join(".git").exists() {
+            found.reverse();
+            return found;
         }
         dir = here.parent();
     }
-    above
+    Vec::new() // no repository above: nothing above the suite applies
 }
 
-/// A note for a person when a nearer `einmo.toml` is in force and one
-/// farther up is therefore not read, or `None`.
+/// The stricter of two key prefixes, or a conflict.
 ///
-/// einmo reads the suite's own file and the nearest one above it. A file
-/// created in a directory between a suite and the repository's
-/// `einmo.toml` takes that file's place entirely — its reviewer key, its
-/// `verified_source` — while the file people watch is untouched. This
-/// does not change which file is read; it makes the replacement visible.
-#[must_use]
-pub fn unread_config_note(work_dir: &Path) -> Option<String> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    unread_config_note_from(work_dir, &cwd)
-}
-
-fn unread_config_note_from(work_dir: &Path, cwd: &Path) -> Option<String> {
-    let used = find_crate_wise_toml_from(work_dir, cwd)?;
-    let above = unread_toml_above(work_dir, cwd);
-    if above.is_empty() {
-        return None;
+/// A prefix names who must sign. A nearer file may make it longer (naming
+/// the same key more exactly); it may not name a different key — that is
+/// how a file added beside a suite would put its author's key in the
+/// reviewer's place.
+fn stricter_prefix(
+    key: &str,
+    above: Option<String>,
+    near: Option<String>,
+    near_path: &Path,
+    conflicts: &mut Vec<String>,
+) -> Option<String> {
+    match (above, near) {
+        (Some(above), Some(near)) if near.starts_with(&above) => Some(near),
+        (Some(above), Some(near)) if above.starts_with(&near) => Some(above),
+        (Some(above), Some(_)) => {
+            conflicts.push(format!(
+                "{}: `{key}` names a different key than the einmo.toml above it does. A \
+                 nearer file can lengthen that prefix, not replace it; change it where it \
+                 was set",
+                near_path.display()
+            ));
+            Some(above)
+        }
+        (above, near) => near.or(above),
     }
-    let listed: Vec<String> = above.iter().map(|p| p.display().to_string()).collect();
-    Some(format!(
-        "einmo: note: settings above this suite come from {} only. NOT read, because that \
-         file is nearer: {}. If the nearer file was not meant to replace it, remove it",
-        used.display(),
-        listed.join(", ")
-    ))
 }
 
+#[cfg(test)]
 fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoTomlConfig {
+    merge_toml_checked(
+        crate_wide,
+        per_suite,
+        Path::new("einmo.toml"),
+        &mut Vec::new(),
+    )
+}
+
+/// `per_suite` (the nearer file, at `near_path`) merged over `crate_wide`
+/// (everything above it). Unset keys fall through; where both set a key,
+/// the nearer one stands unless that would lift a restriction — then the
+/// stricter stands, and where neither is stricter it is a conflict.
+fn merge_toml_checked(
+    crate_wide: EinmoTomlConfig,
+    per_suite: EinmoTomlConfig,
+    near_path: &Path,
+    conflicts: &mut Vec<String>,
+) -> EinmoTomlConfig {
     EinmoTomlConfig {
         signing: SigningConfig {
-            reviewer_key_prefix: per_suite
-                .signing
-                .reviewer_key_prefix
-                .clone()
-                .or(crate_wide.signing.reviewer_key_prefix),
+            reviewer_key_prefix: stricter_prefix(
+                "reviewer_key_prefix",
+                crate_wide.signing.reviewer_key_prefix,
+                per_suite.signing.reviewer_key_prefix.clone(),
+                near_path,
+                conflicts,
+            ),
             collation: per_suite
                 .signing
                 .collation
                 .clone()
                 .or(crate_wide.signing.collation),
-            section_signer_prefix: per_suite
-                .signing
-                .section_signer_prefix
-                .clone()
-                .or(crate_wide.signing.section_signer_prefix),
+            section_signer_prefix: stricter_prefix(
+                "section_signer_prefix",
+                crate_wide.signing.section_signer_prefix,
+                per_suite.signing.section_signer_prefix.clone(),
+                near_path,
+                conflicts,
+            ),
             // A suite may name its own checkers, but an empty list does not
             // switch off a requirement set above it.
             checker_key_prefixes: match (
@@ -1313,6 +1346,21 @@ fn merge_toml(crate_wide: EinmoTomlConfig, per_suite: EinmoTomlConfig) -> EinmoT
                 crate_wide.signing.checker_key_prefixes,
             ) {
                 (Some(near), Some(above)) if near.is_empty() => Some(above),
+                // Checkers named above are the only ones a nearer file may
+                // name (each one the same or a longer prefix).
+                (Some(near), Some(above))
+                    if !above.is_empty()
+                        && !near
+                            .iter()
+                            .all(|n| above.iter().any(|a| n.starts_with(a.as_str()))) =>
+                {
+                    conflicts.push(format!(
+                        "{}: `checker_key_prefixes` names a key the einmo.toml above it does \
+                         not allow. A nearer file can narrow that list, not add to it",
+                        near_path.display()
+                    ));
+                    Some(above)
+                }
                 (Some(near), _) => Some(near.clone()),
                 (None, above) => above,
             },
@@ -1953,44 +2001,6 @@ mod tests {
         c.ensure_readable().unwrap();
     }
 
-    /// A file planted between a suite and the repository's einmo.toml
-    /// replaces it entirely. That is how the lookup works; what it must
-    /// not be is silent.
-    #[test]
-    fn a_nearer_file_standing_in_for_one_above_is_said_out_loud() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        std::fs::write(
-            root.join("einmo.toml"),
-            "[signing]\nverified_source = \"interactive\"\n",
-        )
-        .unwrap();
-        let suite = root.join("mid").join("suite");
-        std::fs::create_dir_all(&suite).unwrap();
-        // One file above the suite: nothing to say. (Files above the
-        // temporary directory itself, if any, are not this test's.)
-        let above_root = unread_toml_above(&suite, &root);
-        assert_eq!(unread_toml_above(Path::new("mid/suite"), &root), above_root);
-        // The suite's OWN file is merged with the one above, not in place
-        // of it: still nothing to say.
-        std::fs::write(suite.join("einmo.toml"), "[suite]\nname = \"s\"\n").unwrap();
-        assert_eq!(unread_toml_above(&suite, &root), above_root);
-
-        std::fs::write(root.join("mid").join("einmo.toml"), "[suite]\n").unwrap();
-        let unread = unread_toml_above(&suite, &root);
-        assert_eq!(unread.first(), Some(&root.join("einmo.toml")));
-        let note = unread_config_note_from(Path::new("mid/suite"), &root).unwrap();
-        assert!(
-            note.contains(&root.join("mid").join("einmo.toml").display().to_string()),
-            "{note}"
-        );
-        assert!(note.contains("NOT read"), "{note}");
-        assert!(
-            note.contains(&root.join("einmo.toml").display().to_string()),
-            "{note}"
-        );
-    }
-
     /// A restriction in the repository's einmo.toml must apply wherever the
     /// command is run from — including a relative path whose parent is the
     /// current directory.
@@ -1998,6 +2008,7 @@ mod tests {
     fn a_crate_wide_file_is_found_from_a_relative_work_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
         std::fs::write(
             root.join("einmo.toml"),
             "[signing]\nreviewer_key_prefix = \"abcd\"\n",
@@ -2009,19 +2020,104 @@ mod tests {
         // verify .` run from the suite itself. `Path::parent` of "suite" is
         // "" and of "." is None, so the search never left the current
         // directory.
-        let found = Some(root.join("einmo.toml"));
+        let found = vec![root.join("einmo.toml")];
         assert_eq!(
-            find_crate_wise_toml_from(Path::new("suite"), &root.join("tests")),
+            toml_chain_from(Path::new("suite"), &root.join("tests")),
             found
         );
-        assert_eq!(find_crate_wise_toml_from(Path::new("."), &suite), found);
-        assert_eq!(
-            find_crate_wise_toml_from(Path::new("tests/suite"), &root),
-            found
-        );
-        assert_eq!(find_crate_wise_toml_from(&suite, Path::new("/")), found);
+        assert_eq!(toml_chain_from(Path::new("."), &suite), found);
+        assert_eq!(toml_chain_from(Path::new("tests/suite"), &root), found);
+        assert_eq!(toml_chain_from(&suite, Path::new("/")), found);
         let c = TestConfig::new(&suite, crate::einmo_suite::ValidationLevel::Verified);
         assert_eq!(c.reviewer_key_prefix(), Some("abcd"));
+    }
+
+    /// Every einmo.toml from the repository root down applies, and none
+    /// above the root or outside a repository (INDEX decision 17).
+    #[test]
+    fn the_files_that_apply_run_from_the_repository_root_down() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().canonicalize().unwrap();
+        let root = outside.join("repo");
+        let suite = root.join("mid").join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        for dir in [&outside, &root, &root.join("mid")] {
+            std::fs::write(dir.join("einmo.toml"), "[suite]\n").unwrap();
+        }
+        // No repository: nothing above the suite applies.
+        assert!(toml_chain_from(&suite, &outside).is_empty());
+        // In a repository: root first, then nearer; never above the root.
+        std::fs::create_dir(root.join(".git")).unwrap();
+        assert_eq!(
+            toml_chain_from(&suite, &outside),
+            [root.join("einmo.toml"), root.join("mid").join("einmo.toml")]
+        );
+        // A suite that is itself the repository root has only its own file.
+        assert!(toml_chain_from(&root, &outside).is_empty());
+    }
+
+    /// A file placed between a suite and the repository's einmo.toml — or
+    /// in the suite itself — cannot lift what the repository's file sets:
+    /// not the interactive-only rule, and not who must sign.
+    #[test]
+    fn a_nearer_file_cannot_lift_a_restriction_set_above_it() {
+        let reviewer = "a".repeat(40);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        std::fs::write(
+            root.join("einmo.toml"),
+            format!(
+                "[signing]\nverified_source = \"interactive\"\n\
+                 reviewer_key_prefix = \"{reviewer}\"\n"
+            ),
+        )
+        .unwrap();
+        let suite = root.join("mid").join("suite");
+        std::fs::create_dir_all(&suite).unwrap();
+        let level = crate::einmo_suite::ValidationLevel::Verified;
+        let planted = root.join("mid").join("einmo.toml");
+
+        // An unrelated file in between: the root's settings still hold.
+        std::fs::write(&planted, "[signing]\ngenerated = \"\"\n").unwrap();
+        let c = TestConfig::new(&suite, level);
+        assert!(c.ensure_readable().is_ok());
+        assert_eq!(c.reviewer_key_prefix(), Some(reviewer.as_str()));
+        assert!(c.verified_passphrase_interactive_only());
+
+        // It tries to relax the rule: the rule stands.
+        std::fs::write(&planted, "[signing]\nverified_source = \"any\"\n").unwrap();
+        let c = TestConfig::new(&suite, level);
+        assert!(c.verified_passphrase_interactive_only());
+
+        // It names another reviewer — in between, or in the suite's own
+        // file: refused, naming the file.
+        for file in [&planted, &suite.join("einmo.toml")] {
+            std::fs::write(&planted, "[suite]\n").unwrap();
+            std::fs::write(
+                file,
+                format!("[signing]\nreviewer_key_prefix = \"{}\"\n", "b".repeat(40)),
+            )
+            .unwrap();
+            let error = TestConfig::new(&suite, level)
+                .ensure_readable()
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("reviewer_key_prefix"), "{error}");
+            assert!(error.contains(&file.display().to_string()), "{error}");
+            std::fs::remove_file(file).unwrap();
+        }
+
+        // The same key named more exactly is a tightening, and stands.
+        let longer = "a".repeat(64);
+        std::fs::write(
+            suite.join("einmo.toml"),
+            format!("[signing]\nreviewer_key_prefix = \"{longer}\"\n"),
+        )
+        .unwrap();
+        let c = TestConfig::new(&suite, level);
+        assert!(c.ensure_readable().is_ok());
+        assert_eq!(c.reviewer_key_prefix(), Some(longer.as_str()));
     }
 
     /// A passphrase written in the crate-wide file is public even when the
@@ -2029,6 +2125,7 @@ mod tests {
     #[test]
     fn a_passphrase_in_an_overridden_file_is_still_a_stored_passphrase() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
         std::fs::write(
             tmp.path().join("einmo.toml"),
             "[signing]\nverified = \"written-above\"\n",
@@ -2048,6 +2145,7 @@ mod tests {
     #[test]
     fn an_empty_checker_list_does_not_lift_one_set_above() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
         std::fs::write(
             tmp.path().join("einmo.toml"),
             "[signing]\nchecker_key_prefixes = [\"aaaa\"]\n",
@@ -2062,12 +2160,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(load().required_checker_keys(), ["aaaa"]);
+        // A suite may narrow the list (the same key, named more exactly)…
+        std::fs::write(
+            suite.join("einmo.toml"),
+            "[signing]\nchecker_key_prefixes = [\"aaaa11\"]\n",
+        )
+        .unwrap();
+        assert!(load().ensure_readable().is_ok());
+        assert_eq!(load().required_checker_keys(), ["aaaa11"]);
+        // …and may not put another key in it.
         std::fs::write(
             suite.join("einmo.toml"),
             "[signing]\nchecker_key_prefixes = [\"bbbb\"]\n",
         )
         .unwrap();
-        assert_eq!(load().required_checker_keys(), ["bbbb"]);
+        let error = load().ensure_readable().unwrap_err().to_string();
+        assert!(error.contains("checker_key_prefixes"), "{error}");
+        assert_eq!(load().required_checker_keys(), ["aaaa"]);
     }
 
     /// With both of a suite's candidate files present only one would apply;

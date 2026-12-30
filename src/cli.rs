@@ -609,11 +609,6 @@ fn known_case_id(given: &Path, config: &TestConfig) -> Result<EinmoId> {
 fn suite_config(work_dir: &Path, level: ValidationLevel) -> Result<TestConfig> {
     let config = TestConfig::new(work_dir, level);
     config.ensure_is_suite()?;
-    // No silent configuration: a nearer einmo.toml standing in for one
-    // farther up is said out loud, on every command that reads settings.
-    if let Some(note) = crate::unread_config_note(work_dir) {
-        eprintln!("{note}");
-    }
     Ok(config)
 }
 

@@ -1510,26 +1510,35 @@ in decreasing priority:
 2. **Environment variable** (e.g. `EINMO_WALK_DEPTH_LIMIT=32`)
 3. **Code configuration** (`TestConfig::with_walk_depth_limit(32)`)
 4. **Per-suite `einmo.toml`** (in `work_dir/einmo.toml`)
-5. **Crate-wise `einmo.toml`** (found by walking up from `work_dir`'s parent)
+5. **`einmo.toml` files above the suite**, nearest first, up to the repository root
 6. **Default**
 
 Environment variables override code configuration. This is intentional: a CI
 environment or operator can enforce a limit that test code cannot accidentally
 disable.
 
-Only the **nearest** `einmo.toml` above a suite is read (item 5); one farther
-up is not merged in. A file created in a directory between a suite and the
-repository's `einmo.toml` therefore replaces it entirely — its reviewer key,
-its `verified_source`. einmo says so on every command that reads the suite's
-settings:
+**Which files apply (item 5).** Every `einmo.toml` from the repository root
+— the first directory above the suite that holds `.git` — down to the
+directory holding the suite, then the suite's own. Nothing above the
+repository root is read, and outside a repository nothing above the suite
+is read at all: a file in a shared parent such as `/tmp/einmo.toml` is not
+this suite's policy.
 
-```text
-einmo: note: settings above this suite come from /repo/tests/einmo.toml only.
-NOT read, because that file is nearer: /repo/einmo.toml. If the nearer file
-was not meant to replace it, remove it
-```
+**How they combine.** A nearer file's value stands for a key the files above
+leave unset, and for ordinary settings it overrides them. It cannot lift a
+restriction:
 
-Treat that note in a build log as a change of policy to be reviewed.
+- `verified_source = "interactive"` set anywhere in the chain holds;
+- `reviewer_key_prefix` and `section_signer_prefix` name who must sign: a
+  nearer file may make the prefix longer (the same key, named more
+  exactly) and may not name a different key;
+- `checker_key_prefixes`: a nearer file may narrow the list and may not add
+  a key to it; an empty list does not switch the requirement off.
+
+A file that tries is a configuration error naming the file, and no gate or
+promotion proceeds until it is fixed. So a file added beside a suite, or in
+a directory above it, cannot put its author's key in the reviewer's place
+or re-open the verified stage to a typed-in passphrase.
 
 ### Parameters
 
@@ -1708,9 +1717,10 @@ rerun_catastrophes = false
 ignore_catastrophe_crumbs = ["crash.foo.einmo", "overflow.foo.einmo"]
 ```
 
-A per-suite `einmo.toml` in the work directory beats a crate-wise `einmo.toml`
-found by walking up the directory tree. Per-suite values override crate-wise
-values; unset keys fall through to the crate-wise file, then to defaults.
+A per-suite `einmo.toml` in the work directory is merged over the
+`einmo.toml` files above it, up to the repository root (see §Configuration
+Precedence for which files apply and what a nearer file may not change).
+Unset keys fall through to the files above, then to defaults.
 
 ## Duration Limits
 
@@ -2471,6 +2481,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (10)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Configuration Precedence" rewritten for the maintainer's
+decision of 2026-12-29: every `einmo.toml` from the repository root down
+applies, and a nearer file cannot lift a restriction set above it.
 
 **Date**: 2026-12-29 (9)
 **Updated By**: Claude Code (Fable 5.2)
