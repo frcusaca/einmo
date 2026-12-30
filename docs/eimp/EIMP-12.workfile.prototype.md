@@ -75,7 +75,7 @@ statement = "Division by zero raises; the recorded error text matches §division
 | Signer class `agent` in `einmo census` | `src/census.rs` | through the end-to-end tests |
 | Commands `delegate`, `undelegate`, `delegations`, `agent-key`; `promote --claim`; the claim in `einmo show` | `src/cli.rs` | 4 end-to-end tests in `tests/cli.rs` |
 
-State at the last commit: 766 tests pass (`cargo nextest run --workspace`);
+State at the last commit: 781 tests pass (`cargo nextest run --workspace`);
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and rustdoc
 with `-D warnings` are clean. Also run by hand with the built binary in a
 scratch suite: the flow above, and a delegation whose end date was edited in
@@ -251,6 +251,20 @@ and the test suite does not have.
   delegation it ends.
 - **R9.** Under `require_identified`, the reviewer's own post-quantum stamp
   (`restamp`) fails the verified gate, as an agent's does (choice 3).
+  **Answered by the reviewer's name list (2026-12-30).** With
+  `reviewer_key_prefix` listing the reviewer's version-1 key and their
+  post-quantum name, a suite with both `require_identified = true` and a
+  post-quantum `minimum_suite` passes the verified gate. Run by hand with
+  the built binary in a scratch suite; no test holds it. Where the
+  post-quantum name is not listed it still fails, which is then correct:
+  nothing says that key is the reviewer's.
+- **Seen during that run, on the `EIMP-91` branch's code.** The rule "the
+  reviewer's key signed below verified" also reports the reviewer's
+  post-quantum stamp at `checked`, in words that are untrue of it ("a
+  signature does not cover its stage name"): a post-quantum stamp does
+  sign its stage name and cannot be relabelled. The version-1 stamp beside
+  it is the real problem and is reported too, so the gate's verdict is
+  right and one of its two messages is not.
 - **Same-second times.** Times are whole seconds and a claim dated in the
   second of a revocation counts as after it.
 - **Relabelled records, remainder.** A delegation is signed by the
@@ -263,6 +277,56 @@ and the test suite does not have.
   fix signs delegations over a message no artifact can begin with, which
   is a format decision.
 
+## If this branch were merged: what changes, and for whom
+
+Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
+progressively"). Merging, and moving `EIMP-12` out of `Draft`, are the
+maintainer's.
+
+- **It cannot merge alone.** The branch is built on
+  `eimp-91-stamp-format-prototype` and contains all of it; everything in
+  that branch's own list (`EIMP-91.workfile.gate-evidence.md` §"If this
+  branch were merged") comes with it.
+- **A suite with no delegation and no `[agents]` section**: every gate
+  gives the result it gave, with three exceptions, each a tightening.
+  (1) A `statement:` line anywhere but directly before its own stage stamp
+  makes the chain invalid; no artifact made before this branch has such a
+  line. (2) An artifact filed under `einmo.agents/` in a stage directory
+  is refused. (3) `promote` co-signs a file already at the destination
+  only if it carries exactly the source's statements; otherwise it
+  replaces it from the source.
+- **A file-format addition**: the statement record, a new kind of line in
+  the stamp chain of a `#einmo 1` file (choice 12). A version of einmo
+  from before the merge does not know it. This is a protocol decision
+  (`EIMP-12.md` §S.8).
+- **Opt-in**: `[agents] require_identified`; with it, a suite whose
+  `checked` stamps are the computer key's fails the checked gate until an
+  agent is delegated or a checker listed.
+- **New files in a suite's directory**: `einmo.agents/`, committed. The
+  name becomes reserved.
+- **The CLI** gains `delegate`, `undelegate`, `delegations`, `agent-key`,
+  and `promote --claim`, marked PROTOTYPE. `einmo show` prints a claim
+  where there is one; `einmo census` has a signer class `agent`.
+- **The library** gains the public modules `delegation` and `claim`,
+  `Problem` variants for the agent rules (a `match` over `Problem` without
+  a wildcard arm stops compiling), and `require_identified` on
+  `TestConfig`.
+- **Dependencies**: none beyond the post-quantum branch's.
+- **Open, and not fixable by a patch** (§"Independent review"): a claim
+  dated in the past by the holder of a revoked key (R5); the suite's name
+  is what binds a delegation (R1 remainder); a stale revocation ends a
+  later delegation of the same name and key (R6a).
+- **The two branches' settings together** (`require_identified` and
+  `[crypto] minimum_suite`): work, provided `reviewer_key_prefix` lists the
+  reviewer's post-quantum name as well (R9, below). Run by hand, not held
+  by a test.
+- **The plan** (`docs/eimp/EIMP-12.plan.md`) names things differently:
+  `einmo agent delegate` / `list` / `revoke` for `delegate` /
+  `delegations` / `undelegate`; the claim in the signed body for a
+  statement record in the stamp chain; a claim digest in the verified
+  stamp for the verified stamp simply covering the statement. Its protocol
+  gate is unanswered and no box is checked.
+
 ## Not built
 
 - The review page and `einmo-review-server` do not show the claim or the
@@ -273,9 +337,9 @@ and the test suite does not have.
 - Delegating to a post-quantum key (choice 3).
 - A record type for an agent's doubt about the specification itself; the
   optional `unsure` field is the only place for it.
-- The README text on what an agent identity does and does not establish
-  (§S.8). The module documentation of `src/delegation.rs` states it; the
-  README on this branch is unchanged.
+- (Done 2026-12-30: the README on this branch now has the section, with
+  what an agent identity does and does not establish. It is not pinned by
+  a test.)
 
 ## What an agent identity does not establish
 
@@ -291,10 +355,16 @@ file to `einmo.agents/`; only the reviewer can make one that counts.
   vouches for is unsigned" rule: a file whose only stage stamp is a
   post-quantum claim stamp was read as unsigned, because the rule counted
   only version-1 stage stamps. No test there builds such a file. Fixed here
-  (`Stamp::signs_content`, used in `src/verify.rs`) and to be carried to
-  that branch.
+  (`Stamp::signs_content`, used in `src/verify.rs`); that branch has it
+  too.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "If this branch were merged: what changes, and for whom";
+noted that the README section now exists and that the `EIMP-91` branch has
+the `signs_content` fix.
 
 **Date**: 2026-12-30
 **Updated By**: Claude Code (Fable 5.2)

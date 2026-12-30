@@ -303,6 +303,33 @@ what was claimed and why it was refused.
 - Each failure is its own `Problem`, naming the artifact, the key, and the
   delegation or claim concerned.
 
+### S.7a — What the prototype and its review added
+
+Rules the prototype branch (`eimp-12-agent-identity-prototype`) had to
+adopt after an independent review broke the first version; each is argued
+in `EIMP-12.workfile.prototype.md` §"Independent review". A design that
+goes to the gate of §S.8 should start from them:
+
+- **A claim has one place.** A signed statement is valid only directly
+  before the stage stamp of the same stage by the same key. Otherwise
+  anyone can append a statement to a finished artifact and it verifies.
+- **A reviewer signs over the claim the agent made, or not at all.** A
+  file already at the destination is co-signed only if it carries exactly
+  the source's statements.
+- **Revocation cannot rest on a file being present.** The reviewer signs a
+  numbered roster of delegations and revocations; nothing counts except as
+  the latest roster lists it (the maintainer's decision of 2026-12-30).
+  Rolling back to an older roster with its files is not detected without
+  an outside note of the number.
+- **A delegation is for one suite**, named in what the reviewer signs.
+- **Delegations are never test cases**: their directory is refused at the
+  gates, since a delegation is signed by the reviewer's key.
+- **Files that do not count are reported whatever the settings**: a
+  damaged revocation must not switch a delegation off in silence.
+- **Not solved, and stated in §S.4 as a limit**: the time in a claim is
+  the agent's own, so revocation does not bind someone who still holds
+  the key. A bound needs a time the agent does not choose.
+
 ### S.8 — Protocol decision gate (@human)
 
 Shared with `EIMP-91`, `EIMP-02`, and `EIMP-81`. For this EIMP the
@@ -394,6 +421,13 @@ binding.
   `COMMENTS` section).
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §S.7a: the rules the prototype had to adopt after its
+independent review (a statement's one place, co-signing only the source's
+claim, the signed roster, suite binding, reserved directory, reporting
+files that do not count) and the limit that remains.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

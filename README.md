@@ -1787,6 +1787,95 @@ configuration, reviewed like any other change to the repository, not a signed
 delegation (proposed in `docs/eimp/EIMP-12.md`). The Rust equivalent is
 `TestConfig::with_required_checker_keys`.
 
+#### An agent that someone answers for: delegations and claims
+
+*(`EIMP-12` — on the `eimp-12-agent-identity-prototype` branch, which is
+built on the post-quantum branch; the EIMP is a draft. The commands below
+are marked PROTOTYPE in `einmo --help`.)*
+
+A key in `checker_key_prefixes` is a line of configuration. A
+**delegation** is the reviewer's signature on a statement: this key is an
+agent's, it may make these promotions, between these dates, and I answer
+for it. A **claim** is what the agent signs with its promotion to
+`checked`: for each case, what it found and on what basis, and — required
+— what it did not check.
+
+```sh
+# The agent's harness prints the agent's public key (signs nothing).
+echo "$AGENT_PASSPHRASE" | einmo agent-key
+
+# The reviewer answers for that key. The files written are committed.
+einmo delegate <suite> --name ci --agent-key <64 hex> \
+    --label "coding agent, CI runner" --may 'output>checked' \
+    --valid-from 2027-01-05 --valid-until 2027-04-05 --interactive
+einmo delegations <suite>          # which count, which do not and why
+
+# The agent promotes with its claim, one entry per case.
+einmo promote output to checked <suite> --claim claim.toml
+
+# The reviewer reads the claim beside the result, then attests or flags.
+einmo show <suite>/checked/<case>.einmo
+einmo promote checked to verified <suite> --interactive
+
+# The reviewer stops answering for the key, from now.
+einmo undelegate <suite> --name ci --interactive
+```
+
+```toml
+# claim.toml
+specification = "docs/spec.md"
+not_checked = "nothing: every statement below was checked against the reference"
+
+[[case]]
+id = "nested_expressions++divisionByZero.js"
+verdict = "correct"                  # or "correct-with-note"
+basis = "spec"                       # spec | prior-verified | reasoning | other
+reference = "docs/spec.md#division"  # optional; a file named must exist
+statement = "Division by zero raises; the recorded error text matches §division."
+```
+
+```toml
+# einmo.toml, to make the gates ask
+[signing]
+reviewer_key_prefix = "<the reviewer's key>"   # who may delegate
+
+[agents]
+require_identified = true
+```
+
+What the gates do:
+
+- **Wherever a delegation counts**: the key it names cannot promote to
+  `verified`, and a `stage:verified` stamp from it fails the verified gate;
+  it cannot promote outside what the delegation lists, outside its dates,
+  or after revocation. A delegation never allows a promotion to verified.
+- **With `require_identified = true`**: every `stage:checked` stamp is from
+  an agent covered by its delegation and accompanied by its claim, or from
+  a listed checker, or from the reviewer; every `stage:verified` stamp is
+  the reviewer's. A nearer `einmo.toml` cannot switch the setting off.
+- **Without the setting and without delegations**: nothing changes.
+
+The claim travels inside the artifact, signed by the agent, directly
+before its `stage:checked` stamp, and the reviewer's `stage:verified` stamp
+is made over all of it: the reviewer signs for the result *and* for having
+been shown that claim. `einmo show` prints it.
+
+Delegations live in `<suite>/einmo.agents/`, with a **roster**
+(`roster.einmo`): the reviewer's signed, numbered list of every delegation
+and the revocation that ended it. A delegation counts only as the latest
+roster lists it, so deleting a revocation, or restoring a deleted
+delegation, brings nothing back. `einmo delegations` prints the number.
+
+**What this does and does not establish.** A delegation says a named
+person answers for a key. It does not say which model or program holds the
+key, that the claim is true, or that the key stayed where it was put. The
+dates in a claim are the agent's own word, so **someone who still holds a
+revoked or expired key can date a claim in the past**: revocation protects
+against mistakes, not against the key's holder. Putting an older roster
+back together with its files is not detected without a note, kept
+elsewhere, of the latest number. The full list, with the independent
+review's findings, is `docs/eimp/EIMP-12.workfile.prototype.md`.
+
 #### `verified_source = "interactive"` — a guard rail for the human's stage
 
 By default the `verified` passphrase may arrive by any tier of the cascade,
@@ -2604,6 +2693,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "An agent that someone answers for: delegations and
+claims" — on the `eimp-12-agent-identity-prototype` branch only; `EIMP-12`
+remains a draft.
 
 **Date**: 2026-12-30 (prototype branch)
 **Updated By**: Claude Code (Fable 5.2)
