@@ -33,6 +33,7 @@
 
 mod case;
 mod census;
+pub mod claim;
 mod cli;
 mod collation;
 mod compare;
