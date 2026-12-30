@@ -2181,6 +2181,7 @@ fn cmd_presence(args: CensusArgs) -> Result<ExitCode> {
             "{}",
             serde_json::json!({
                 "required": config.required_presence().word(),
+                "roster": enrollments.roster_number(),
                 "devices": devices,
                 "refused_enrollments": enrollments.refused(),
                 "invalid_records": invalid,
@@ -2190,6 +2191,13 @@ fn cmd_presence(args: CensusArgs) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     println!("required: {}", config.required_presence());
+    if let Some(number) = enrollments.roster_number() {
+        println!(
+            "roster {number}, signed by the reviewer: only the devices it lists count. (An \
+             older roster put back with its files would read the same way; note this number \
+             where it cannot be changed.)"
+        );
+    }
     for device in enrollments.valid() {
         println!(
             "device {}: {} — accepted as {}, for reviewer key {}…{}",

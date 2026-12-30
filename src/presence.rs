@@ -218,11 +218,11 @@ fn validate_name(name: &str) -> Result<()> {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if plain {
+    if plain && name != ROSTER {
         Ok(())
     } else {
         config_error(format!(
-            "a name is letters, digits, `-` and `_` (at most 64): {name:?}"
+            "a name is letters, digits, `-` and `_` (at most 64), and not `{ROSTER}`: {name:?}"
         ))
     }
 }
@@ -396,7 +396,143 @@ pub fn enroll(
     )?;
     crate::stage::ensure_parent_dir(&path)?;
     std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))?;
+    write_roster(config, &signer)?;
     Ok(path)
+}
+
+/// The roster's file name stem: `einmo.reviewers/roster.einmo`.
+const ROSTER: &str = "roster";
+
+/// The reviewer's signed, numbered list of every enrolled device of the
+/// suite and, for each, the removal that ended it if one did — each named
+/// by the SHA-256 of its file.
+///
+/// An enrollment counts only as the latest roster lists it. So a file
+/// taken away brings nothing back: deleting a removal leaves the roster
+/// saying "removed, by a file that is missing", and restoring a deleted
+/// enrollment restores a file the roster does not list. `enroll` and
+/// `unenroll` sign a new roster, one number higher, each time.
+///
+/// What it does not do: an older roster put back together with the files
+/// it listed is a consistent older state. The number is there so that a
+/// record kept elsewhere can say which roster is current; einmo keeps no
+/// such record.
+#[derive(Debug, Clone, Default)]
+struct Roster {
+    number: u64,
+    signer: String,
+    /// `(name, enrollment digest, removal digest or "")`.
+    live: Vec<(String, String, String)>,
+}
+
+fn roster_path(work_dir: &Path) -> PathBuf {
+    work_dir.join(REVIEWERS_DIR).join(format!("{ROSTER}.einmo"))
+}
+
+/// The SHA-256 of a file's bytes, hex; empty if there is no such file.
+fn file_digest(path: &Path) -> String {
+    std::fs::read(path)
+        .map(|bytes| hex::encode(Sha256::digest(bytes)))
+        .unwrap_or_default()
+}
+
+/// Every enrollment name the directory holds a file for, sorted.
+fn enrollment_names(work_dir: &Path) -> Result<Vec<String>> {
+    Ok(record_names(&work_dir.join(REVIEWERS_DIR), ".removed")?
+        .into_iter()
+        .filter(|name| name != ROSTER)
+        .collect())
+}
+
+fn read_roster(config: &TestConfig) -> Result<Option<Roster>> {
+    let path = roster_path(config.work_dir());
+    if !path.exists() {
+        return Ok(None);
+    }
+    let record = read_record(
+        &path,
+        config.suite_name(),
+        &format!("{REVIEWERS_DIR}/{ROSTER}"),
+        "ROSTER",
+        "stage:roster",
+    )?;
+    let refuse = |why: &str| EinmoError::Verification(format!("{}: {why}", path.display()));
+    let number = record
+        .body
+        .get("number")
+        .and_then(toml::Value::as_integer)
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| refuse("has no number"))?;
+    let live = record
+        .body
+        .get("live")
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| refuse("has no list"))?
+        .iter()
+        .map(|entry| {
+            let fields: Option<Vec<&str>> = entry
+                .as_array()
+                .and_then(|fields| fields.iter().map(toml::Value::as_str).collect());
+            match fields.as_deref() {
+                Some([name, enrollment, removal]) => Ok((
+                    (*name).to_string(),
+                    (*enrollment).to_string(),
+                    (*removal).to_string(),
+                )),
+                _ => Err(refuse("has an entry that is not name, hash, hash")),
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(Roster {
+        number,
+        signer: record.signer,
+        live,
+    }))
+}
+
+/// Sign a new roster, one number above the last, listing every enrollment
+/// file `signer` signed as it now stands, with its removal if any.
+fn write_roster(config: &TestConfig, signer: &StageKeypair) -> Result<u64> {
+    let work_dir = config.work_dir();
+    let number = match read_roster(config) {
+        Ok(Some(roster)) => roster.number + 1,
+        Ok(None) => 1,
+        Err(error) => {
+            return config_error(format!(
+                "{error}. The roster cannot be read, so its number cannot be continued: \
+                 restore it, or delete it to begin again at 1"
+            ));
+        }
+    };
+    let mut entries = String::new();
+    for name in enrollment_names(work_dir)? {
+        let Ok(enrollment) = validate_name(&name).and_then(|()| read_enrollment(config, &name))
+        else {
+            continue; // not an enrollment that reads: nothing to list
+        };
+        if enrollment.stamp_key != signer.pubkey_hex() {
+            continue; // another key's: not this reviewer's to list
+        }
+        entries.push_str(&format!(
+            "  [{}, {}, {}],\n",
+            text(&name),
+            text(&file_digest(&enrollment_path(work_dir, &name))),
+            text(&file_digest(&removal_path(work_dir, &name))),
+        ));
+    }
+    let bytes = signed_record(
+        config,
+        format!("{REVIEWERS_DIR}/{ROSTER}"),
+        "ROSTER",
+        format!("number = {number}\nlive = [\n{entries}]\n"),
+        "stage:roster",
+        signer,
+    )?;
+    let path = roster_path(work_dir);
+    crate::stage::ensure_parent_dir(&path)?;
+    std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))?;
+    Ok(number)
 }
 
 /// Remove the device enrolled as `name`, from now. Presence it gave before
@@ -408,8 +544,19 @@ pub fn enroll(
 /// key that made it, or it is already removed.
 pub fn remove(config: &TestConfig, name: &str, reviewer: &KeySource) -> Result<PathBuf> {
     validate_name(name)?;
-    let enrollment = read_enrollment(config, name)?;
     let signer = StageKeypair::derive(reviewer.passphrase());
+    // An enrollment whose file was deleted by hand is still on the roster,
+    // which then names a missing file: signing a new roster takes it off.
+    if !enrollment_path(config.work_dir(), name).exists()
+        && read_roster(config)?.is_some_and(|roster| {
+            roster.signer == signer.pubkey_hex()
+                && roster.live.iter().any(|(listed, _, _)| listed == name)
+        })
+    {
+        write_roster(config, &signer)?;
+        return Ok(roster_path(config.work_dir()));
+    }
+    let enrollment = read_enrollment(config, name)?;
     if enrollment.stamp_key != signer.pubkey_hex() {
         return config_error(format!(
             "the device {name:?} was enrolled by another key: only that reviewer removes it"
@@ -444,6 +591,7 @@ pub fn remove(config: &TestConfig, name: &str, reviewer: &KeySource) -> Result<P
         &signer,
     )?;
     std::fs::write(&path, bytes).map_err(|e| EinmoError::io(&path, e))?;
+    write_roster(config, &signer)?;
     Ok(path)
 }
 
@@ -525,6 +673,8 @@ fn read_enrollment(config: &TestConfig, name: &str) -> Result<Enrollment> {
 /// The enrollments of one suite that count.
 #[derive(Debug, Clone, Default)]
 pub struct Enrollments {
+    /// The number of the roster in force, if one reads.
+    roster_number: Option<u64>,
     valid: Vec<Enrollment>,
     refused: Vec<String>,
 }
@@ -538,25 +688,95 @@ impl Enrollments {
     ///
     /// Returns [`EinmoError::Io`] if the directory cannot be listed.
     pub fn load(config: &TestConfig) -> Result<Self> {
-        let dir = config.work_dir().join(REVIEWERS_DIR);
+        let work_dir = config.work_dir();
         let mut loaded = Enrollments::default();
-        for name in record_names(&dir, ".removed")? {
-            match validate_name(&name).and_then(|()| read_enrollment(config, &name)) {
-                Ok(enrollment) => match config.reviewer_key_prefix() {
-                    Some(prefix)
-                        if !prefix.is_empty() && enrollment.stamp_key.starts_with(prefix) =>
-                    {
-                        loaded.valid.push(enrollment);
+        let names = enrollment_names(work_dir)?;
+        let is_reviewer = |key: &str| {
+            config
+                .reviewer_key_prefix()
+                .is_some_and(|prefix| !prefix.is_empty() && key.starts_with(prefix))
+        };
+        // The roster first: nothing counts but as it lists it.
+        let roster = match read_roster(config) {
+            Ok(Some(roster)) if is_reviewer(&roster.signer) => roster,
+            Ok(Some(roster)) => {
+                loaded.refused.push(format!(
+                    "{ROSTER}: signed by {}…, which is not this suite's configured reviewer; \
+                     no enrollment counts",
+                    &roster.signer[..16]
+                ));
+                Roster::default()
+            }
+            Ok(None) if names.is_empty() => return Ok(loaded),
+            Ok(None) => {
+                loaded.refused.push(format!(
+                    "{ROSTER}: there is none ({}); no enrollment counts without the \
+                     reviewer's roster — `einmo enroll` and `einmo unenroll` sign one",
+                    roster_path(work_dir).display()
+                ));
+                Roster::default()
+            }
+            Err(error) => {
+                loaded
+                    .refused
+                    .push(format!("{ROSTER}: {error}; no enrollment counts"));
+                Roster::default()
+            }
+        };
+        loaded.roster_number = (roster.number > 0).then_some(roster.number);
+        for (listed, _, _) in &roster.live {
+            if !names.contains(listed) {
+                loaded.refused.push(format!(
+                    "{listed}: on the roster, and its file is missing (`einmo unenroll --name \
+                     {listed}` signs a roster without it)"
+                ));
+            }
+        }
+        for name in names {
+            let read = validate_name(&name)
+                .and_then(|()| read_enrollment(config, &name))
+                .map_err(|error| error.to_string())
+                .and_then(|enrollment| {
+                    let refuse = |why: &str| Err(why.to_string());
+                    let Some((_, enrollment_digest, removal_digest)) =
+                        roster.live.iter().find(|(listed, _, _)| *listed == name)
+                    else {
+                        return refuse(
+                            "is not on the reviewer's roster: it was taken off it, or never \
+                             put on",
+                        );
+                    };
+                    if *enrollment_digest != file_digest(&enrollment_path(work_dir, &name)) {
+                        return refuse("is not the file the reviewer's roster lists");
                     }
-                    _ => loaded.refused.push(format!(
-                        "{name}: enrolled by {}…, which is not this suite's configured reviewer",
-                        &enrollment.stamp_key[..16]
-                    )),
-                },
+                    let removal = file_digest(&removal_path(work_dir, &name));
+                    if *removal_digest != removal {
+                        return refuse(if removal.is_empty() {
+                            "was removed, the roster says, and its removal is missing"
+                        } else {
+                            "has a removal the reviewer's roster does not list"
+                        });
+                    }
+                    Ok(enrollment)
+                });
+            match read {
+                Ok(enrollment) if is_reviewer(&enrollment.stamp_key) => {
+                    loaded.valid.push(enrollment);
+                }
+                Ok(enrollment) => loaded.refused.push(format!(
+                    "{name}: enrolled by {}…, which is not this suite's configured reviewer",
+                    &enrollment.stamp_key[..16]
+                )),
                 Err(error) => loaded.refused.push(format!("{name}: {error}")),
             }
         }
         Ok(loaded)
+    }
+
+    /// The number of the reviewer's roster in force, if one reads.
+    #[must_use]
+    pub fn roster_number(&self) -> Option<u64> {
+        self.roster_number
     }
 
     /// The enrollments that count.

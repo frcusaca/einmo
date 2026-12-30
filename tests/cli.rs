@@ -1683,15 +1683,31 @@ fn a_removed_device_gives_nothing_to_what_was_attested_after_its_removal() {
     assert_eq!(suite.touch("desk", &key, FLAG_USER_PRESENT).code, 0);
     suite.ok(&["verify", ".", "--level", "verified"]);
 
+    let roster = suite.path().join("einmo.reviewers/roster.einmo");
+    let roster_before = std::fs::read(&roster).unwrap();
     suite.ok(&["unenroll", ".", "--name", "desk", "--passphrase", REVIEWER]);
+    let roster_after = std::fs::read(&roster).unwrap();
     // What it covered before stays covered.
     suite.ok(&["verify", ".", "--level", "verified"]);
 
-    // Somebody holding the device takes the removal away, covers a later
-    // attestation, and puts the removal back.
+    // Somebody holding the device takes the removal away: the roster says
+    // the device was removed, so it gives nothing and the gate says why.
     let removal = suite.path().join("einmo.reviewers/desk.removed.einmo");
     let aside = suite.path().join("removal.aside");
     std::fs::rename(&removal, &aside).unwrap();
+    let refused = suite.touch("desk", &key, FLAG_USER_PRESENT);
+    assert_ne!(refused.code, 0);
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err
+            .contains("was removed, the roster says, and its removal is missing"),
+        "{}",
+        gate.err
+    );
+    // They put the OLDER roster back as well — the one state the roster
+    // cannot tell from the present. A later attestation gets covered...
+    std::fs::write(&roster, &roster_before).unwrap();
     std::fs::write(suite.path().join("input/c.txt"), "three\n").unwrap();
     suite.ok(&["generate", ".", "--command", "cat"]);
     for (from, to, phrase) in [
@@ -1703,7 +1719,10 @@ fn a_removed_device_gives_nothing_to_what_was_attested_after_its_removal() {
     }
     let later = suite.touch("desk", &key, FLAG_USER_PRESENT);
     assert_eq!(later.code, 0, "{}", later.err);
+    // ...until the reviewer's files are as the reviewer left them: the
+    // removal lists the records it keeps, and this one is not among them.
     std::fs::rename(&aside, &removal).unwrap();
+    std::fs::write(&roster, &roster_after).unwrap();
 
     let gate = suite.verified_gate();
     assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);

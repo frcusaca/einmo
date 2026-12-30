@@ -199,6 +199,25 @@ Fixed on the branch, each with a test:
 
 **Open — these need a design decision, not a patch:**
 
+- **F1, remainder — decided by the maintainer 2026-12-30: a signed
+  roster; built.** `einmo.reviewers/roster.einmo` is the reviewer's
+  signed, numbered list of every enrolled device and the removal that
+  ended it, each by the SHA-256 of its file. An enrollment counts only as
+  the latest roster lists it: a deleted removal leaves "removed, the
+  roster says, and its removal is missing", and that device's records
+  then count for nothing; a restored enrollment is a file the roster does
+  not list; no roster, or one not signed by the configured reviewer, and
+  no enrollment counts. `enroll` and `unenroll` sign a new roster, one
+  number higher; `presence` prints the number. Code: `src/presence.rs`
+  (`Roster`, `read_roster`, `write_roster`, `Enrollments::load`). Test:
+  `a_removed_device_gives_nothing_to_what_was_attested_after_its_removal`,
+  rewritten. **What it does not do, and the test shows it:** an older
+  roster put back together with the files it listed is a consistent older
+  state, and under it the removed device covers a later attestation —
+  until the reviewer's own files are restored, when the removal's list of
+  kept records refuses it. The number exists so a record kept elsewhere
+  can say which roster is current; einmo keeps no such record.
+  What follows is the finding as first written.
 - **F1, remainder. Deleting the removal file undoes the removal**, as
   deleting a revocation does on the agent-identity branch. Git history
   shows it; the gate cannot. A fix needs state a writer cannot subtract
@@ -250,6 +269,11 @@ security-key-shaped public key — and the only thing that stops that counting
 is a person reading the enrollment file before it is committed.
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: F1 — the signed roster of enrollments (the maintainer's
+decision): what was built, its test, and what it does not do.
 
 **Date**: 2026-12-29 (2)
 **Updated By**: Claude Code (Fable 5.2)
