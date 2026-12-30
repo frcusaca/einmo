@@ -69,7 +69,7 @@ challenge: 33011c16e71932721e410303f3346281e35a85375c7eef66b461caaccbdd789e…
 | The gate rule: `Problem::InsufficientPresence`, `Problem::PresenceInvalid` | `src/einmo_suite.rs` (`presence_problems`) | end-to-end |
 | Commands `enroll`, `unenroll`, `presence`, `presence-challenge`, `presence-record`, `presence-attest` | `src/cli.rs` | 4 end-to-end tests in `tests/cli.rs` |
 
-State at the last commit: 728 tests pass (`cargo nextest run --workspace`);
+State at the last commit: 729 tests pass (`cargo nextest run --workspace`);
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and rustdoc
 with `-D warnings` are clean.
 
@@ -244,6 +244,42 @@ Fixed on the branch, each with a test:
   not establish": an agent holding the passphrase can enroll a key of its
   own and reach `hardware-verified` with a green gate.
 
+## If this branch were merged: what changes, and for whom
+
+Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
+progressively"). Merging, and moving `EIMP-02` out of `Draft`, are the
+maintainer's.
+
+- **A suite without `[presence]` in its `einmo.toml`**: nothing changes at
+  any gate but one thing — an artifact filed under `verified/einmo.reviewers/`
+  or `verified/einmo.presence/` is now refused at the verified gate. No
+  suite in this repository has one.
+- **A suite that sets `[presence] require`**: the verified gate fails until
+  the reviewer has enrolled a device and attested with it
+  (`Problem::InsufficientPresence`, `Problem::PresenceInvalid`). This is
+  opt-in.
+- **New files in a suite's directory**: `einmo.reviewers/` and
+  `einmo.presence/`, committed. These two names become reserved.
+- **The CLI** gains `enroll`, `unenroll`, `presence`, `presence-challenge`,
+  `presence-record`, `presence-attest`, each marked PROTOTYPE in its help.
+  `presence-attest` runs the `ssh-keygen` found on `PATH`.
+- **The library** gains the public modules `presence` and `sshsig`, two
+  `Problem` variants (a `match` over `Problem` without a wildcard arm stops
+  compiling), and a presence requirement on `TestConfig`.
+- **Stamps and artifacts already signed**: untouched. No stamp format
+  changes; presence is carried beside the artifacts, not in them
+  (choice 5). No migration.
+- **Dependencies**: none added; the OpenSSH signature check is about 250
+  lines on `ed25519-dalek`, which einmo already uses (choice 2). That is
+  hand-written verification code, and the review found no fault in it; it
+  has had one reviewer.
+- **The plan** (`docs/eimp/EIMP-02.plan.md`) names things differently from
+  the branch in three places — `einmo reviewer enroll` for `einmo enroll`,
+  `[review] require_presence` for `[presence] require`, the touch inside
+  `promote` for a separate step. Its protocol gate is unanswered and no
+  box is checked.
+- **Owed before anyone relies on it**: the check with a real security key.
+
 ## Not built
 
 - The touch inside `einmo promote` and inside the review page (choice 9;
@@ -253,9 +289,8 @@ Fixed on the branch, each with a test:
   names one Ed25519 stamp key.
 - Making `interactive` the default source for the verified stage (§S.3,
   §Open Questions) — unchanged.
-- The README text on what presence does and does not establish (§S.7). The
-  module documentation of `src/presence.rs` states it; the README on this
-  branch is unchanged.
+- (Done 2026-12-30: the README on this branch now has the section, with
+  what presence does and does not establish. It is not pinned by a test.)
 
 ## What presence evidence does not establish
 
@@ -269,6 +304,11 @@ security-key-shaped public key — and the only thing that stops that counting
 is a person reading the enrollment file before it is committed.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "If this branch were merged: what changes, and for whom";
+noted that the README section now exists.
 
 **Date**: 2026-12-30
 **Updated By**: Claude Code (Fable 5.2)

@@ -1711,6 +1711,78 @@ above a suite is found wherever the command is run from. A passphrase written
 in any of these files makes its key public for this suite, including one in
 the repository-wide file that the suite's own file overrides.
 
+### `einmo.toml` `[presence]` section: evidence that someone was there
+
+*(`EIMP-02` — on the `eimp-02-human-presence-prototype` branch; the EIMP is
+a draft, and no real security key has been tried. The commands below are
+marked PROTOTYPE in `einmo --help`.)*
+
+A passphrase can be typed by a program. A security key signs only when it
+is touched, and says so inside what it signs. With this section set, the
+verified gate asks for such a signature over what the reviewer attested:
+
+```toml
+[signing]
+reviewer_key_prefix = "<the reviewer's key>"
+
+[presence]
+require = "hardware"     # none | software | hardware | hardware-verified
+```
+
+`none` (or no section) asks for nothing, and a suite without the section
+behaves as before. A nearer `einmo.toml` can raise the level, never lower
+it.
+
+```sh
+# Once: the reviewer enrolls their device. The two files it writes are
+# reviewed and committed; that review is the decision to trust the device.
+ssh-keygen -t ed25519-sk -f ~/.ssh/einmo_sk
+einmo enroll <suite> --name desk-key --label "my security key" \
+    --device-key ~/.ssh/einmo_sk.pub --kind hardware --interactive
+
+# Each review: attest as before, then one touch for everything attested.
+einmo promote checked to verified <suite> --interactive
+einmo presence-attest <suite> --reviewer desk-key --key ~/.ssh/einmo_sk
+
+# Anyone, with no device:
+einmo presence <suite>                 # each artifact's level; the roster's number
+einmo verify <suite> --level verified  # the gate
+```
+
+`presence-attest` is `presence-challenge`, `ssh-keygen -Y sign -n
+einmo-presence-v1`, and `presence-record` in one; they can be run apart
+when the device is on another machine. `einmo unenroll <suite> --name
+desk-key` stops a device counting from then on.
+
+What is kept, all of it committed with the suite:
+
+| File | Signed by | Holds |
+|---|---|---|
+| `einmo.reviewers/<name>.einmo` | the reviewer's key | the device's public key, its kind, the suite it is for; after `unenroll`, a second file listing the presence records made before then, which stay good |
+| `einmo.reviewers/roster.einmo` | the reviewer's key | a numbered list of every enrollment and removal, each by its SHA-256. Nothing counts except as the latest roster lists it, so deleting a removal, or restoring a deleted enrollment, brings nothing back |
+| `einmo.presence/<…>.einmo` | the device (the envelope's own stamp is the computer key's) | the device's signature over a challenge naming the suite, the stage, the reviewer's key and each artifact attested |
+
+The levels: `software` is an enrolled ordinary key; `hardware` an enrolled
+security key whose signature carries the user-presence flag;
+`hardware-verified` the same with the user-verification flag (a PIN or
+fingerprint at the device). The flags are inside what the device signs.
+
+**What this does and does not establish.** A passing gate at `hardware`
+says: a device the reviewer enrolled signed, on a touch, a challenge naming
+exactly these bytes. It does not say that the person read or understood
+anything, that a screen showed what was signed, or who touched the device.
+einmo cannot tell a security key from software imitating one: `--kind
+hardware` is the reviewer's word, and **an agent holding the reviewer's
+passphrase can enroll a key of its own** — what stops that counting is a
+person reading the enrollment before it is committed. One touch covers
+everything then pending for that reviewer, including anything attested
+earlier by whoever held the passphrase; the device shows no text. Putting
+an older roster back together with the files it listed is not detected
+without a note, kept elsewhere, of the latest roster number. A security
+key signs with Ed25519, which is not post-quantum. The full list, with the
+independent review's findings, is
+`docs/eimp/EIMP-02.workfile.prototype.md`.
+
 ### `einmo.toml` `[suite]` section
 
 ```toml
@@ -2486,6 +2558,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "`einmo.toml` `[presence]` section: evidence that
+someone was there" — on the `eimp-02-human-presence-prototype` branch only;
+`EIMP-02` remains a draft.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

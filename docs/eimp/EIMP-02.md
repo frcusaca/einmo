@@ -279,6 +279,31 @@ For each verified artifact, in addition to `EIMP-81` §S.5's authorization:
 An agent's stamp can never carry presence evidence at the verified stage,
 because agents may not stamp that stage at all (`EIMP-12`).
 
+### S.6a — What the prototype and its review added
+
+Rules the prototype branch (`eimp-02-human-presence-prototype`) had to
+adopt after an independent review broke the first version; each is argued
+in `EIMP-02.workfile.prototype.md` §"Independent review". A design that
+goes to the gate of §S.7 should start from them:
+
+- **Removal cannot rest on a date.** A record's date is written by the
+  machine and anyone can rewrite it. The reviewer-signed removal lists the
+  records that stay good.
+- **Removal cannot rest on a file being present.** Deleting the removal
+  undid it. The reviewer signs a numbered roster of every enrollment and
+  removal; nothing counts except as the latest roster lists it (the
+  maintainer's decision of 2026-12-30). Rolling back to an older roster
+  together with its files is not detected without an outside note of the
+  number.
+- **An enrollment is for one suite**, named in what the reviewer signs, and
+  the suite is in the challenge.
+- **Enrollments and presence records are never test cases.** Their
+  directories are refused at the verified gate, since an enrollment is
+  signed by the reviewer's key and could otherwise be relabelled as an
+  attested result.
+- **The signed text names every artifact**, not a count — though a security
+  key displays none of it (§S.1).
+
 ### S.7 — Protocol decision gate (@human)
 
 Shared with `EIMP-91` §S.9 and `EIMP-81` §S.8 — one gate, one format change.
@@ -393,6 +418,12 @@ buys nothing.
   `PROTOCOL.sshsig`.
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added §S.6a: the rules the prototype had to adopt after its
+independent review (removal by signed list and signed roster, suite
+binding, reserved directories, artifacts named in the signed text).
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)
