@@ -460,8 +460,14 @@ A stamp line must also be exactly what einmo writes for that stamp. A later
 signature covers an earlier stamp line in that form only, so a line with an
 extra field (say `"note":"signed by Alice"`), other spacing or field order,
 or an escaped character is refused when the artifact is read: otherwise it
-would hold text that looks signed and is not. Blank space after a line is
-allowed.
+would hold text that looks signed and is not.
+
+The same holds for the whole file. An artifact is accepted only if it is,
+byte for byte, what einmo writes for what it read from it; the one
+tolerance is a single newline after the last stamp line. A metadata line
+einmo does not know, a blank line between stamps, or space after a stamp
+line is refused (`not written as einmo writes it`, with the line number):
+such bytes would sit in a signed file and be shown by no command.
 
 A stamp's `timestamp` and `produced_by` say when and by what it was made.
 In this format the stamp does not sign them (only a later stamp covers
@@ -2465,6 +2471,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (9)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"A stamp's name and what it signs": an artifact must be
+byte-for-byte what einmo writes (maintainer decision of 2026-12-29).
 
 **Date**: 2026-12-29 (8)
 **Updated By**: Claude Code (Fable 5.2)

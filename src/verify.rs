@@ -104,14 +104,43 @@ pub fn verify_bytes(bytes: &[u8]) -> Result<EinmoFile> {
         .filter(|c| !c.ok)
         .map(|c| c.key.as_str())
         .collect();
-    if failed.is_empty() {
-        Ok(file)
-    } else {
-        Err(EinmoError::Verification(format!(
+    if !failed.is_empty() {
+        return Err(EinmoError::Verification(format!(
             "stamp(s) failed: {}",
             failed.join(", ")
-        )))
+        )));
     }
+    refuse_unless_canonical(bytes, &file)?;
+    Ok(file)
+}
+
+/// Refuse a file that is not, byte for byte, what einmo writes for what it
+/// read from it (one newline at the very end aside).
+///
+/// Everything einmo shows, compares and signs comes from the parsed file.
+/// Bytes the parser tolerates and does not keep — a metadata line it does
+/// not know, blank lines between stamps, other spacing — would sit in a
+/// signed artifact and be shown by no command; and a promotion, which
+/// writes einmo's own form, would sign a destination whose earlier stamps
+/// no longer verify. The maintainer decided 2026-12-29 that such a file is
+/// refused (ledger D98, D106).
+fn refuse_unless_canonical(bytes: &[u8], file: &EinmoFile) -> Result<()> {
+    let canonical = file.serialize()?;
+    let trimmed = |b: &'_ [u8]| -> usize { b.strip_suffix(b"\n").map_or(b.len(), <[u8]>::len) };
+    let (given, written) = (&bytes[..trimmed(bytes)], &canonical[..trimmed(&canonical)]);
+    if given == written {
+        return Ok(());
+    }
+    let at = given
+        .iter()
+        .zip(written)
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| given.len().min(written.len()));
+    let line = given[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+    Err(EinmoError::Verification(format!(
+        "not written as einmo writes it (first difference on line {line}): the file \
+         holds bytes that einmo reads past and no command shows"
+    )))
 }
 
 /// Extract the raw bytes from the start of the file up to (not including) the
@@ -424,13 +453,48 @@ mod tests {
             longer.extend_from_slice(tail.as_bytes());
             assert!(verify_bytes(&longer).is_err(), "{tail:?} appended");
         }
-        // Trailing blank space is tolerated (an editor or a checkout may
-        // add or strip a final newline); it adds no stamp and no content.
-        let mut padded = bytes.clone();
-        padded.extend_from_slice(b" \n");
-        let file = verify_bytes(&padded).unwrap();
+        // The one tolerance: one newline after the last stamp line (einmo
+        // writes none; an editor or a checkout may add it). Anything else
+        // added is refused, blank space included: it would be bytes no
+        // command shows.
+        assert!(!bytes.ends_with(b"\n"));
+        let mut ended = bytes.clone();
+        ended.push(b'\n');
+        let file = verify_bytes(&ended).unwrap();
         assert_eq!(file.stamps().entries().len(), full);
         assert_eq!(file.advisory(), None);
+        for tail in [" \n", "\n\n", "\r\n", "\t", " "] {
+            let mut padded = bytes.clone();
+            padded.extend_from_slice(tail.as_bytes());
+            assert!(verify_bytes(&padded).is_err(), "{tail:?} appended");
+        }
+    }
+
+    /// A file is accepted only as einmo writes it. Each of these verified
+    /// before: the stamps cover the bytes, and the reader read past what
+    /// it did not know. A promotion then signed einmo's own form of the
+    /// file, in which the earlier stamps no longer verify.
+    #[test]
+    fn an_artifact_not_written_as_einmo_writes_it_is_refused() {
+        let bytes = twice_signed_bytes();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        // Blank lines between the stamp lines, and after them.
+        let stamps_at = text.rfind("{\"key\":").unwrap();
+        for blank in ["\n", " \n", "\u{3000}\n"] {
+            let mut padded = text.clone();
+            padded.insert_str(stamps_at, blank);
+            let error = verify_bytes(padded.as_bytes()).unwrap_err().to_string();
+            assert!(
+                error.contains("not written as einmo writes it"),
+                "{blank:?}: {error}"
+            );
+        }
+        // Space after a stamp line.
+        let spaced = text.replacen("}\n", "} \n", 1);
+        assert_ne!(spaced, text);
+        assert!(verify_bytes(spaced.as_bytes()).is_err());
+        // Untouched, it is accepted.
+        assert!(verify_bytes(&bytes).is_ok());
     }
 
     /// Damage of any shape — bytes replaced, removed, inserted, runs
