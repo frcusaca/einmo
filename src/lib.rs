@@ -49,6 +49,7 @@ mod review_server;
 mod signature;
 mod signature_suite;
 mod stage;
+pub mod statement;
 mod storage;
 mod suite;
 mod suite_lock;

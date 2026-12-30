@@ -85,6 +85,14 @@ enum Command {
     /// What it leaves there is not part of the suite and cannot be
     /// promoted.
     WhatIf(WhatIfArgs),
+    /// PROTOTYPE (`EIMP-22` §S.12, a draft): check the suite's statements —
+    /// sentences about many cases at once, written in `statements/*.toml`
+    /// — at every stage, and name the cases each does not hold for.
+    ///
+    /// Read-only, and nothing is signed. A statement holding says the
+    /// check passed for the cases it names, as they stand; it says nothing
+    /// about inputs that are not cases.
+    State(StateArgs),
     /// Verify signatures across a stage (or all stages).
     Verify(VerifyArgs),
     /// Verify signatures on a path (legacy-compatible subcommand name).
@@ -453,6 +461,15 @@ struct SelfCheckArgs {
 }
 
 #[derive(Args, Debug)]
+struct StateArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// Emit machine-readable JSON, one object per statement.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
 struct WhatIfArgs {
     /// The suite work directory. It is only read.
     work_dir: PathBuf,
@@ -532,6 +549,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         Command::Retract(a) => cmd_retract(a),
         Command::Compare(a) => cmd_compare(a),
         Command::WhatIf(a) => cmd_what_if(a),
+        Command::State(a) => cmd_state(a),
         Command::Verify(a) | Command::VerifySignatures(a) => cmd_verify(a),
         Command::ConfirmSignatures(a) => cmd_confirm(a),
         Command::Show(a) => cmd_show(a),
@@ -1328,6 +1346,132 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// (`EIMP-22` §S.12, prototype.) `einmo state`: each statement of the
+/// suite, at each stage that holds a case, with the cases it fails for.
+/// Exits 1 if any statement fails at any stage or is about no case at all.
+fn cmd_state(args: StateArgs) -> Result<ExitCode> {
+    use std::fmt::Write as _;
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    config.ensure_readable()?;
+    let statements = crate::statement::load(config.work_dir())?;
+    if statements.is_empty() {
+        println!("no statements: this suite has no `statements/*.toml` (see `einmo state --help`)");
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Every case at every stage, read once.
+    type Read = std::result::Result<crate::EinmoFile, String>;
+    let mut held: Vec<(Stage, Vec<(String, Read)>)> = Vec::new();
+    for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
+        let dir = config.stage_dir(stage);
+        let Ok((present, _)) =
+            crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())
+        else {
+            continue;
+        };
+        let cases: Vec<(String, Read)> = present
+            .into_iter()
+            .filter(|rel| !rel.starts_with(config.flagged_dir_name()))
+            .map(|rel| {
+                let artifact = rel.to_string_lossy();
+                let name = artifact
+                    .strip_suffix(".einmo")
+                    .unwrap_or(&artifact)
+                    .to_string();
+                let file = crate::EinmoFile::from_file(&dir.join(&rel)).map_err(|e| e.to_string());
+                (name, file)
+            })
+            .collect();
+        if !cases.is_empty() {
+            held.push((stage, cases));
+        }
+    }
+
+    let mut report = String::new();
+    let mut failed = false;
+    for statement in &statements {
+        let mut about_any = false;
+        let mut stages = Vec::new();
+        if !args.json {
+            let _ = writeln!(
+                report,
+                "{}: {} (about {})",
+                visible_text(&statement.name),
+                visible_text(&statement.says),
+                visible_text(&statement.about)
+            );
+        }
+        for (stage, cases) in &held {
+            let verdict = statement.verdict(
+                cases
+                    .iter()
+                    .map(|(name, file)| (name.as_str(), file.as_ref().map_err(String::as_str))),
+            );
+            about_any |= verdict.about > 0;
+            failed |= !verdict.fails.is_empty();
+            if args.json {
+                stages.push(serde_json::json!({
+                    "stage": stage.dir_name(),
+                    "about": verdict.about,
+                    "holds": verdict.holds(),
+                    "fails": verdict.fails.iter().map(|f| serde_json::json!({
+                        "case": f.case, "why": f.why,
+                    })).collect::<Vec<_>>(),
+                }));
+                continue;
+            }
+            let name = stage.dir_name();
+            if verdict.about == 0 {
+                let _ = writeln!(report, "  {name:<9} about no case there");
+            } else if verdict.holds() {
+                let _ = writeln!(report, "  {name:<9} holds over {} case(s)", verdict.about);
+            } else {
+                let _ = writeln!(
+                    report,
+                    "  {name:<9} FAILS for {} of {} case(s)",
+                    verdict.fails.len(),
+                    verdict.about
+                );
+                for fail in &verdict.fails {
+                    let _ = writeln!(
+                        report,
+                        "    {}: {}",
+                        visible_text(&fail.case),
+                        visible_text(&fail.why)
+                    );
+                }
+            }
+        }
+        if !about_any {
+            failed = true;
+            if !args.json {
+                let _ = writeln!(
+                    report,
+                    "  ABOUT NO CASE at any stage: a statement about nothing does not hold"
+                );
+            }
+        }
+        if args.json {
+            let _ = writeln!(
+                report,
+                "{}",
+                serde_json::json!({
+                    "statement": statement.name,
+                    "says": statement.says,
+                    "about": statement.about,
+                    "about_any_case": about_any,
+                    "stages": stages,
+                })
+            );
+        }
+    }
+    print!("{report}");
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// Where `path` will be once made, with every link in the part of it that

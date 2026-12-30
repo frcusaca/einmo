@@ -2639,3 +2639,101 @@ fn a_what_if_report_says_what_it_could_not_compare_and_what_failed() {
         altered.out
     );
 }
+
+/// (`EIMP-22` §S.12, prototype.) A statement says one thing about many
+/// cases; `einmo state` says at each stage whether it holds and for which
+/// cases it does not. It reads the suite and changes nothing in it.
+#[test]
+fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
+    let suite = Suite::at_checked();
+    // No statements: said, and not a failure.
+    let none = suite.ok(&["state", "."]);
+    assert!(none.out.contains("no statements"), "{}", none.out);
+
+    std::fs::create_dir(suite.path().join("statements")).unwrap();
+    let write = |name: &str, text: &str| {
+        std::fs::write(suite.path().join("statements").join(name), text).unwrap();
+    };
+    write(
+        "lowercase.toml",
+        "about = \"*.txt\"\nsays = \"no result has a capital letter O\"\n\
+         holds = { section = \"OUTPUT\", lacks = \"O\" }\n",
+    );
+    let before = tree(suite.path());
+    let holds = suite.ok(&["state", "."]);
+    assert!(
+        holds
+            .out
+            .contains("lowercase: no result has a capital letter O"),
+        "{}",
+        holds.out
+    );
+    assert!(
+        holds.out.contains("output    holds over 2 case(s)"),
+        "{}",
+        holds.out
+    );
+    assert!(
+        holds.out.contains("checked   holds over 2 case(s)"),
+        "{}",
+        holds.out
+    );
+    assert!(
+        tree(suite.path()) == before,
+        "`einmo state` changed the suite"
+    );
+
+    // One that fails for one case, at both stages, and says which and why.
+    write(
+        "has-an-e.toml",
+        "about = \"**\"\nsays = \"every line has an e\"\n\
+         holds = { section = \"OUTPUT\", every_line_contains = \"e\" }\n",
+    );
+    let fails = suite.run(&["state", "."]);
+    assert_eq!(fails.code, 1, "{}", fails.out);
+    assert!(
+        fails.out.contains("checked   FAILS for 1 of 2 case(s)"),
+        "{}",
+        fails.out
+    );
+    assert!(
+        fails
+            .out
+            .contains("b.txt: OUTPUT line 1 does not contain \"e\""),
+        "{}",
+        fails.out
+    );
+    let json: Vec<serde_json::Value> = suite
+        .run(&["state", ".", "--json"])
+        .out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(json[0]["statement"], "has-an-e");
+    assert_eq!(json[0]["stages"][0]["fails"][0]["case"], "b.txt");
+    assert_eq!(json[1]["stages"][1]["holds"], true);
+
+    // About nothing: not a truth.
+    std::fs::remove_file(suite.path().join("statements/has-an-e.toml")).unwrap();
+    write(
+        "typo.toml",
+        "about = \"divison/**\"\nsays = \"x\"\nholds = { status = \"normal\" }\n",
+    );
+    let nothing = suite.run(&["state", "."]);
+    assert_eq!(nothing.code, 1, "{}", nothing.out);
+    assert!(nothing.out.contains("ABOUT NO CASE"), "{}", nothing.out);
+
+    // A file that is not a statement stops the command: none is left out
+    // in silence.
+    write(
+        "typo.toml",
+        "about = \"**\"\nsays = \"x\"\nholds = { status = 3 }\n",
+    );
+    let bad = suite.run(&["state", "."]);
+    assert_ne!(bad.code, 0);
+    assert!(bad.err.contains("statement `typo`"), "{}", bad.err);
+
+    // The gates are not affected by the directory.
+    std::fs::remove_file(suite.path().join("statements/typo.toml")).unwrap();
+    suite.ok(&["verify", ".", "--level", "checked"]);
+}
