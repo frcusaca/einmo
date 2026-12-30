@@ -1380,6 +1380,76 @@ a person read, and it is kept in memory for the life of the server process
 only. Its use is catching the bulk approval — signing for forty cases after
 looking at three.
 
+### What a batch rests on: the coverage view
+
+*(`EIMP-22` §S.3 — on the `eimp-22-review-coverage-prototype` branch; the
+EIMP is a draft.)*
+
+Above that warning the plan says, in words, what the pending promotions
+rest on — one block for each stage promoted to:
+
+```text
+attesting 200 case(s) to verified
+  new or changed against verified                         14    served to this session    14
+  same as verified holds, signed there by a named key    186    served to this session     3
+  never served to this session                           183   (all already signed there by a named key)
+```
+
+and, when a case that needs a look was not served:
+
+```text
+  same as verified holds, which NO NAMED KEY signed        2    served to this session     0
+  never served to this session                             9   (6 of them NEW, CHANGED, OR SIGNED THERE BY NO NAMED KEY)
+    not served, and needs a look: "nested/division.js"
+```
+
+- **New or changed** means: the destination stage holds nothing for the
+  case, or holds other content, or the source cannot be read.
+- **Same … signed there by a named key** means the promotion would add a
+  signature to content that already carries that stage's stamp from a key
+  `einmo.toml` names: the reviewer (`reviewer_key_prefix`), or at checked
+  one of `checker_key_prefixes`. Content that merely *is* there counts for
+  nothing — anything that can write the directory can put it there — and
+  is listed on its own line. A suite that names no keys therefore has no
+  case it calls safe to sign unseen.
+- **Served** means einmo sent the source, as it now stands, to a client in
+  this session. It is not evidence that anyone read it, or that it reached
+  a screen: any program with access to the session can fetch a body. The
+  review page does not fetch a case that is passed over on the way to
+  another, or the open case while the plan lies over it.
+- It is a count in words and a list of names (quoted and escaped, the
+  first twenty), never a percentage, and it is advisory: nothing is refused.
+- `GET …/plan` returns it as `coverage` (one entry per destination stage,
+  with `total`, `changed`, `unvouched`, `never_opened`,
+  `changed_never_opened` and the `summary` text); the library has
+  `EinmoReview::coverage()`. The review page and the TUI client show it.
+  `einmo-review-server plan`, which runs as a separate process each time,
+  does not: what was served is not kept between processes.
+
+### A result that is a table, shown as a table
+
+*(`EIMP-22` §S.5, tables only — same branch.)*
+
+When a section's text is plainly a table, the review page draws it as one,
+**below the text**. The text stays: it is what is signed, and the table is
+only another way to read it.
+
+| Shape of the text | Renderer |
+|---|---|
+| Two or more lines, each divided by tabs into the same number (two or more) of cells | `tsv` |
+| The same with commas | `csv` |
+
+Every cell is exactly a piece of the text; nothing is read as a value and
+written out again. Anything a renderer would have to guess at is left as
+text only: ragged rows, any `"` or carriage return in the text, text that
+opens with `[` or `{`, a cell that begins or ends with a space, more than
+2000 rows, 100 columns or 5000 cells. JSON is not drawn as a table.
+The body a client fetches carries `rendered` beside `sections`: for each
+rendered section its `renderer`, `header`, `rows` and a `digest` of what
+was shown. Cells are data; the page makes the table elements itself and
+sets each cell as text, so nothing in a result can arrive as markup. The
+diff view still compares text, and the TUI client does not draw tables.
+
 ### Reviewing with the TUI client
 
 ```bash
@@ -2486,6 +2556,19 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch, after its independent review)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The coverage view and table sections rewritten for what the
+review changed: "same as the destination" counts only where a named key
+signed it there; "served" in place of "opened"; unreadable sources counted;
+names quoted; the JSON table renderer removed and the table rules tightened.
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "What a batch rests on: the coverage view" and "A result
+that is a table, shown as a table" — on the
+`eimp-22-review-coverage-prototype` branch only; `EIMP-22` remains a draft.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

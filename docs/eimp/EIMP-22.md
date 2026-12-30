@@ -199,6 +199,17 @@ unchanged since you last verified them" is a reasonable thing to attest.
 "9 never opened, 4 of them changed" is not, and the tool should say so in
 those words rather than as a percentage.
 
+Two rules the prototype's review added
+(`EIMP-22.workfile.prototype.md` §"Independent review", findings 1 and 2):
+
+- **"Unchanged" needs a signer.** A case is unchanged only where the
+  baseline it matches was signed by a key the suite names. Content that is
+  merely present in the destination proves nothing: anything able to write
+  the directory can put it there.
+- **"Opened" is no more than "served"** until the review record of §S.6
+  exists. The tool knows what it sent, not what reached a screen, and the
+  view should use the weaker word.
+
 ### S.4 — Prediction prompts (no format change)
 
 For a case in prediction mode the tool shows the INPUT section (and the
@@ -243,6 +254,11 @@ Rules, because a renderer decides what the human believes:
   record stores the digest of what was shown.
 - **The text is always available.** A rendering is an additional view, never
   a replacement; the reviewer can always see the bytes being attested.
+- **A rendering shows only what the text says.** A renderer that reads the
+  text into values and writes them out again shows its own spelling of
+  them: the prototype's JSON table drew `1e2` as `100.0` and `null` like
+  `"null"`, and was removed (same review, finding 4). Where a rendering is
+  text, each piece shown is a piece of the section.
 - **Sandboxed display.** Rendered HTML and SVG are shown without script
   execution or network access.
 - **Difference views are renderer-specific.** Two images are compared as
@@ -392,6 +408,12 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
   (`root_causes`), README §Perspectives.
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.3 and §S.5: three rules learned from the independent review
+of the prototype — "unchanged" needs a named signer, "opened" is no more
+than "served", and a rendering shows only what the text says.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

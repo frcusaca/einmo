@@ -70,6 +70,16 @@ const { chromium } = require('playwright-core');
   check((await text('#pane-checked')).includes('nothing at checked yet'), 'diff of an unchecked case is not explained');
   await page.keyboard.press('d'); await settle();
 
+  // (EIMP-22 prototype.) A section that is a table is also drawn as one,
+  // and what a cell holds is text: markup in a result makes no element.
+  const cellTexts = await page.$$eval('.rendered td', els => els.map(e => e.textContent));
+  console.log(`rendered table cell(s) on the open case: ${cellTexts.length}`);
+  const made = await page.$$eval('.rendered img, .rendered script, .rendered b', els => els.length);
+  check(made === 0, `a rendered table made ${made} element(s) out of a cell's text`);
+  if (cellTexts.some(t => t.includes('<'))) {
+    check(cellTexts.some(t => t.includes('<img')), 'the markup in a cell is not shown as the text it is');
+  }
+
   // 5. Decide every case with the button (nothing may lie over it), then the plan.
   for (let i = 0; i < names.length; i++) {
     await page.click(`#case-list .case-item >> nth=${i}`); await settle();
@@ -77,8 +87,12 @@ const { chromium } = require('playwright-core');
   }
   await page.keyboard.press('p'); await settle();
   check(await page.$eval('#plan-overlay', e => getComputedStyle(e).display !== 'none'), '"p" did not open the plan');
-  const planned = await page.$$eval('#plan-actions > *', els => els.length);
+  const planned = await page.$$eval('#plan-actions > :not(.coverage)', els => els.length);
   check(planned === names.length, `the plan shows ${planned} action(s) for ${names.length} decision(s)`);
+  // (EIMP-22 prototype.) Before confirming: what the promotions rest on.
+  const coverage = await page.$$eval('#plan-actions > .coverage', els => els.map(e => e.textContent).join('\n'));
+  check(coverage.includes(`${names.length} case(s) to checked`), `the plan's coverage view does not count the cases: ${JSON.stringify(coverage)}`);
+  check(coverage.includes('never served to this session'), 'the coverage view does not say what was never served');
   // Typing in the plan must not act as keys on the page behind it.
   await page.fill('#plan-confirm', 'PROMOTE');
   await page.click('#plan-overlay button:has-text("execute")', { timeout: 5000 });
