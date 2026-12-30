@@ -1380,6 +1380,64 @@ a person read, and it is kept in memory for the life of the server process
 only. Its use is catching the bulk approval — signing for forty cases after
 looking at three.
 
+### What a batch rests on: the coverage view
+
+*(`EIMP-22` §S.3 — on the `eimp-22-review-coverage-prototype` branch; the
+EIMP is a draft.)*
+
+Above that warning the plan says, in words, what the pending promotions
+rest on — one block for each stage promoted to:
+
+```text
+attesting 200 case(s) to verified
+  new or changed against verified       14    opened    14
+  same as verified holds now           186    opened     3
+  never opened in this session         183   (all the same as what is there now)
+```
+
+and, when a case that is new or changed was not opened:
+
+```text
+  never opened in this session           9   (4 of them NEW OR CHANGED)
+    not opened, and changed: nested/division.js
+```
+
+- **New or changed** means: the destination stage holds nothing for the
+  case, or holds other content. **Same** means the promotion would add a
+  signature to what is already there.
+- **Opened** is the same notion as above: einmo served the source, as it
+  now stands, in this session. It is not evidence that anyone read it.
+- It is a count in words and a list of names, never a percentage, and it is
+  advisory: nothing is refused.
+- `GET …/plan` returns it as `coverage` (one entry per destination stage,
+  with `total`, `changed`, `never_opened`, `changed_never_opened` and the
+  `summary` text); the library has `EinmoReview::coverage()`. The review
+  page and the TUI client show it. `einmo-review-server plan`, which runs
+  as a separate process each time, does not: "opened" is not kept between
+  processes.
+
+### A result that is a table, shown as a table
+
+*(`EIMP-22` §S.5, tables only — same branch.)*
+
+When a section's text is plainly a table, the review page draws it as one,
+**below the text**. The text stays: it is what is signed, and the table is
+only another way to read it.
+
+| Shape of the text | Renderer |
+|---|---|
+| A JSON array of objects whose values are all strings, numbers, booleans or null | `json-table`: one row per object, one column per key (sorted), an absent key an empty cell |
+| Two or more lines, each divided by tabs into the same number (two or more) of cells | `tsv` |
+| The same with commas, and no `"` anywhere in the text | `csv` |
+
+Anything a renderer would have to guess at — ragged rows, quoted CSV,
+nested JSON, more than 2000 rows or 100 columns — is left as text only.
+The body a client fetches carries `rendered` beside `sections`: for each
+rendered section its `renderer`, `header`, `rows` and a `digest` of what
+was shown. Cells are data; the page makes the table elements itself and
+sets each cell as text, so nothing in a result can arrive as markup. The
+diff view still compares text, and the TUI client does not draw tables.
+
 ### Reviewing with the TUI client
 
 ```bash
@@ -2486,6 +2544,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "What a batch rests on: the coverage view" and "A result
+that is a table, shown as a table" — on the
+`eimp-22-review-coverage-prototype` branch only; `EIMP-22` remains a draft.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

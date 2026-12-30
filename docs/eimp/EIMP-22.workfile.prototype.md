@@ -90,6 +90,32 @@ Choices:
    checked" lines of §S.3's sketch. The first needs the session to remember
    flags it has already carried out; the second needs `EIMP-12`'s claim.
 
+## If this branch were merged: what changes, and for whom
+
+Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
+progressively"). Merging, and moving `EIMP-22` out of `Draft`, are the
+maintainer's.
+
+- **A reviewer** sees two new things on the review page and one in the TUI
+  client: the coverage block in the plan, and tables under table-shaped
+  sections (page only). Nothing they could do before is refused or moved.
+- **A client of the HTTP API** gets two new fields: `coverage` in the plan
+  response and `rendered` in a case's body response. Both are additions
+  with defaults; a client that ignores them is unaffected, and a response
+  from an older server still reads.
+- **A user of the library** gets `EinmoReview::coverage`, `Coverage`,
+  `CoveredCase`, and the public module `einmo::render` (`render`,
+  `Rendering`). Nothing existing changes signature.
+- **Artifacts, `einmo.toml`, the CLI's commands and the gates**: no change.
+  No migration.
+- **The plan** (`docs/eimp/EIMP-22.plan.md`): the branch covers part of
+  Phase 1 (the coverage view; not the event log, the "flagged this
+  session" line, or `einmo review coverage`) and part of Phase 3 (tables;
+  not pictures, sound, or renderers a suite supplies). Its STOP gates are
+  unanswered and none of its boxes is checked: the first gate asks whether
+  this reading of the goal is the intended one.
+- **Documentation**: `README.md` on the branch has both sections.
+
 ## Not built
 
 Everything else in `EIMP-22`: prediction prompts (§S.4), rendered views of
@@ -98,6 +124,10 @@ the signed review record (§S.6, a format change), and the optional gate
 policy (§S.7).
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "If this branch were merged: what changes, and for whom".
 
 **Date**: 2026-12-29 (2)
 **Updated By**: Claude Code (Fable 5.2)
