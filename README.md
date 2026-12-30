@@ -524,8 +524,13 @@ einmo seal my_suite verified --interactive     # after every reviewer has signed
 ```toml
 [signing]
 # the full key, as printed by `einmo seal`
-section_signer_prefix = "0cd971d216443c0c8a53f0e7b2d1964ce5a07b3f1d28c6490fbe7a215d3c8e60"
+section_signer_prefix = "70bb628409c78ff6c21a7ccdcc855b541ded35854c76b386553d9940194283a70eb24b77f60acfc89770ac11660894b0cc57edf759b35e762bcfe5272fca3a6d"
 ```
+
+It must be the **whole** key, all 128 characters. The first half of an
+SLH-DSA public key is a seed that whoever makes a key chooses, so anyone
+can make a working seal key that begins with someone else's first half; a
+shorter value fails the gate as a weak key prefix.
 
 With `section_signer_prefix` set (or `TestConfig::with_required_section_signer`),
 `einmo verify --level verified` also fails unless `verified/` carries a seal
@@ -2481,6 +2486,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `section_signer_prefix` must be the whole 128-character seal
+key (D108); the example showed half of one.
 
 **Date**: 2026-12-29 (10)
 **Updated By**: Claude Code (Fable 5.2)
