@@ -27,6 +27,13 @@ results can be looked at as pictures, tables, or sound rather than only as
 text; and a **review record** — a structured, signed account of what the
 tool showed and what the reviewer did, bound to the attestation.
 
+**Widened on 2026-12-30 by the maintainer's answer** (§S.9): the aim is to
+help a person understand the software *by every means that works*, of
+which testing their own understanding is one. §S.9–§S.13 add **what-if
+runs**, **summary statistics**, **statements over many cases** (up to
+theorems about the program), and **working with the code from inside the
+review**. Those sections are new and unreviewed.
+
 This is a **Draft written to give the maintainer something concrete to
 correct.** The standing goal (2026-12-28) says einmo should facilitate
 "human/visual/sensual verification of software (making it easier for human
@@ -98,6 +105,13 @@ carries a record of all of that.
   that says so.
 - **Configuration:** `[review]` requirements; a registry of renderers.
 - **Evaluator authors:** may supply renderers for their output types.
+- **Added by §S.9–§S.13:** commands `einmo what-if`, `einmo stats`,
+  `einmo state`; a what-if route on the review server, which for the first
+  time has the server run a suite's evaluator; a `statements/` directory in
+  a suite; `[suite] command` in `einmo.toml` if the evaluator is to be
+  known without `--command`. A statement that is *attested* is a format
+  change and goes to the gate of §S.8; everything else in those sections
+  changes no signed byte.
 
 ### Einmo Development changes
 
@@ -321,7 +335,191 @@ maintainer approves or amends: the record schema; what is and is not
 recorded (§S.6's exclusions); where the record lives; its digest's place in
 the stamp; and the wording of what a record does and does not establish.
 
+### S.9 — The wider scope: understanding by every means
+
+The maintainer, 2026-12-30, asked whether this draft's reading was the
+intended one:
+
+> It's close. human/visualsensual verificaiton means we want maximally
+> enable human to understand the software in all the ways we can. If we
+> play a song and it helps them understand, then we play a song. But more
+> likely visualization, interactive coding, interacting with code, what-if
+> changes, etc. plus visualization, summary statistics and more complex
+> summary statements, theorems about the program, all that.
+
+So §S.3–§S.6 are one corner of the work. The whole, as five things a
+person does to understand software, and where each is specified:
+
+| The reviewer… | Means | Where |
+|---|---|---|
+| **looks** | renderings: tables, pictures, graphs, sound | §S.5 |
+| **asks "what if"** | runs the evaluator on a changed input or changed code and sees what the results become | §S.10 |
+| **counts** | statistics over a whole suite's results | §S.11 |
+| **states** | a sentence about many cases at once, checked by machine; at the far end, a theorem about the program | §S.12 |
+| **works with the code** | all of the above from inside the review, next to the case | §S.13 |
+| **is tested** | coverage and prediction | §S.3, §S.4 |
+
+Two rules hold across all of them, and they are what keeps "every means"
+from eroding what a signature says:
+
+1. **Everything shown is computed** — from signed bytes, or from a run the
+   reviewer asked for. einmo does not write prose about the software. An
+   agent's account of it is the agent's signed claim (`EIMP-12`), shown as
+   such.
+2. **Nothing shown is signed for unless the reviewer says so.** A what-if
+   result, a statistic and a rendering are aids. Only a result (as today)
+   or a statement (§S.12, after the gate) is attested.
+
+### S.10 — What-if runs
+
+The quickest way to learn what code does is to change something and watch.
+Today that means editing an input, running `einmo generate`, and reading a
+comparison — which overwrites the work file and leaves the input changed.
+
+```sh
+einmo what-if <suite> --case division.js --input my-variant.js --command <evaluator>
+einmo what-if <suite> --command <another build of the evaluator>
+```
+
+- The first runs one case on a substituted input. The second runs the
+  suite's own inputs through a different evaluator — "what does my change
+  to the code do to every result?".
+- **Nothing in the suite is touched**: not `input/`, not `generated/`, not
+  any signed stage. The run goes to a directory outside the suite that
+  einmo makes and names in its output.
+- The answer is a comparison against a stage the reviewer names (default:
+  the highest stage the case has), in every rendering the case has
+  (§S.5), and for the whole-suite form a statistic of what moved (§S.11).
+- A what-if result is **unsigned and labelled so wherever it appears**. It
+  cannot be promoted. To keep one, the reviewer adds its input as a case
+  the ordinary way.
+- It is reproducible: einmo prints the digest of the input used and the
+  command run.
+
+`generated/` already is the place to look without disturbing anything
+signed (`AGENTS.md` §Clarifications); what-if extends that to "without
+disturbing anything at all", including someone else's work file.
+
+### S.11 — Summary statistics
+
+```sh
+einmo stats <suite> [<stage>] [--against <stage>] [--json]
+```
+
+A pure function of the bytes at a stage, so two people get the same
+numbers. Every number states what it is out of.
+
+- **Of the suite:** cases; how many are new, changed, or the same against
+  another stage; how many results record an error; sizes; who signed
+  (as `einmo census` has it).
+- **Of a section that is a table** (§S.5): per column — how many values,
+  how many distinct, and for a column whose every cell is a plain decimal
+  number, the least, the greatest and the median *as cells of the text*,
+  not as re-spelled numbers. (The rule of §S.5: a rendering shows only
+  what the text says. A mean is a computed number and is labelled as
+  computed.)
+- **Of a what-if run:** how many results moved, and which.
+
+A statistic is an aid to choosing where to look. It is not evidence, and
+the coverage view (§S.3) does not count "the statistics were shown" as
+anything.
+
+### S.12 — Statements over many cases, and theorems
+
+A test case says one thing about one input. A reviewer who understands the
+software can usually say something larger: "no case under `division/`
+produces a result without an error line", "every result's `total` column
+is the sum of its `qty` column". Being able to write that down, and have
+the machine say whether it holds, tests understanding more than reading
+any single result — and when it fails, the counterexample is where to look.
+
+**A statement** is a file in the suite, `statements/<name>.toml`:
+
+```toml
+about = "division/**"                    # which cases
+says  = "every result records an error"  # for people
+holds = { section = "OUTPUT", every_line_matches = "^error: " }
+```
+
+```sh
+einmo state <suite> [<stage>]     # each statement: holds, or fails with the cases
+```
+
+- **`holds` is data, not code**: a small closed set of checks einmo
+  itself evaluates (a section equals / contains / every line matches; a
+  table column is sorted, is unique, sums to another column; a case
+  exists for each of a listed set of inputs). No scripting language. A
+  check einmo does not have is a reason to add one here, with tests, or
+  to use the next form.
+- **A statement that needs real computation is a case.** Its checker is
+  an evaluator, its input is the statement, its output is the verdict,
+  and it is promoted and attested like any result. That is also how a
+  **theorem about the program** enters einmo: the theorem and its proof
+  are the input, a proof checker is the evaluator, and what the reviewer
+  attests is "this checker accepted this proof of this statement" — with
+  the checker named and its binary certified as any evaluator's is. einmo
+  does not check proofs and does not need to.
+- **Statements show in the review** beside the cases they are about, with
+  their verdict at each stage, and in the coverage view: "3 statements
+  hold over the cases you did not open" is a better reason to sign unseen
+  than "unchanged".
+- **Attesting a statement** — the reviewer signing "this holds over these
+  cases, as they stood" — is a new signed thing and goes to the gate of
+  §S.8. Until then a statement is evaluated and shown, never signed.
+
+What a statement holding does **not** establish: anything about inputs
+that are not cases. "Every case" is not "every input"; only a proof says
+that, and then it is the proof checker's word.
+
+### S.13 — Working with the code from inside the review
+
+The review page and the terminal client are where a case is in front of
+the reviewer, so that is where the means above belong:
+
+- **A what-if pane** beside a case: edit a copy of its input, run, see the
+  result rendered and compared. The original is never edited.
+- **Statements and statistics** for the case's part of the suite, shown
+  with it.
+- **From a result back to the code**: where the evaluator reports which
+  source lines a result came from, the page shows them. This needs an
+  evaluator that says so and is specified only as a perspective an
+  evaluator may add.
+
+This makes the review server run a suite's evaluator for the first time,
+which is a new kind of risk and is bounded so:
+
+- only the command the suite configures (`[suite] command`), never one
+  from a request;
+- only for a what-if, into a directory outside the suite;
+- only over the unix socket or the token-bearing loopback listener, as
+  every state-changing route already is;
+- one run at a time per session, under the suite's existing time limit.
+
+### S.14 — Sound
+
+"If we play a song and it helps them understand, then we play a song."
+Sound is a media type a renderer may produce (§S.5), played only when the
+reviewer asks, with the text still shown. Nothing ships for it until a
+suite has results for which it helps; the mechanism must not prevent it.
+
 ## Test Plan
+
+Added with §S.9–§S.14:
+
+- **What-if:** after a run, every file in the suite is byte-identical
+  (the whole tree is hashed before and after); a what-if result cannot be
+  promoted; the same input and command give the same printed digest.
+- **Statistics:** the same bytes give the same numbers; every number
+  names its denominator; a numeric column's least and greatest are cells
+  of the text; a column with one non-numeric cell gets no numeric summary.
+- **Statements:** each built-in check holds and fails on hand-built
+  cases, and a failure names the cases; an unknown check is an error,
+  never "holds"; a statement about no cases is reported as about none,
+  never as holding; a statement is not signed by anything before the gate.
+- **The server:** a what-if request cannot name a command; it is refused
+  without the token; two at once are refused.
+
+The original plan follows.
 
 - **Coverage** — computed correctly for a hand-built session: changed and
   opened, changed and unopened, unchanged, flagged; the "never opened"
@@ -378,6 +576,22 @@ say what was shown.
 
 Rejected: the reviewer attests bytes, and must always be able to see them.
 
+### F. Have einmo explain the software in prose
+
+A summary written by a model is the most direct "help the human
+understand", and the easiest thing to believe without checking. einmo
+would be putting unsigned text of unknown accuracy next to a signature
+request. Rejected for einmo itself: everything it shows is computed
+(§S.9, rule 1). An agent's explanation has a place already — its signed
+claim (`EIMP-12`), shown as the agent's, with what it did not check.
+
+### G. A scripting language for statements
+
+Lets a statement say anything, and makes every statement a program
+someone must review before believing its verdict. A closed set of checks
+is reviewed once, here. Anything larger is a case with its own evaluator
+(§S.12), which einmo already knows how to certify and attest.
+
 ## Open Questions
 
 - **Is this the right reading of the goal?** *Answered by the maintainer,
@@ -403,6 +617,10 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
   - larger summary statements, up to theorems about the program — claims
     covering many cases at once, which someone must be able to check;
   - sound, where it helps.
+- **Which statement checks ship first (§S.12)?** The list there is a
+  guess at what the first real suite needs.
+- **Does a suite name its evaluator in `einmo.toml` (§S.13)?** Today the
+  command is given on each run. The server needs one it can trust.
 - **Which renderers ship with einmo?**
 - **Is a non-text renderer's output ever part of what is attested**, or
   always only a view of it?
@@ -427,6 +645,15 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
   (`root_causes`), README §Perspectives.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Revised to the maintainer's wider reading of the goal: added
+§S.9 (the scope, and two rules that hold across it), §S.10 what-if runs,
+§S.11 summary statistics, §S.12 statements over many cases and theorems,
+§S.13 working with the code from inside the review, §S.14 sound; test-plan
+items, two rejected alternatives (prose explanations; a scripting language
+for statements) and two open questions. New and unreviewed; still a draft.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)
