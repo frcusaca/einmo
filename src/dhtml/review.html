@@ -234,11 +234,26 @@ async function refreshCases() {
   const differing = new URLSearchParams(location.search).get('differing');
   let url = `/einmo/${sessionId}/cases`;
   if (differing) url += `?differing=true`;
+  // What the open case's panes were drawn from: everything about it but
+  // the decision, which the panes do not show.
+  const shown = c => JSON.stringify({ ...c, decision: undefined });
+  const before = cases[currentIdx] ? shown(cases[currentIdx]) : null;
   cases = await api('GET', url);
   renderCaseList();
   document.getElementById('stats').textContent = `${cases.length} case(s)`;
-  if (currentIdx >= 0 && currentIdx < cases.length) selectCase(currentIdx);
+  if (currentIdx < 0 || currentIdx >= cases.length) return;
+  // The open case is fetched again only if it changed, and never while
+  // the plan lies over it: a fetch is what the session counts as the case
+  // having been served, and nobody is looking at the panes then. (It is
+  // also what redrew a large table after every keypress.)
+  if (before !== null && shown(cases[currentIdx]) === before) return;
+  const planOpen = document.getElementById('plan-overlay').classList.contains('visible');
+  if (planOpen) { panesStale = true; return; }
+  selectCase(currentIdx);
 }
+
+// Set when the open case changed while the plan was over it.
+let panesStale = false;
 
 function renderCaseList() {
   const el = document.getElementById('case-list');
@@ -308,7 +323,18 @@ async function selectCase(idx) {
 
   const inputPane = document.getElementById('pane-input');
   inputPane.textContent = '(the input appears here once the case has a result)';
+  // Still the chosen case? (By id: the list is fetched anew on every
+  // session event.)
+  const stillHere = () => currentIdx === idx && cases[idx] && cases[idx].id === c.id;
+  // A case passed over on the way to another is not fetched: a fetch is
+  // what the session counts as the case having been served.
   for (const stage of ['output', 'checked', 'verified']) {
+    document.getElementById(`pane-${stage}`).textContent = isAt(c, stage) ? 'loading…' : `(nothing at ${stage} yet)`;
+  }
+  await new Promise(resolve => setTimeout(resolve, 250));
+  if (!stillHere()) return;
+  for (const stage of ['output', 'checked', 'verified']) {
+    if (!stillHere()) return;
     const pane = document.getElementById(`pane-${stage}`);
     // Say plainly that a stage is empty, rather than asking for a file
     // that is not there and showing the error.
@@ -330,7 +356,7 @@ async function selectCase(idx) {
       text = `(${stage}: ${e.message})`;
     }
     // Another case may have been chosen while this one was loading.
-    if (currentIdx !== idx || cases[idx] !== c) return;
+    if (!stillHere()) return;
     pane.textContent = text;
     if (input !== null && stage === 'output') inputPane.textContent = input;
     // Sections that are tables, also as tables — below the text, which
@@ -525,6 +551,7 @@ async function showPlan() {
 
 function closePlan() {
   document.getElementById('plan-overlay').classList.remove('visible');
+  if (panesStale) { panesStale = false; if (currentIdx >= 0) selectCase(currentIdx); }
 }
 
 async function executePlan() {

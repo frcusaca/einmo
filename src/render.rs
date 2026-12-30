@@ -7,23 +7,32 @@
 //! itself is always still shown; a rendering is an additional way to read
 //! the bytes being signed, never a replacement for them.
 //!
-//! einmo ships three: `json-table` (a JSON array of flat objects),
-//! `tsv` (tab-separated lines) and `csv` (comma-separated lines with no
-//! quoting). A section that is none of these has no rendering.
+//! einmo ships two: `tsv` (tab-separated lines) and `csv`
+//! (comma-separated lines), both without quoting. A section that is
+//! neither has no rendering.
+//!
+//! A table is drawn only where every cell is exactly a piece of the text:
+//! nothing is parsed into a value and written out again. (A JSON renderer
+//! was removed for that reason after review: read as values, `1e2` showed
+//! as `100.0`, a 22-digit integer as `1e+22`, `null` and `"null"` alike,
+//! and of two equal keys only the last.)
 
 use sha2::{Digest as _, Sha256};
 
-/// The most rows and columns a rendering holds. A larger section is read
-/// as text.
+/// The most rows, columns and cells a rendering holds. A larger section
+/// is read as text: a page drawing hundreds of thousands of cells is a
+/// page nobody can review on.
 const MAX_ROWS: usize = 2000;
 const MAX_COLUMNS: usize = 100;
+const MAX_CELLS: usize = 5000;
 
 /// A section rendered as a table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendering {
-    /// Which renderer produced it: `json-table`, `tsv` or `csv`.
+    /// Which renderer produced it: `tsv` or `csv`.
     pub renderer: &'static str,
-    /// The column names, where the section has them (`json-table`).
+    /// The column names, where the renderer tells them from the rows.
+    /// Neither renderer does: a first line is a row like any other.
     pub header: Option<Vec<String>>,
     /// The rows, each with as many cells as every other.
     pub rows: Vec<Vec<String>>,
@@ -41,6 +50,14 @@ impl Rendering {
             hash.update(text.as_bytes());
         };
         put(self.renderer);
+        // Whether there is a header, and how many rows: a header is not
+        // a first row, and the digest must not read them alike.
+        put(if self.header.is_some() {
+            "header"
+        } else {
+            "no header"
+        });
+        put(&self.rows.len().to_string());
         for row in self.header.iter().chain(self.rows.iter()) {
             put(&row.len().to_string());
             for cell in row {
@@ -52,45 +69,9 @@ impl Rendering {
 }
 
 fn within_limits(rows: usize, columns: usize) -> bool {
-    (1..=MAX_ROWS).contains(&rows) && (1..=MAX_COLUMNS).contains(&columns)
-}
-
-/// A JSON array of objects whose values are all scalars: one row per
-/// object, one column per key (in sorted order), an absent key an empty
-/// cell.
-fn json_table(text: &str) -> Option<Rendering> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let objects: Vec<&serde_json::Map<String, serde_json::Value>> = value
-        .as_array()?
-        .iter()
-        .map(serde_json::Value::as_object)
-        .collect::<Option<_>>()?;
-    let mut header: Vec<String> = objects
-        .iter()
-        .flat_map(|object| object.keys().cloned())
-        .collect();
-    header.sort();
-    header.dedup();
-    if !within_limits(objects.len(), header.len()) {
-        return None;
-    }
-    let cell = |value: Option<&serde_json::Value>| -> Option<String> {
-        Some(match value {
-            None => String::new(),
-            Some(serde_json::Value::String(text)) => text.clone(),
-            Some(serde_json::Value::Array(_) | serde_json::Value::Object(_)) => return None,
-            Some(scalar) => scalar.to_string(),
-        })
-    };
-    let rows = objects
-        .iter()
-        .map(|object| header.iter().map(|key| cell(object.get(key))).collect())
-        .collect::<Option<Vec<Vec<String>>>>()?;
-    Some(Rendering {
-        renderer: "json-table",
-        header: Some(header),
-        rows,
-    })
+    (1..=MAX_ROWS).contains(&rows)
+        && (1..=MAX_COLUMNS).contains(&columns)
+        && rows * columns <= MAX_CELLS
 }
 
 /// Lines divided by `separator` into the same number (two or more) of
@@ -101,7 +82,15 @@ fn separated(text: &str, separator: char, renderer: &'static str) -> Option<Rend
         .map(|line| line.split(separator).map(str::to_string).collect())
         .collect();
     let columns = rows.first()?.len();
-    let regular = rows.len() >= 2 && columns >= 2 && rows.iter().all(|row| row.len() == columns);
+    // A cell that begins or ends with a space is prose with a comma in
+    // it far more often than a table, and a table would hide the space.
+    let plain = rows
+        .iter()
+        .flatten()
+        .all(|cell| cell.trim() == cell.as_str())
+        && rows.iter().flatten().any(|cell| !cell.is_empty());
+    let regular =
+        plain && rows.len() >= 2 && columns >= 2 && rows.iter().all(|row| row.len() == columns);
     (regular && within_limits(rows.len(), columns)).then_some(Rendering {
         renderer,
         header: None,
@@ -113,15 +102,14 @@ fn separated(text: &str, separator: char, renderer: &'static str) -> Option<Rend
 /// renders. Pure: the same text gives the same rendering.
 #[must_use]
 pub fn render(text: &str) -> Option<Rendering> {
-    json_table(text)
-        .or_else(|| separated(text, '\t', "tsv"))
-        // Quoted fields can hold commas and line breaks; dividing them at
-        // every comma would show a table the text does not say.
-        .or_else(|| {
-            (!text.contains('"'))
-                .then(|| separated(text, ',', "csv"))
-                .flatten()
-        })
+    // Quoted fields can hold separators and line breaks; dividing them at
+    // every separator would show a table the text does not say. A carriage
+    // return would vanish from the cells. Text that opens like JSON is
+    // JSON, whatever commas it holds.
+    if text.contains('"') || text.contains('\r') || text.starts_with(['[', '{']) {
+        return None;
+    }
+    separated(text, '\t', "tsv").or_else(|| separated(text, ',', "csv"))
 }
 
 #[cfg(test)]
@@ -132,21 +120,6 @@ mod tests {
         rows.iter()
             .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
             .collect()
-    }
-
-    #[test]
-    fn a_json_array_of_flat_objects_is_a_table() {
-        let text = r#"[{"name":"a","n":1,"ok":true},{"n":2.5,"name":"b","note":null}]"#;
-        let rendering = render(text).unwrap();
-        assert_eq!(rendering.renderer, "json-table");
-        assert_eq!(
-            rendering.header,
-            Some(cells(&[&["n", "name", "note", "ok"]]).remove(0))
-        );
-        assert_eq!(
-            rendering.rows,
-            cells(&[&["1", "a", "", "true"], &["2.5", "b", "null", ""]])
-        );
     }
 
     #[test]
@@ -172,9 +145,15 @@ mod tests {
             "[]",
             "[1,2,3]",
             r#"{"a":1}"#,
-            r#"[{"a":{"nested":1}}]"#,
-            r#"[{"a":[1]}]"#,
-            r#"[{"a":1},2]"#,
+            // Found by review, each once drawn as a table:
+            r#"[{"amount":1000000,"amount":1}]"#,
+            "[1,2]\n[3,4]\n",
+            "[{},{}\n,{}]",
+            "name\tnote\tn\n\"a\tb\"\t1\n",
+            "Dear reviewer, all tests pass\nRegards, the agent\n",
+            ",\n,",
+            "a,b\r\n1,2\r\n",
+            "a, b\n1, 2\n",
         ] {
             assert_eq!(render(text), None, "{text:?}");
         }
@@ -186,6 +165,10 @@ mod tests {
         assert_eq!(render(&wide), None);
         let long = "a,b\n".repeat(MAX_ROWS + 1);
         assert_eq!(render(&long), None);
+        // Within rows and columns, and too many cells to review on.
+        let many = "a,b,c\n".repeat(MAX_CELLS / 3 + 1);
+        assert_eq!(render(&many), None);
+        assert!(render(&"a,b,c\n".repeat(MAX_CELLS / 3)).is_some());
     }
 
     /// The same text, the same rendering and digest; another cell, or the
@@ -205,6 +188,23 @@ mod tests {
         ] {
             assert_ne!(render(other).unwrap().digest(), digest, "{other:?}");
         }
+    }
+
+    /// Found by review: a header and a first row hashed alike.
+    #[test]
+    fn the_digest_tells_a_header_from_a_first_row() {
+        let cells = |rows: &[&[&str]]| cells(rows);
+        let with_header = Rendering {
+            renderer: "csv",
+            header: Some(cells(&[&["a", "b"]]).remove(0)),
+            rows: cells(&[&["1", "2"]]),
+        };
+        let without = Rendering {
+            renderer: "csv",
+            header: None,
+            rows: cells(&[&["a", "b"], &["1", "2"]]),
+        };
+        assert_ne!(with_header.digest(), without.digest());
     }
 
     /// A cell is whatever the text holds — markup included — and stays

@@ -474,7 +474,9 @@ else
              elif $effect == "new" then "   (new)" else "" end)'
     echo "$plan_json" | jq -r '.claims // [] | .[] | "  CLAIMED: \(.id) (\(.remaining_secs)s remaining)"' 2>/dev/null || true
     # What the pending promotions rest on, in the server's own words.
-    echo "$plan_json" | jq -r '.coverage // [] | .[] | .summary' | sed 's/^/   /'
+    # (Names in it are quoted and escaped by the server; anything else
+    # that is not printable is shown, not sent to the terminal.)
+    echo "$plan_json" | jq -r '.coverage // [] | .[] | .summary' | LC_ALL=C sed 's/^/   /' | cat -v
     unopened_count="$(echo "$plan_json" | jq '.unopened // [] | length')"
     if (( unopened_count > 0 )); then
         echo "   WARNING: ${unopened_count} promotion(s) are for cases never opened in this session:"

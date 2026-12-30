@@ -92,7 +92,7 @@ const { chromium } = require('playwright-core');
   // (EIMP-22 prototype.) Before confirming: what the promotions rest on.
   const coverage = await page.$$eval('#plan-actions > .coverage', els => els.map(e => e.textContent).join('\n'));
   check(coverage.includes(`${names.length} case(s) to checked`), `the plan's coverage view does not count the cases: ${JSON.stringify(coverage)}`);
-  check(coverage.includes('never opened in this session'), 'the coverage view does not say what was never opened');
+  check(coverage.includes('never served to this session'), 'the coverage view does not say what was never served');
   // Typing in the plan must not act as keys on the page behind it.
   await page.fill('#plan-confirm', 'PROMOTE');
   await page.click('#plan-overlay button:has-text("execute")', { timeout: 5000 });

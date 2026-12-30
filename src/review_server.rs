@@ -347,7 +347,7 @@ pub struct BodyResponse {
 pub struct RenderedSection {
     /// The section it renders.
     pub section: String,
-    /// `json-table`, `tsv` or `csv`.
+    /// `tsv` or `csv`.
     pub renderer: String,
     /// Column names, where the section has them.
     pub header: Option<Vec<String>>,
@@ -766,11 +766,17 @@ pub struct CoverageResponse {
     pub to: String,
     /// Cases about to be promoted there.
     pub total: usize,
-    /// Of those, new or changed against what the destination holds.
+    /// Of those, new or changed against what the destination holds (or
+    /// with a source that cannot be read).
     pub changed: usize,
-    /// Never opened in this session.
+    /// Of those, the same as the destination holds where no key the suite
+    /// names signed it there.
+    #[serde(default)]
+    pub unvouched: usize,
+    /// Never served to this session.
     pub never_opened: usize,
-    /// Never opened and new or changed, by id.
+    /// Never served, and new, changed, or matching a destination no named
+    /// key signed, by id: what needs a look before signing.
     pub changed_never_opened: Vec<String>,
     /// [`crate::Coverage::summary`]: the view in words.
     pub summary: String,
@@ -782,6 +788,11 @@ impl From<crate::Coverage> for CoverageResponse {
             to: coverage.to.dir_name().to_string(),
             total: coverage.cases.len(),
             changed: coverage.cases.iter().filter(|case| case.changed).count(),
+            unvouched: coverage
+                .cases
+                .iter()
+                .filter(|case| !case.changed && !case.vouched)
+                .count(),
             never_opened: coverage.never_opened(),
             changed_never_opened: coverage
                 .changed_never_opened()
@@ -2885,7 +2896,9 @@ mod tests {
         );
         assert_eq!(coverage.changed_never_opened, ["a.foo"]);
         assert!(
-            coverage.summary.contains("(1 of them NEW OR CHANGED)"),
+            coverage
+                .summary
+                .contains("(1 of them NEW, CHANGED, OR SIGNED THERE BY NO NAMED KEY)"),
             "{}",
             coverage.summary
         );
