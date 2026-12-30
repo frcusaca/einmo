@@ -75,7 +75,7 @@ Implements `EIMP-91.md` §S.3 (wire) and §S.4. Impact: file format, artifact
 size, one new dependency (§Impact Overview, Integration).
 
 - [ ] (read `EIMP-91.md` §S.3, §S.4, and the recorded gate decision)
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the Phase 0 and Phase 1 tests, plus each test named below as it is written.
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the Phase 0 and Phase 1 tests; and, where the prototype branch is the starting point, its `composite::tests::sizes_are_the_rfcs`, `composite::tests::the_published_private_key_gives_the_published_public_key`, `composite::tests::the_published_signatures_verify_and_only_as_published`, `composite::tests::signing_with_the_published_key_verifies_under_the_published_public_key`, `composite::tests::a_signature_with_either_half_damaged_does_not_verify`, `composite::tests::halves_from_two_signers_do_not_combine`, `composite::tests::the_context_separates_signatures`, `composite::tests::malformed_input_is_not_a_signature`, `composite::tests::derivation_is_deterministic_and_separate_from_version_one`, `composite::tests::golden_public_key_of_the_empty_passphrase`, `signature_suite::tests::every_identifier_round_trips_and_is_distinct`, `signature_suite::tests::an_unknown_suite_is_an_error_that_does_not_say_damaged`, `signature_suite::tests::exactly_one_suite_is_current`, `signature_suite::tests::the_legacy_suite_keeps_its_name_and_is_not_post_quantum`. Add each test named below as it is written.
 - [ ] Write the tests first (`EIMP-91.md` §Test Plan): golden vectors for the
       hybrid suite; `suite_field_is_covered_by_the_signature`;
       `stripping_the_suite_field_fails`;
@@ -92,13 +92,23 @@ size, one new dependency (§Impact Overview, Integration).
 - [ ] New stamps are made under the `Current` suite
 - [ ] Phase 2 green: full gate clean; legacy fixtures verify unchanged; commit
 
+> **Where the prototype stands (branch `eimp-91-stamp-format-prototype`,
+> not merged; no box above is checked by it, and the gate above is
+> unanswered).** Built: the composite of RFC 10073 in `src/composite.rs` on
+> the `fips204` crate, the suite registry in `src/signature_suite.rs`, the
+> claim stamp in `src/signature.rs`. Differs from this plan: no new
+> envelope version (the claim stamp is a new line inside `#einmo 1`); new
+> stamps are still version-1 unless asked otherwise, so the post-quantum
+> suite is not yet `Current` for promotion. Its nineteen choices and two
+> independent reviews: `EIMP-91.workfile.gate-evidence.md`.
+
 ## Phase 3 — Policy, re-attestation, and the census
 
 Implements `EIMP-91.md` §S.5–§S.8. Impact: new CLI verbs, configuration,
 `Problem` variants (§Impact Overview); the Migration procedure.
 
 - [ ] (read `EIMP-91.md` §S.5, §S.6, §S.7, §S.8, and §Migration)
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the Phase 2 tests, `einmo_suite::tests::verified_attestation_expected_reviewer_among_cosigners_passes`, `einmo_suite::tests::verified_attestation_zero_verified_stamps_fails`, plus each test named below as it is written.
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the Phase 2 tests, `einmo_suite::tests::verified_attestation_expected_reviewer_among_cosigners_passes`, `einmo_suite::tests::verified_attestation_zero_verified_stamps_fails`; and, where the prototype branch is the starting point, `census::tests::a_composite_key_is_not_named_by_its_leading_bytes`, `config::tests::the_reviewer_may_be_named_by_a_list_of_their_keys`, `config::tests::a_nearer_file_narrows_the_reviewers_names_and_cannot_add_one`, and in `tests/cli.rs` `restamp_adds_a_post_quantum_stamp_and_changes_nothing_else`, `restamp_leaves_alone_what_another_key_signed`, `a_restamped_stamp_cannot_be_relabelled_as_verified`, `a_restamped_artifact_promotes_and_the_reviewer_can_restamp_verified`, `restamping_with_the_empty_passphrase_is_still_the_computer_key`, `restamp_refuses_the_generation_stage`, `naming_the_reviewers_post_quantum_key_makes_the_gate_require_it`, `one_einmo_toml_names_the_reviewer_through_a_migration`, `minimum_suite_refuses_a_reviewer_attestation_under_an_older_suite`, `an_unknown_minimum_suite_is_a_configuration_error`, `minimum_suite_is_met_stage_by_stage_by_each_signer_restamping`, `promote_with_post_quantum_makes_both_stamps`, `also_stamp_suite_makes_every_promotion_add_the_post_quantum_stamp`, `a_post_quantum_minimum_makes_promotions_add_the_stamp`. Add each test named below as it is written.
 - [ ] Write the tests first: `policy_is_separate_from_validity` (the same
       valid legacy stamp under `Accepted`, `Deprecated`, and `Disallowed`);
       `restamp_appends_exactly_one_stamp_per_role`; `restamp_is_idempotent`;
@@ -113,7 +123,16 @@ Implements `EIMP-91.md` §S.5–§S.8. Impact: new CLI verbs, configuration,
 - [ ] `einmo audit-crypto` (`--json`)
 - [ ] The status schedule (`EIMP-91.md` §S.6) with the dates the gate
       approved, and a changelog entry
+- [ ] Tests for the rules of `EIMP-91.md` §S.8: a key made to begin with
+      the reviewer's key is not the reviewer; the reviewer named by a list
+      passes before, during and after `minimum_suite` is set
 - [ ] Phase 3 green: full gate clean; commit
+
+> **Where the prototype stands.** Built: `[crypto] minimum_suite`, `einmo
+> restamp`, `promote --post-quantum`, `[signing] also_stamp_suite`, the
+> reviewer's name list, per-suite counts in `einmo census` (this plan's
+> `einmo audit-crypto`). Not built: the status schedule with dates — the
+> legacy suite is accepted indefinitely on the branch.
 
 ## Phase 4 — Documentation and claims
 
@@ -127,6 +146,11 @@ Implements `EIMP-91.md` §S.5–§S.8. Impact: new CLI verbs, configuration,
 - [ ] `rust_instructions.md` §"Cryptographic and security-sensitive code":
       how to add a suite (trait, vectors, registry, status)
 - [ ] Phase 4 green: full gate clean; commit
+
+> **Where the prototype stands.** The README on the branch documents
+> `restamp`, `--post-quantum`, `also_stamp_suite`, `minimum_suite`, the
+> reviewer's name list and the migration order. Not done: the `EIMP-41`
+> claim matrix, `rust_instructions.md` on adding a suite.
 
 ## Comprehensive test and completion
 
@@ -145,6 +169,13 @@ Implements `EIMP-91.md` §S.5–§S.8. Impact: new CLI verbs, configuration,
 - [ ] Update `docs/eimp/INDEX.md`
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Phases 2–4: test lists name the prototype branch's real tests;
+added a test task for the rules of `EIMP-91.md` §S.8; added a note under
+each phase saying what the prototype branch has built and where it differs
+from this plan. No box checked; the plan has not begun.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)

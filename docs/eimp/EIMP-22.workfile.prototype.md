@@ -129,6 +129,10 @@ Left open by the fixes themselves:
 
 ## If this branch were merged: what changes, and for whom
 
+**Merged into `jia` on 2026-12-30, on the maintainer's word** ("Yes, merge
+it" for review coverage; "Accept post-quantum, merge it" for the stamp
+format). The list below is what that merge changed.
+
 Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
 progressively"). Merging, and moving `EIMP-22` out of `Draft`, are the
 maintainer's.
@@ -164,6 +168,11 @@ the signed review record (§S.6, a format change), and the optional gate
 policy (§S.7).
 
 ## Last Updated
+
+**Date**: 2026-12-30 (merged)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Noted that the branch was merged into `jia` on the
+maintainer's word of 2026-12-30.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)

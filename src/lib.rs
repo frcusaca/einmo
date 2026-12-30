@@ -36,6 +36,7 @@ mod census;
 mod cli;
 mod collation;
 mod compare;
+pub mod composite;
 mod config;
 mod corpus_signer;
 mod einmo_suite;
@@ -46,6 +47,7 @@ pub mod render;
 mod review;
 mod review_server;
 mod signature;
+mod signature_suite;
 mod stage;
 mod storage;
 mod suite;
@@ -88,13 +90,14 @@ pub use review_server::{
     private_socket_path, router, router_tcp, serve_tcp, serve_tcp_on, serve_uds,
 };
 pub use signature::{Stamp, StampRole, Stamps};
+pub use signature_suite::{SignatureSuite, SuiteStatus};
 pub use stage::{EinmoId, Stage};
 pub use storage::{ArtifactLocation, EinmoDirectory, EinmoStorage};
 pub use suite::{CorpusSignatureUpdate, DirectoryNode, EinmoSuite, PromotionEffect};
 pub use suite_lock::{SuiteLock, live_review_socket, suite_lock_path};
 pub use transitions::{
-    FlagReport, NoteReport, PromotionReport, RetractReport, SignatureReport, confirm_signatures,
-    confirm_stage_signatures, promote_flag_to_note,
+    FlagReport, NoteReport, PromotionReport, RestampReport, RetractReport, SignatureReport,
+    confirm_signatures, confirm_stage_signatures, promote_flag_to_note,
 };
 pub use verify::{
     FileVerification, StampVerification, VerificationReport, verify, verify_all, verify_bytes,

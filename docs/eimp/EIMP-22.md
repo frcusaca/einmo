@@ -380,10 +380,29 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
 
 ## Open Questions
 
-- **Is this the right reading of the goal?** "Comprehensively check their
-  understanding of the software" could instead mean explanation — the tool
-  helping the reviewer build a model of what the software does — rather
-  than testing the model they have. This draft does the second.
+- **Is this the right reading of the goal?** *Answered by the maintainer,
+  2026-12-30 — "It's close", and wider than this draft:*
+
+  > human/visualsensual verificaiton means we want maximally enable human
+  > to understand the software in all the ways we can. If we play a song
+  > and it helps them understand, then we play a song. But more likely
+  > visualization, interactive coding, interacting with code, what-if
+  > changes, etc. plus visualization, summary statistics and more complex
+  > summary statements, theorems about the program, all that.
+
+  So the aim is understanding by every means, of which testing the
+  reviewer's own model (this draft) is one. **This specification has not
+  yet been revised to that scope.** What the answer adds, none of it
+  specified here yet:
+
+  - visualization of results and of the program's behavior;
+  - interacting with the code under review, and what-if changes — alter
+    an input or the code, and see what the results become, without
+    disturbing anything signed;
+  - summary statistics over a suite's results;
+  - larger summary statements, up to theorems about the program — claims
+    covering many cases at once, which someone must be able to check;
+  - sound, where it helps.
 - **Which renderers ship with einmo?**
 - **Is a non-text renderer's output ever part of what is attested**, or
   always only a view of it?
@@ -408,6 +427,13 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
   (`root_causes`), README §Perspectives.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §Open Questions, first item: the maintainer's answer of
+2026-12-30, verbatim, and what it adds to this draft's scope. The
+specification is not yet revised to it. The coverage view and table views
+were merged into `jia` the same day.
 
 **Date**: 2026-12-30
 **Updated By**: Claude Code (Fable 5.2)

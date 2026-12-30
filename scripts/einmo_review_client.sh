@@ -290,7 +290,7 @@ while (( idx < ${#ids[@]} )); do
             echo "$prov_json" | jq -r --arg stage "$stage" '.provenance as $p
                 | (if $p.status != "normal" then "   !! EVALUATOR ERROR (\($p.status)): \($p.status_detail | gsub("[[:cntrl:]]"; "?"))" else empty end),
                   ($p.stamps[] | select(.key | startswith("stage:"))
-                   | "   \(.key): \(if .computer_key then "the computer key (anyone can sign with it)" else "key \(.pubkey[0:8])…" end)")'
+                   | "   \(.key): \(if .computer_key then "the computer key (anyone can sign with it)" else "key \(.pubkey[0:8])…" end)\(if .post_quantum then ", post-quantum" else "" end)")'
             break
         fi
     done

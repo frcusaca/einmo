@@ -260,7 +260,396 @@ fn main() {
 }
 ```
 
+## The prototype branch (2026-12-29)
+
+The maintainer asked for `EIMP-91` to be prototyped on a branch, with `jia`
+and the EIMP's `Draft` status left as they are. Branch:
+`eimp-91-stamp-format-prototype`. This section lists what is on it and
+every choice made to get there, so each can be accepted or changed.
+
+**Step 1 — the suite registry and the composite signature. No signed byte
+changes; nothing in einmo signs with the composite yet.**
+
+| What | Where | Checked how |
+|---|---|---|
+| `SignatureSuite`, `SuiteStatus`; identifiers; an unknown suite is an error | `src/signature_suite.rs` | 5 unit tests |
+| RFC 10073 `id-MLDSA65-Ed25519-SHA512`: message representative, sign, verify (both halves must verify), key and signature encodings | `src/composite.rs` | the working group's vector: published private key gives the published public key; both published signatures verify and only under their own context; signing with the published key verifies, and the Ed25519 half equals the published one byte for byte |
+| Key derivation from a passphrase | `CompositeKeypair::derive` | determinism, separation from the version-1 key, one golden fingerprint |
+
+Choices made, each the maintainer's to change (`EIMP-91` §S.9):
+
+1. **Identifier** `mldsa65-ed25519-sha512-argon2id-v1` — the RFC's algorithm
+   name plus the key-derivation function, in the legacy identifier's style.
+2. **Crate** `fips204` 0.5.2, feature `ml-dsa-65` only. Same author as the
+   `fips205` einmo already uses; claims no independent audit.
+3. **Key derivation** — einmo's own, not the RFC's: one Argon2id run (the
+   pinned parameters) under the salt `einmo:stamp-key:mldsa65-ed25519:v1`,
+   then one labelled SHA-256 per component seed (`mldsa65-seed`,
+   `ed25519-seed`), as `corpus_signer` does for SLH-DSA. The fixed salt
+   keeps ledger D29's weakness (a passphrase can be guessed offline); a
+   per-reviewer salt is `EIMP-02`'s question.
+4. **Deterministic ML-DSA signing** (FIPS 204's deterministic variant), so a
+   stamp is reproducible as today's Ed25519 stamps are. FIPS 204's default
+   is the hedged variant.
+5. **A key is named as every einmo key is: by a prefix of its hex.** The
+   first 32 bytes of an ML-DSA public key are a random seed, so a prefix
+   is as distinguishing as a version-1 key's. (A SHA-256 fingerprint was
+   tried and dropped: it gave one key two names.)
+6. **Status on the branch:** the composite is `Accepted`, the legacy suite
+   still `Current`. Making the composite `Current` is the format change.
+
+**Step 2 — the claim stamp. Every existing stamp line keeps its exact
+bytes; no command makes a claim stamp yet (library call only).**
+
+A stage stamp with `"signs":"claim"` and a `"suite"` field. Its signature
+covers, each length-prefixed, under the label `einmo:stamp-claim:v1`: the
+suite identifier, the stamp's own `key` (`stage:checked`, …), its
+timestamp, its `produced_by`, the signer's public key, and the SHA-512 of
+every file byte before its line (`signature.rs`, `claim_message`). The
+same label is the composite's context input.
+
+| Property | Test (`src/signature.rs`) |
+|---|---|
+| Joins a version-1 chain; earlier lines unchanged; round-trips | `a_claim_stamp_joins_a_version_one_chain_and_verifies` |
+| **Cannot be re-labelled to another stage** (ledger D31; passes in version 1) | `a_claim_stamp_cannot_be_relabelled_as_another_stage` |
+| Time, producer, suite and `signs` cannot be altered or stripped | `nothing_a_claim_stamp_says_can_be_changed` |
+| Covers the body and every earlier stamp line | `a_claim_stamp_covers_the_body_and_the_stamps_before_it` |
+| Bound to its signer; a later version-1 stamp covers it | `a_claim_is_its_signers_and_later_stamps_cover_it` |
+| Unknown suite refused as unknown; legacy suite has one spelling | `an_unknown_or_respelled_suite_is_refused` |
+| Empty passphrase is the computer key under this suite too | `the_empty_passphrase_is_the_computer_key_under_the_composite_suite_too` |
+
+Further choices made in step 2:
+
+7. **No new header version.** The claim stamp is a new kind of line inside
+   `#einmo 1`'s STAMPS section, told apart by its `suite` field. An older
+   einmo refuses a file containing one (unknown `signs` value) rather than
+   skipping it. `EIMP-91` §S.1 proposes `#einmo 2`; this is smaller and
+   lets one file carry both kinds, which re-attestation needs. The
+   maintainer may prefer the header bump.
+8. **The claim signs a SHA-512 digest of the prior bytes**, not the bytes,
+   as the addendum says.
+9. **Certification stamps (`compiled`, `configured`) are unchanged** and
+   remain Ed25519. They certify keys, not content.
+10. **A composite stamp's `pubkey` is the whole 1984-byte key in hex** (3968
+    characters) and its signature 4500 base64 characters: about 9 kB per
+    stamp line against 300 bytes today. `reviewer_key_prefix` matches a
+    prefix of that hex; matching the SHA-256 fingerprint instead is open.
+
+Gates updated so the new stamp cannot slip past them: the computer key and
+passphrases stored in `einmo.toml` are recognised under both suites, and
+the guard against a reviewer signing below `verified` checks both.
+
+**Step 3 — `einmo restamp` (`EIMP-91` §S.5). The first command that
+writes the new stamp.**
+
+`einmo restamp <suite> <stage>` appends, to each artifact at the stage
+that carries a version-1 stamp of that stage from the passphrase's key, a
+claim stamp of the same stage from the same passphrase's composite key.
+`show` prints `suite=…`; the census counts stamps per suite. Run by hand
+in a scratch suite and covered by seven tests in `tests/cli.rs`
+(`restamp_*`, `a_restamped_*`, `restamping_*`), one of which performs the
+re-labelling attack against both kinds of stamp: the version-1 forgery
+verifies, the claim-stamp forgery is refused.
+
+Further choices made in step 3:
+
+11. **`restamp` does not apply the "reviewer's key may only sign at
+    verified" guard.** It adds no new attestation, only repeats one the
+    key already made at that stage.
+12. **`restamp` at `verified` shows no preview of what will be signed**,
+    unlike `promote checked to verified`: which artifacts are the caller's
+    is not known until the passphrase is. It prints the list afterwards.
+13. **The verified gate's code is unchanged.** It passes on a
+    `stage:verified` stamp from the key `reviewer_key_prefix` names,
+    under either suite.
+14. **Requiring the post-quantum attestation needs no new setting**: name
+    the reviewer by a prefix of their composite key, and an artifact with
+    only the version-1 attestation fails (`missing-expected-reviewer`)
+    until restamped (`tests/cli.rs`,
+    `naming_the_reviewers_post_quantum_key_makes_the_gate_require_it`).
+    The gate matches the prefix against the key's hex and does not check
+    which suite the matching stamp is under; a version-1 key ground to
+    share the prefix would match, exactly as a ground key matches a
+    version-1 prefix today (the minimum prefix length is the defence in
+    both cases). Choice 16 closes that.
+16. **`[crypto] minimum_suite`** (`EIMP-91` §S.6; opt-in;
+    `TestConfig::with_minimum_suite`). It replaced a reviewer-only
+    setting (`reviewer_suite`) tried first. When set: each gate reports
+    `below-minimum-suite` for an artifact whose stamps of its own stage
+    are all under an older suite; a stamp under an older suite does not
+    count as the reviewer's or a listed checker's. `generated/` is exempt.
+    An unknown name is a configuration error; of two `einmo.toml` files
+    the newer minimum wins. "Older" is the registry's order
+    (`SignatureSuite::ALL`). One reviewer key is still configured, not a
+    key per suite (§S.8). Tests (`tests/cli.rs`):
+    `minimum_suite_refuses_a_reviewer_attestation_under_an_older_suite`,
+    `minimum_suite_is_met_stage_by_stage_by_each_signer_restamping` (the
+    whole §"Migration" sequence), `an_unknown_minimum_suite_is_a_configuration_error`.
+    The census lists, per stage, artifacts with no post-quantum stamp of
+    that stage (JSON `without_post_quantum_stage_stamp`).
+15. **The review server reports `suite` and `post_quantum` per stamp**;
+    the page and vim client append ", post-quantum" to such a stamp.
+
+**Cross-check against a second implementation (2026-12-29).**
+`scripts/eimp91_crosscheck` (a crate outside the workspace) runs `fips204`
+0.5.2 beside RustCrypto's `ml-dsa` 0.1.3 on the vector. Result: both
+derive the published ML-DSA-65 public key from the published seed; the
+published ML-DSA half verifies under both, with the empty and the 71-byte
+context, and is rejected by both under another ML-DSA context; and the two
+libraries' deterministic signatures of the same message representative are
+byte-identical. Neither library claims an independent audit; agreement
+between them is evidence of conformance, not of side-channel safety.
+
+17. **`einmo promote … --post-quantum`**: promote, then restamp the same
+    selection at the destination with the same key — both stamps from one
+    passphrase entry. The version-1 stamp is still made; a promotion that
+    makes only the composite stamp is not built.
+18. **`[signing] also_stamp_suite`** (opt-in;
+    `TestConfig::with_also_stamp_suite`): every promotion in the suite,
+    from the command line or a review session, also adds the signer's
+    stamp under the named suite. In a review session the promotion stands
+    even if the second stamp cannot be made, and the result line says
+    which happened. Naming the suite promotions already use, or an unknown
+    one, is a configuration error. Tests:
+    `also_stamp_suite_makes_every_promotion_add_the_post_quantum_stamp`
+    (`tests/cli.rs`),
+    `a_session_promotion_adds_the_post_quantum_stamp_when_configured`
+    (`src/review_server.rs`). Library callers of `EinmoSuite::promote`
+    are not covered: the suite type has no configuration, so they call
+    `EinmoSuite::restamp` themselves.
+
+**Checked in a browser (2026-12-29).** Headless Chromium against
+`einmo-review-server --tcp` on a scratch suite whose baseline was promoted
+with `--post-quantum`: the signer lines read `stage:output: key 3adabcc9…`
+and `stage:output: key 1065adf9…, post-quantum`, with no console or page
+errors, and `scripts/review_page_browser_check.js` (a full review by
+keyboard and mouse) passed. No other browser was tried.
+
+**Independent review (2026-12-29).** A second agent, given the diff and
+told to forge a stamp, pass a gate without the right signer, misuse
+`restamp`, and find departures from RFC 10073, reported no forgery and no
+gate bypass. It read `fips204`'s source and confirmed the calls do what
+this code assumes (deterministic signing with `rnd = 0`, full public-key
+validation on decode). Its findings, and what was done:
+
+| Finding | Done |
+|---|---|
+| The census's list of publicly known keys lacked the composite computer key, so such a stamp was classed "unknown" rather than "anonymous" (the verified gate was not affected: it asks `is_computer_key`) | Fixed; `restamping_with_the_empty_passphrase_is_still_the_computer_key` now checks the census |
+| The Ed25519 half was verified non-strictly, unlike version-1 stamps | Fixed: `verify_strict` |
+| `restamp`'s doc comment could be read as all-or-nothing | Reworded: a storage failure part-way leaves earlier artifacts stamped; rerunning finishes |
+| A stamp line need not be in canonical form: extra JSON fields or spacing are accepted and unsigned. Not new in this prototype | Confirmed by hand; to be fixed on `jia` (ledger D89) |
+
+19. **A post-quantum `minimum_suite` implies the second stamp on
+    promotion**, as if `also_stamp_suite` were set to it: otherwise every
+    promotion would fail the gate until restamped
+    (`a_post_quantum_minimum_makes_promotions_add_the_stamp`).
+
+Not done yet on the branch: promotion that makes only claim stamps; a
+a reviewer key per suite; suite statuses with dates built into the
+registry (`EIMP-91` §S.6) — `minimum_suite` is the repository's own
+switch, not the dated schedule. The vector
+was not compared with the RFC's own appendix.
+
+## A defect found after merging `jia` (2026-12-29)
+
+`jia` gained the rule that a file no stage stamp vouches for is unsigned
+(ledger D105, `docs/eimp/EIMP-41.workfile.evidence-ledger.md`). Merged here,
+that rule counted only version-1 stage stamps, so a file whose only stage
+stamp was a post-quantum claim stamp was refused as unsigned. No test built
+such a file; the `EIMP-12` prototype's first delegation did. Fixed:
+`Stamp::signs_content` (`src/signature.rs`) counts either kind, and
+`verify_bytes` (`src/verify.rs`) and `EinmoFile::chain_valid`
+(`src/format.rs`) use it. Test:
+`an_envelope_signed_only_by_a_claim_stamp_verifies`.
+
+## A second independent review, 2026-12-29: a forgery, fixed; what is open
+
+A second agent, given the code and the specification but not the reasoning
+behind them, attacked this branch and reproduced each finding with the
+built binary. **It contradicts the earlier statement in this file that an
+independent review found "no forgery and no gate bypass", and choices 5,
+11, 13, 14 and 16 of §"The prototype branch" were wrong as written.**
+
+**1. Anyone could make a key the gates read as the reviewer's (high;
+fixed).** A signer was named by a prefix of the public key. The first 32
+bytes of a composite key are the ML-DSA half's matrix seed (`rho`), which
+whoever makes the key chooses. The reviewer made a working ML-DSA-65 key
+beginning with another person's key and a `stage:verified` stamp under it;
+the verified gate passed, `census` said `reviewer`, and
+`confirm-signatures` matched. It worked against a suite configured only
+with a version-1 reviewer key, so merging the branch as it stood would
+have weakened existing suites.
+
+Fix: a key that is not a version-1 key is **named by the SHA-256 of the
+whole key** (`composite::fingerprint`), and a configured prefix is compared
+with that name (`signature::signer_identity`), at every place a signer is
+matched: the verified gate, the reviewer-below-verified rule, checkers,
+`census`, `confirm-signatures`, and the promotion-time refusal. `show
+--full-keys`, `census --json` and `restamp --json` print the name
+(`signer`). The reviewer's three forged suites now fail the gate; a unit
+test (`a_composite_key_is_not_named_by_its_leading_bytes`) holds it.
+
+Consequences, each the maintainer's to weigh:
+
+- `reviewer_key_prefix` held one name, so a suite that set
+  `minimum_suite` had to swap the name in `einmo.toml` at the same moment.
+  **Decided by the maintainer, 2026-12-30: allow a list.**
+  `reviewer_key_prefix = ["<version-1 key>", "<post-quantum name>"]` names
+  the same reviewer under each suite; either matches, and `minimum_suite`
+  still decides which stamps count. One name written as a string is as
+  before. Up the `einmo.toml` chain a nearer file may lengthen a name or
+  leave one out, and may not add a key the file above does not name
+  (`config::stricter_names`). `census` prints the names with "or" between
+  them and its JSON has `reviewer_key_names`. Tests:
+  `the_reviewer_may_be_named_by_a_list_of_their_keys`,
+  `a_nearer_file_narrows_the_reviewers_names_and_cannot_add_one`,
+  `one_einmo_toml_names_the_reviewer_through_a_migration` (end to end:
+  before the minimum, minimum set too early, after). Not done: the library
+  type still has `reviewer_key_prefix()` returning the first name. (README
+  on this branch describes the list since 2026-12-30.)
+- Nothing in a file links a reviewer's version-1 key to their composite
+  key. The link is the passphrase, at `restamp`.
+
+**2. `restamp` repeats a relabelled stamp (medium; open).** A version-1
+stamp does not sign its stage name (`D31`). Where a reviewer's key signed
+at `checked`, that stamp relabelled `stage:verified` is taken by `restamp`
+as an attestation to repeat, and the result is a post-quantum attestation
+that can no longer be told from a real one. `jia` already refuses the
+reviewer's key below verified when `reviewer_key_prefix` is set, which
+bounds this to suites that signed before naming a reviewer. A fix would
+have `restamp` at verified list what it is about to sign and ask, as
+`promote` does (choice 12 left that out). **Partly done, later the same
+day:** `restamp … verified` now lists every artifact at verified, with the
+warning, before the passphrase is asked for. It is a notice, not a check:
+with `--passphrase` on the command line nothing waits for an answer, and
+einmo itself still cannot tell a relabelled stamp from a real one.
+
+**3. `minimum_suite` at output and checked is met by anyone's post-quantum
+stamp (low; open, by design of those stages).**
+
+**4. Without `minimum_suite`, removing the post-quantum stamp leaves a
+valid version-1 file and nothing notices (low; inherent).** So
+`--post-quantum` and `also_stamp_suite` protect nothing until
+`minimum_suite` is set. This file did not say so before.
+
+**Found on the way, on `jia`:** the seal's signer (`section_signer_prefix`)
+is also named by a key prefix, and an SLH-DSA public key likewise begins
+with a seed its maker chooses. See the evidence ledger.
+
+**5. A stamp that cannot be relabelled was reported as if it could (low;
+fixed 2026-12-30).** The rule "the reviewer's key signed below verified"
+exists because a version-1 stamp does not sign its stage name. It also
+reported the reviewer's post-quantum stamp at `checked`, which does sign
+its stage name, in words untrue of it. Seen while running both prototype
+branches' settings together. The rule now passes over a stamp that signs
+its own stage name (`Stamp::signs_its_stage_name`); the version-1 stamp
+beside it is still reported. Test:
+`only_a_stamp_that_can_be_relabelled_is_reported_below_verified`, which
+fails without the change.
+
+What held: the composite construction against RFC 10073 as far as the
+reviewer read it (not the appendix vectors); both halves must verify;
+malformed keys and signatures; suite switching and unknown suites; key
+derivation; `restamp` by another passphrase; the `einmo.toml` chain not
+lowering `minimum_suite`.
+
+## If this branch were merged: what changes, and for whom
+
+**Merged into `jia` on 2026-12-30, on the maintainer's word** ("Yes, merge
+it" for review coverage; "Accept post-quantum, merge it" for the stamp
+format). The list below is what that merge changed.
+
+Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
+progressively"); the maintainer's standing word on this branch is "Keep on
+branch, I'll review". Merging, and moving `EIMP-91` out of `Draft`, are
+the maintainer's.
+
+- **A suite that sets nothing new**: every gate gives the result it gave
+  before. Existing artifacts verify unchanged and are not rewritten; new
+  promotions make the same version-1 stamps. The test suite's legacy
+  fixtures pass untouched.
+- **What an existing suite can newly be handed**: an artifact carrying a
+  stamp line of a new kind (the claim stamp, choice 7), in a file that
+  still begins `#einmo 1`. A version of einmo from before the merge does
+  not know that line. That is a file-format addition, and the reason this
+  is a protocol decision (`EIMP-91.md` §S.9).
+- **Opt-in, each off unless set**: `einmo restamp`; `promote
+  --post-quantum`; `[signing] also_stamp_suite`; `[crypto] minimum_suite`
+  (with it, gates fail on artifacts whose stage stamps are all under an
+  older suite); `reviewer_key_prefix` as a list.
+- **Output that changes for everyone**: `einmo show` prints `suite=` on
+  claim stamps; `einmo census` counts stamps per suite, in text and JSON;
+  the review server's stamp entries gain `suite` and `post_quantum`.
+  Additions only.
+- **Size**: each post-quantum stamp adds about 9 kB to its artifact.
+- **Dependencies**: one, `fips204` 0.5.2 (ML-DSA-65), by the author of the
+  `fips205` crate `jia` already uses for seals. It claims no independent
+  audit. The composite construction on top of it is einmo's code
+  (`src/composite.rs`, about 500 lines), checked against the RFC's
+  published vector and a second implementation
+  (`scripts/eimp91_crosscheck`).
+- **The library**: a new public module `composite`; `SignatureSuite`,
+  `SuiteStatus` and `RestampReport` exported; `TestConfig` gains the
+  minimum suite and the reviewer's name list; one new `Problem` variant,
+  `BelowMinimumSuite` (a `match` over `Problem` without a wildcard arm
+  stops compiling).
+- **Open, from the second review, and not fixable by a patch**: `restamp`
+  cannot tell a relabelled version-1 stamp from a real one (finding 2 — it
+  now lists what it will sign at verified); `minimum_suite` at `output`
+  and `checked` is met by anyone's post-quantum stamp (finding 3); without
+  `minimum_suite` a post-quantum stamp can be removed unnoticed (finding
+  4).
+- **The plan** (`docs/eimp/EIMP-91.plan.md`): its protocol gate is
+  unanswered and no box is checked. The branch names one thing
+  differently: the plan's `einmo audit-crypto` is `einmo census` here.
+  The plan's status schedule (dates for deprecating the legacy suite) is
+  not built: on the branch the legacy suite is accepted indefinitely.
+- **The agent-identity branch** (`eimp-12-agent-identity-prototype`) is
+  built on this one and cannot merge before it.
+
 ## Last Updated
+
+**Date**: 2026-12-30 (merged)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Noted that the branch was merged into `jia` on the
+maintainer's word of 2026-12-30.
+
+**Date**: 2026-12-30 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Second review section, item 5: the reviewer's post-quantum
+stamp below verified is no longer reported as relabellable.
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "If this branch were merged: what changes, and for
+whom"; noted that the README on the branch now describes the reviewer's
+name list.
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: `reviewer_key_prefix` may be a list (the maintainer's
+decision): what was built, the tests, and what was not done.
+
+**Date**: 2026-12-29 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Finding 2 of the second review: `restamp` at verified lists
+what is there before signing; what that does and does not do.
+
+**Date**: 2026-12-29 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "A second independent review": the forged-reviewer-key
+finding and its fix (a composite key is named by the hash of the whole
+key), three open findings, and which earlier statements here were wrong.
+
+**Date**: 2026-12-29 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "A defect found after merging `jia`": a file signed only
+by a claim stamp was read as unsigned; fixed and tested.
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "The prototype branch": what steps 1 to 3 contain and
+the nineteen choices made in them (16 revised), and an independent review.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

@@ -14,6 +14,9 @@ change no signed byte.
       rather than testing the reviewer's model, the specification is revised
       before any task below. Above message comes from EIMP-22 working on the
       reviewer's experience; changes are on `jia`. PTAL
+      (Answered 2026-12-30: "It's close", and wider — understanding by
+      every means; see `EIMP-22.md` §Open Questions, first item. The box
+      stays open until the specification is revised to that answer.)
 - [ ] STOP — preconditions: `cargo fmt --check`, `cargo clippy --workspace
       --all-targets -- -D warnings`, `cargo nextest run --workspace` all
       clean.
@@ -148,6 +151,12 @@ Implements `EIMP-22.md` §S.6 and §S.7.
 - [ ] Update `docs/eimp/INDEX.md`
 
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Noted the maintainer's answer under the first STOP gate; the
+box stays open until the specification is revised. The prototype branch
+was merged into `jia` on the maintainer's word.
 
 **Date**: 2026-12-30
 **Updated By**: Claude Code (Fable 5.2)

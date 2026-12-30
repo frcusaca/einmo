@@ -510,6 +510,122 @@ newer one signed. Only the header's number is read to decide this; a damaged
 artifact, or one claiming an older or unparseable version, is reported as
 before.
 
+### A post-quantum stamp (`einmo restamp`)
+
+> **The maintainer accepted this stamp format, as built, on 2026-12-30**;
+> it implements part of `EIMP-91`, whose other parts are still a draft.
+> An einmo from before it (0.0.6 and earlier) refuses a file that carries
+> the new stamp, so everyone who reads a suite must have this version
+> before anyone restamps it. Nothing makes such a stamp unless asked.
+
+A version-1 stamp is an Ed25519 signature over the bytes before it. It is
+not post-quantum, and it does not sign its own name: a `stage:checked`
+stamp re-labelled `stage:verified` still verifies.
+
+`einmo restamp <suite> <stage>` adds, beside each stamp your passphrase
+already made at that stage, a second stamp of the same stage from the same
+passphrase:
+
+```bash
+einmo restamp my_suite checked --interactive
+einmo restamp my_suite verified --interactive   # the reviewer, as always
+```
+
+The new stamp is made under the suite
+`mldsa65-ed25519-sha512-argon2id-v1`: ML-DSA-65 (FIPS 204) together with
+Ed25519, combined as RFC 10073 specifies (`id-MLDSA65-Ed25519-SHA512`).
+It verifies only if both signatures do. What it signs is its own claim —
+the suite, the stage name, the time, the producing einmo, the signer's
+public key and a digest of every byte before it — so changing any of
+those, the stage name included, breaks it.
+
+`einmo promote … --post-quantum` does both at once: it promotes, then adds
+the post-quantum stamp from the same passphrase entry. To have every
+promotion in a suite do so — from the command line and from a review
+session (the browser page or the vim client) — set it once:
+
+```toml
+[signing]
+also_stamp_suite = "mldsa65-ed25519-sha512-argon2id-v1"
+```
+
+- Nothing is removed or rewritten: the file as it was is a prefix of the
+  file as it is.
+- You may re-attest only what you attested. Artifacts with no stamp of
+  that stage from your passphrase's key are left alone and listed.
+- Running it again adds nothing.
+- The empty passphrase is the computer key under this suite too.
+- `einmo show` prints `suite=…` on such a stamp, and `einmo census` counts
+  stamps per suite and says which suites are post-quantum.
+- Each such stamp adds about 9 kB to the artifact.
+
+**Requiring it.** The reviewer's post-quantum key is a different key, and
+it has a different kind of name. A version-1 key is named by its own 64
+hex characters. A post-quantum key is named by the **SHA-256 of the whole
+key** — never by its leading characters, which whoever makes such a key
+can choose. `einmo restamp … --json` and `einmo census --json` print the
+name as `signer`, and `einmo show --full-keys` as `signer=`.
+
+`reviewer_key_prefix` may hold one name or a list of the same person's
+names:
+
+```toml
+[signing]
+reviewer_key_prefix = [
+  "a1b2c3f606f19132f950c9aab64407f7fc1ebc706ecf5ec4cfd8c04ec357a7d2",  # their version-1 key
+  "5d0c3e9a4b7f21886c1d0e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d",  # their post-quantum name
+]
+```
+
+A stamp from either counts as the reviewer's, so the same `einmo.toml`
+serves before, during and after the move; which stamps count at all is
+`minimum_suite`'s to say, below. Name only the post-quantum key and the
+verified gate passes only on artifacts that carry that attestation: one
+with only the version-1 stamp fails as `missing-expected-reviewer` until
+it is restamped. Nothing in a file links the two names; the link is the
+reviewer's passphrase, and the list in `einmo.toml` is someone's statement
+that they are one person.
+
+**Requiring it everywhere: `[crypto] minimum_suite`.**
+
+```toml
+[crypto]
+minimum_suite = "mldsa65-ed25519-sha512-argon2id-v1"
+```
+
+With it set, each gate fails on an artifact whose only stamps of its own
+stage are under an older suite, names the file, and says who must act
+(`einmo restamp`). A stamp under an older suite also stops counting as the
+reviewer's or a listed checker's, whatever key it is from. `generated/` is
+exempt: it is the work file. A suite name einmo does not know is a
+configuration error, and a suite's own `einmo.toml` can ask for a newer
+minimum than the file above it, never an older one.
+
+Moving a repository over, from the bottom up:
+
+1. `einmo census <suite>` — once any post-quantum stamp exists it lists,
+   per stage, the artifacts "with no post-quantum stamp of this stage".
+2. Whoever signed each stage runs `einmo restamp <suite> <stage>` with
+   their own passphrase: `output` (usually the computer key), then
+   `checked`, then the reviewer at `verified`. Nobody can do it for them.
+3. Add the reviewer's post-quantum name to `reviewer_key_prefix`, then set
+   `minimum_suite`.
+
+A gate reports problems in both stages of the link it checks, so
+`--level checked` stays red until `output` has been brought forward too.
+
+What it does **not** do: until `minimum_suite` is set, a post-quantum
+stamp protects nothing — remove it and a valid version-1 file is left,
+and no gate notices. No gate requires a post-quantum stamp unless
+`minimum_suite` is set or the reviewer is named only that way; new
+promotions still make version-1 stamps as well; and those are as
+forgeable as before by anyone who can break Ed25519. `restamp` repeats
+whatever stamp of that stage your key made, and a version-1 stamp does
+not sign its stage name, so at `verified` it lists what it will sign
+first: read that list. The choices
+made in the prototype are listed for review in
+`docs/eimp/EIMP-91.workfile.gate-evidence.md`.
+
 ### Sealing the verified stage (post-quantum)
 
 Every per-artifact stamp is an Ed25519 signature, which a sufficiently
@@ -1382,8 +1498,7 @@ looking at three.
 
 ### What a batch rests on: the coverage view
 
-*(`EIMP-22` §S.3 — on the `eimp-22-review-coverage-prototype` branch; the
-EIMP is a draft.)*
+*(`EIMP-22` §S.3; the rest of that EIMP is a draft.)*
 
 Above that warning the plan says, in words, what the pending promotions
 rest on — one block for each stage promoted to:
@@ -1428,7 +1543,7 @@ and, when a case that needs a look was not served:
 
 ### A result that is a table, shown as a table
 
-*(`EIMP-22` §S.5, tables only — same branch.)*
+*(`EIMP-22` §S.5, tables only.)*
 
 When a section's text is plainly a table, the review page draws it as one,
 **below the text**. The text stays: it is what is signed, and the table is
@@ -1606,7 +1721,9 @@ restriction:
 - `verified_source = "interactive"` set anywhere in the chain holds;
 - `reviewer_key_prefix` and `section_signer_prefix` name who must sign: a
   nearer file may make the prefix longer (the same key, named more
-  exactly) and may not name a different key;
+  exactly) and may not name a different key. Where `reviewer_key_prefix`
+  is a list, a nearer file may lengthen a name or leave one out, and may
+  not add one;
 - `checker_key_prefixes`: a nearer file may narrow the list and may not add
   a key to it; an empty list does not switch the requirement off.
 
@@ -2557,6 +2674,13 @@ configuration.
 
 ## Last Updated
 
+**Date**: 2026-12-30 (merged)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The review-coverage and post-quantum prototypes were merged
+into `jia` on the maintainer's word of 2026-12-30. Their sections no
+longer say "on the branch"; the post-quantum section says the stamp format
+is accepted as built and that older versions of einmo refuse such a file.
+
 **Date**: 2026-12-30 (prototype branch, after its independent review)
 **Updated By**: Claude Code (Fable 5.2)
 **Changes**: The coverage view and table sections rewritten for what the
@@ -2569,6 +2693,21 @@ names quoted; the JSON table renderer removed and the table rules tightened.
 **Changes**: Added "What a batch rests on: the coverage view" and "A result
 that is a table, shown as a table" — on the
 `eimp-22-review-coverage-prototype` branch only; `EIMP-22` remains a draft.
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: On the `eimp-91-stamp-format-prototype` branch: "Requiring it"
+rewritten — a post-quantum key is named by the SHA-256 of the whole key,
+and `reviewer_key_prefix` may be a list; the migration step and the
+`einmo.toml` chain rule say so; "what it does not do" now states that a
+post-quantum stamp protects nothing until `minimum_suite` is set.
+
+**Date**: 2026-12-29 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "Prototype: a post-quantum stamp (`einmo restamp`)" —
+on the `eimp-91-stamp-format-prototype` branch only; `EIMP-91` remains a
+draft.
+
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

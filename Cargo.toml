@@ -66,6 +66,10 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # conservative (large-signature, slow-signing) parameter set. Pure Rust, no
 # default features -- only the one parameter set this EIMP uses.
 fips205 = { version = "0.4", default-features = false, features = ["slh_dsa_sha2_256s"] }
+# EIMP-91 prototype: ML-DSA-65 (FIPS 204), the post-quantum half of the
+# RFC 10073 composite. Same author as fips205; no independent audit is
+# claimed by it (EIMP-91.workfile.gate-evidence.md).
+fips204 = { version = "0.5.2", default-features = false, features = ["ml-dsa-65"] }
 # einmo-review-server (EIMP-2, EIMP-1 §S.7a): a minimal HTTP prototype over
 # a unix-domain socket. Typed extractors throughout -- see EIMP-2.md §3a.
 # axum 0.8's `serve()` accepts anything implementing `axum::serve::Listener`,
