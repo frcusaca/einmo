@@ -330,10 +330,47 @@ async fn case_detail(
 pub struct BodyResponse {
     /// `(section name, section body)` pairs, STAMPS excluded.
     pub sections: Vec<(String, String)>,
+    /// (`EIMP-22` §S.5, prototype.) Sections that are plainly tables,
+    /// rendered as tables ([`crate::render`]). An addition to `sections`,
+    /// never instead of it: the text is what is signed.
+    #[serde(default)]
+    pub rendered: Vec<RenderedSection>,
     /// Where the artifact came from and who has signed it so far
     /// ([`crate::review::Provenance`]).
     #[serde(default)]
     pub provenance: ProvenanceResponse,
+}
+
+/// (`EIMP-22` §S.5, prototype.) One section rendered as a table: cells as
+/// data, for the client to draw with its own elements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedSection {
+    /// The section it renders.
+    pub section: String,
+    /// `json-table`, `tsv` or `csv`.
+    pub renderer: String,
+    /// Column names, where the section has them.
+    pub header: Option<Vec<String>>,
+    /// The rows of cells.
+    pub rows: Vec<Vec<String>>,
+    /// [`crate::render::Rendering::digest`]: names what was shown.
+    pub digest: String,
+}
+
+fn rendered_sections(sections: &[(String, String)]) -> Vec<RenderedSection> {
+    sections
+        .iter()
+        .filter_map(|(name, text)| {
+            let rendering = crate::render::render(text)?;
+            Some(RenderedSection {
+                section: name.clone(),
+                renderer: rendering.renderer.to_string(),
+                digest: rendering.digest(),
+                header: rendering.header,
+                rows: rendering.rows,
+            })
+        })
+        .collect()
 }
 
 /// [`crate::review::Provenance`] on the wire.
@@ -395,6 +432,7 @@ async fn case_body(
     let review = state.get(session)?;
     let body = review.body(&id, stage).map_err(ApiError::from)?;
     Ok(Json(BodyResponse {
+        rendered: rendered_sections(&body.sections),
         sections: body.sections,
         provenance: body.provenance.into(),
     }))
@@ -1674,6 +1712,32 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body: BodyResponse = body_json(resp).await;
         assert!(body.sections.iter().any(|(name, _)| name == "OUTPUT"));
+    }
+
+    /// (`EIMP-22` §S.5, prototype.) A section that is a table comes back
+    /// rendered as well as in full; one that is not, only in full.
+    #[test]
+    fn a_table_section_is_rendered_beside_its_text() {
+        let sections = vec![
+            ("INPUT".to_string(), "name,n\na,1\n".to_string()),
+            ("OUTPUT".to_string(), "it printed some prose".to_string()),
+        ];
+        let rendered = rendered_sections(&sections);
+        let [only] = &rendered[..] else {
+            panic!("{rendered:?}");
+        };
+        assert_eq!(
+            (only.section.as_str(), only.renderer.as_str()),
+            ("INPUT", "csv")
+        );
+        assert_eq!(only.rows, [["name", "n"], ["a", "1"]]);
+        assert_eq!(
+            only.digest,
+            crate::render::render("name,n\na,1\n").unwrap().digest()
+        );
+        // A response from before this field existed still reads.
+        let old: BodyResponse = serde_json::from_str(r#"{"sections":[["OUTPUT","x"]]}"#).unwrap();
+        assert!(old.rendered.is_empty());
     }
 
     #[tokio::test]

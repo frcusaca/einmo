@@ -70,6 +70,16 @@ const { chromium } = require('playwright-core');
   check((await text('#pane-checked')).includes('nothing at checked yet'), 'diff of an unchecked case is not explained');
   await page.keyboard.press('d'); await settle();
 
+  // (EIMP-22 prototype.) A section that is a table is also drawn as one,
+  // and what a cell holds is text: markup in a result makes no element.
+  const cellTexts = await page.$$eval('.rendered td', els => els.map(e => e.textContent));
+  console.log(`rendered table cell(s) on the open case: ${cellTexts.length}`);
+  const made = await page.$$eval('.rendered img, .rendered script, .rendered b', els => els.length);
+  check(made === 0, `a rendered table made ${made} element(s) out of a cell's text`);
+  if (cellTexts.some(t => t.includes('<'))) {
+    check(cellTexts.some(t => t.includes('<img')), 'the markup in a cell is not shown as the text it is');
+  }
+
   // 5. Decide every case with the button (nothing may lie over it), then the plan.
   for (let i = 0; i < names.length; i++) {
     await page.click(`#case-list .case-item >> nth=${i}`); await settle();

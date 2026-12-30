@@ -90,6 +90,10 @@
   .toast.visible { opacity: 1; }
 
   .event-log { position: fixed; bottom: 0; left: 0; right: 0; height: 24px; pointer-events: none; background: var(--surface); border-top: 1px solid var(--border); padding: 4px 16px; font-size: 11px; color: var(--dim); font-family: var(--mono); max-height: 24px; overflow: hidden; }
+.rendered { margin-top: 10px; white-space: normal; }
+.rendered-caption { color: var(--dim); font-size: 11px; margin-bottom: 4px; }
+.rendered table { border-collapse: collapse; }
+.rendered th, .rendered td { border: 1px solid var(--dim); padding: 2px 8px; text-align: left; white-space: pre; }
 </style>
 </head>
 <body>
@@ -312,8 +316,10 @@ async function selectCase(idx) {
     pane.textContent = 'loading…';
     let text;
     let input = null;
+    let rendered = [];
     try {
       const body = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/body/${stage}`);
+      rendered = body.rendered || [];
       // The input is shown once, in its own pane, and left out of the
       // stage panes, so what differs between stages is what is read.
       const found = body.sections.find(s => s[0] === 'INPUT');
@@ -327,6 +333,13 @@ async function selectCase(idx) {
     if (currentIdx !== idx || cases[idx] !== c) return;
     pane.textContent = text;
     if (input !== null && stage === 'output') inputPane.textContent = input;
+    // Sections that are tables, also as tables — below the text, which
+    // stays: the text is what is signed. The input's goes in its pane.
+    for (const r of rendered) {
+      const into = r.section === 'INPUT' ? inputPane : pane;
+      if (r.section === 'INPUT' && stage !== 'output') continue;
+      into.appendChild(renderedTable(r));
+    }
   }
 }
 
@@ -619,6 +632,31 @@ function visible(s) {
 // short, and `%41` names a different case altogether.
 function caseSeg(c) {
   return encodeURIComponent(c.id);
+}
+
+// A rendered section, drawn with elements made here: every cell is set as
+// text, so nothing in a result can arrive as markup.
+function renderedTable(r) {
+  const figure = document.createElement('div');
+  figure.className = 'rendered';
+  const caption = document.createElement('div');
+  caption.className = 'rendered-caption';
+  caption.textContent = `${r.section} as a table (${r.renderer}; ${r.rows.length} row(s)) — a view of the text above, which is what is signed`;
+  figure.appendChild(caption);
+  const table = document.createElement('table');
+  const addRow = (cells, tag) => {
+    const tr = document.createElement('tr');
+    for (const cell of cells) {
+      const el = document.createElement(tag);
+      el.textContent = visible(cell);
+      tr.appendChild(el);
+    }
+    table.appendChild(tr);
+  };
+  if (r.header) addRow(r.header, 'th');
+  for (const row of r.rows) addRow(row, 'td');
+  figure.appendChild(table);
+  return figure;
 }
 
 function escHtml(s) {
