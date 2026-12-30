@@ -164,6 +164,7 @@ number given.
 |---|---|---|---|
 | 1 | **A new stamp format** (`EIMP-91`): a stamp that signs its own stage name, timestamp, producer and suite identity, names its algorithm, and is a composite of ML-DSA-65 and Ed25519 | Accept. It is the only cure for D31 (a `checked` signature re-labelled `verified`) and D36 (a review replayed in another suite), and it is pillar 4. ML-DSA-65 rather than -87 because RFC 10073 pairs only -65 with Ed25519; both candidate libraries pass NIST's sample vectors | Pillars 1, 3, 4; the shared protocol gate with `EIMP-81`, `-02`, `-12`, `-22` |
 | 1a | **Maintainer, 2026-12-29: prototype `EIMP-91` on a branch.** The format is to be built on a separate branch with tests and test vectors; `jia` and the EIMP's `Draft` status stay as they are until the maintainer has reviewed the code. This is not acceptance of decision 1 | — | A reviewable implementation |
+| 1b | **Maintainer, 2026-12-29 (second set of answers).** (i) `EIMP-91`: keep the prototype on its branch; the maintainer will review it. (ii) `EIMP-02` and `EIMP-12`: prototype both on branches, as with `EIMP-91` — tests, `jia` and the `Draft` statuses untouched, nothing merges before the maintainer has reviewed the code. Not acceptance of either. (iii) A reader refuses any artifact not byte-for-byte in einmo's canonical form: decided yes, implemented the same day (D106). (iv) Decision 17: read every `einmo.toml` from the suite up to the repository root, the stricter setting winning | — | Reviewable implementations; closes D98 |
 | 2 | **Evidence a person was present** (`EIMP-02`): a hardware authenticator's touch-gated signature; meanwhile a per-reviewer key-derivation salt | Accept the hardware path; decide the salt with decision 1, since it changes derived keys. Today a reviewer's passphrase can be guessed offline (D29) | Pillar 1 |
 | 3 | ~~Should the verified gate fail when no `reviewer_key_prefix` is configured?~~ **Decided 2026-12-29: yes.** Implemented the same day (D88): a suite holding verified artifacts with no reviewer named fails with `no-reviewer-key-configured` | — | Done |
 | 4 | `EIMP-12` (agent identity, delegation, the signed review claim) | Accept in principle; it shares decision 1's format change | Pillar 3 |
@@ -179,7 +180,7 @@ number given.
 | 14 | `einmo-tools`: a third published crate, or folded into `einmo`; and `0.0.6` or `0.0.7` as the first published version | Fold in unless something else will depend on it; publish as `0.0.7` after decision 3 | `EIMP-4` |
 | 15 | Add CI (none exists): fmt, clippy, tests, `cargo audit` | Yes | Regressions like D39(b) caught before push |
 | 16 | **The "passphrase score" printed on promotion to `verified`** (D48). It measures how many bytes the passphrase adds to the compressed verified corpus, per character — so the one-letter passphrase `a` scores `1.0000`, the highest possible, on the line after the warning that it is too short; the check refuses only a passphrase that repeats text already repeating in the corpus | Remove the score, or replace it with a real strength estimate; as printed it tells a reviewer their weakest passphrase is their best | Pillar 1 (a signal reviewers can trust) |
-| 17 | **How far up should einmo look for an `einmo.toml`?** Today it takes the first one in ANY directory above the suite, to the filesystem root (D58). On a shared machine a file in a common parent — `/tmp/einmo.toml` — can store a `verified` passphrase; a reviewer who runs the promotion without `--passphrase` then signs with a key someone else can derive. The gate catches it only on machines where that file is still present. **Also (D104):** only the nearest file above a suite is read, so a file planted between a suite and the repository's `einmo.toml` replaces it whole, lifting e.g. `verified_source = "interactive"`; einmo now prints a note when that happens, and does not refuse | Stop at the repository root (the first directory holding `.git`); with no repository, read only the suite's own file. And read every `einmo.toml` from the suite up to that root, the stricter setting winning, so a nearer file cannot lift a restriction. Until decided, the promotion now announces a passphrase nobody typed | Pillar 1 |
+| 17 | ~~How far up should einmo look for an `einmo.toml`?~~ **Decided 2026-12-29: every file from the repository root down, the stricter setting winning; nothing above the root, and nothing above the suite outside a repository.** Implemented the same day (D107). Was:  Today it takes the first one in ANY directory above the suite, to the filesystem root (D58). On a shared machine a file in a common parent — `/tmp/einmo.toml` — can store a `verified` passphrase; a reviewer who runs the promotion without `--passphrase` then signs with a key someone else can derive. The gate catches it only on machines where that file is still present. **Also (D104):** only the nearest file above a suite is read, so a file planted between a suite and the repository's `einmo.toml` replaces it whole, lifting e.g. `verified_source = "interactive"`; einmo now prints a note when that happens, and does not refuse | Stop at the repository root (the first directory holding `.git`); with no repository, read only the suite's own file. And read every `einmo.toml` from the suite up to that root, the stricter setting winning, so a nearer file cannot lift a restriction. Until decided, the promotion now announces a passphrase nobody typed | Pillar 1 |
 
 ## The jia-sprint (current)
 
@@ -295,6 +296,17 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Decision 17 marked decided and implemented (D107).
+
+**Date**: 2026-12-29 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Row 1b: four maintainer answers of 2026-12-29 — `EIMP-91`
+stays on its branch for review; `EIMP-02` and `EIMP-12` to be prototyped on
+branches; non-canonical artifacts refused (done, D106); decision 17
+answered (merge the chain, stricter wins).
 
 **Date**: 2026-12-29 (2)
 **Updated By**: Claude Code (Fable 5.2)

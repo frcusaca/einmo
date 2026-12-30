@@ -62,7 +62,6 @@ pub use census::{
 pub use cli::cli_main;
 pub use collation::Collation;
 pub use compare::{ComparisonResult, DiffEntry, MatchSections, compare};
-pub use config::unread_config_note;
 pub use config::{
     KeyCascadeInputs, KeySource, Perspective, PerspectiveOf, StageDirs, TestConfig,
     resolve_stage_key,
