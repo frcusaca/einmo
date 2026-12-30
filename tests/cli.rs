@@ -2865,6 +2865,59 @@ fn a_claim_goes_only_with_a_checked_promotion_by_a_key_of_ones_own() {
     assert_ne!(nobody.code, 0);
 }
 
+/// Both prototype settings on at once (the review's R9): with identified
+/// signers required, the reviewer's own post-quantum stamp at `verified`
+/// is the reviewer's only once `reviewer_key_prefix` lists their
+/// post-quantum name beside their version-1 key. Until then nothing says
+/// whose that key is, and the gate refuses it as it refuses any other.
+#[test]
+fn the_reviewers_post_quantum_stamp_is_theirs_once_their_name_is_listed() {
+    let suite = Suite::at_checked();
+    let reviewer = suite.key_of_passphrase(REVIEWER);
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        REVIEWER,
+    ]);
+    let ran = suite.ok(&[
+        "restamp",
+        ".",
+        "verified",
+        "--passphrase",
+        REVIEWER,
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(ran.out.trim()).unwrap();
+    let name = report["signer"].as_str().unwrap().to_string();
+    let config = |names: &str| {
+        std::fs::write(
+            suite.path().join("einmo.toml"),
+            format!(
+                "[signing]\nreviewer_key_prefix = [{names}]\n\n[agents]\nrequire_identified = true\n"
+            ),
+        )
+        .unwrap();
+    };
+    let gate = || suite.run(&["verify", ".", "--level", "verified"]);
+
+    config(&format!("\"{reviewer}\""));
+    let unlisted = gate();
+    assert_eq!(unlisted.code, 1, "{}\n{}", unlisted.out, unlisted.err);
+    assert!(
+        unlisted.err.contains("or the reviewer's"),
+        "{}",
+        unlisted.err
+    );
+
+    config(&format!("\"{reviewer}\", \"{name}\""));
+    let listed = gate();
+    assert_eq!(listed.code, 0, "{}\n{}", listed.out, listed.err);
+}
+
 /// At verified an agent's key is never a person's, even beside the
 /// reviewer's own attestation; and with identified signers required, nor
 /// is a key einmo knows nothing about.

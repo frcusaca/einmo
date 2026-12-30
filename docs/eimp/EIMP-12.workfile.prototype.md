@@ -255,16 +255,20 @@ and the test suite does not have.
   `reviewer_key_prefix` listing the reviewer's version-1 key and their
   post-quantum name, a suite with both `require_identified = true` and a
   post-quantum `minimum_suite` passes the verified gate. Run by hand with
-  the built binary in a scratch suite; no test holds it. Where the
-  post-quantum name is not listed it still fails, which is then correct:
-  nothing says that key is the reviewer's.
+  the built binary in a scratch suite. Where the post-quantum name is not
+  listed it still fails, which is then correct: nothing says that key is
+  the reviewer's. Test, for `require_identified` with and without the
+  name listed:
+  `the_reviewers_post_quantum_stamp_is_theirs_once_their_name_is_listed`.
 - **Seen during that run, on the `EIMP-91` branch's code.** The rule "the
   reviewer's key signed below verified" also reports the reviewer's
   post-quantum stamp at `checked`, in words that are untrue of it ("a
   signature does not cover its stage name"): a post-quantum stamp does
   sign its stage name and cannot be relabelled. The version-1 stamp beside
   it is the real problem and is reported too, so the gate's verdict is
-  right and one of its two messages is not.
+  right and one of its two messages is not. **Fixed on the `EIMP-91`
+  branch the same day** and merged here: such a stamp is no longer
+  reported.
 - **Same-second times.** Times are whole seconds and a claim dated in the
   second of a revocation counts as after it.
 - **Relabelled records, remainder.** A delegation is signed by the
@@ -318,8 +322,7 @@ maintainer's.
   later delegation of the same name and key (R6a).
 - **The two branches' settings together** (`require_identified` and
   `[crypto] minimum_suite`): work, provided `reviewer_key_prefix` lists the
-  reviewer's post-quantum name as well (R9, below). Run by hand, not held
-  by a test.
+  reviewer's post-quantum name as well (R9, below).
 - **The plan** (`docs/eimp/EIMP-12.plan.md`) names things differently:
   `einmo agent delegate` / `list` / `revoke` for `delegate` /
   `delegations` / `undelegate`; the claim in the signed body for a
@@ -359,6 +362,11 @@ file to `einmo.agents/`; only the reviewer can make one that counts.
   too.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: R9 now has a test; the stray "relabellable" message is fixed
+on the `EIMP-91` branch and merged here.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)
