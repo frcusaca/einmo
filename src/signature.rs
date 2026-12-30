@@ -688,6 +688,20 @@ impl Stamps {
         }
         prefix
     }
+
+    /// (`EIMP-02` prototype.) The file's bytes up to and including its
+    /// first `count` stamp lines: what was on disk when the `count`-th
+    /// stamp had just been written. Later stamps only append, so these
+    /// bytes stay a prefix of the file.
+    #[must_use]
+    pub fn bytes_through(&self, body_with_separator: &[u8], count: usize) -> Vec<u8> {
+        let mut prefix = Vec::from(body_with_separator);
+        for stamp in self.entries.iter().take(count) {
+            prefix.extend_from_slice(stamp.to_json_line().as_bytes());
+            prefix.push(b'\n');
+        }
+        prefix
+    }
 }
 
 /// Build a certification stamp: `signer` signs `certified_vk`'s public-key bytes.

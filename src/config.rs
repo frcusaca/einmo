@@ -221,6 +221,9 @@ pub struct TestConfig {
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`. See
     /// [`TestConfig::with_required_section_signer`].
     section_signer_prefix: Option<String>,
+    /// The evidence of presence every verified artifact must carry. See
+    /// [`TestConfig::with_required_presence`].
+    require_presence: crate::presence::PresenceLevel,
     /// Hex prefixes of the keys allowed to vouch at the checked stage. See
     /// [`TestConfig::with_required_checker_keys`].
     checker_key_prefixes: Vec<String>,
@@ -291,6 +294,9 @@ impl TestConfig {
             unreadable_config,
             file_passphrases: toml.signing.stored_passphrases.clone(),
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
+            require_presence: toml
+                .require_presence
+                .unwrap_or(crate::presence::PresenceLevel::None),
             checker_key_prefixes: toml
                 .signing
                 .checker_key_prefixes
@@ -578,6 +584,24 @@ impl TestConfig {
     pub fn with_required_section_signer(mut self, prefix: impl Into<String>) -> Self {
         self.section_signer_prefix = Some(prefix.into());
         self
+    }
+
+    /// (`EIMP-02` prototype.) Require every verified artifact to carry
+    /// evidence of presence of at least `level`, through the reviewer's
+    /// attestation (`[presence] require = "hardware"` in `einmo.toml`).
+    /// [`PresenceLevel::None`](crate::presence::PresenceLevel::None), the
+    /// default, asks for none.
+    #[must_use]
+    pub fn with_required_presence(mut self, level: crate::presence::PresenceLevel) -> Self {
+        self.require_presence = level;
+        self
+    }
+
+    /// The evidence of presence required. See
+    /// [`with_required_presence`](Self::with_required_presence).
+    #[must_use]
+    pub fn required_presence(&self) -> crate::presence::PresenceLevel {
+        self.require_presence
     }
 
     /// The required sealer's SLH-DSA key prefix, if one is configured. See
@@ -1113,6 +1137,8 @@ pub(crate) fn refused_verified_source(source: &str) -> String {
 pub struct EinmoTomlConfig {
     pub signing: SigningConfig,
     pub suite: SuiteConfig,
+    /// `[presence] require` (`EIMP-02` prototype).
+    pub require_presence: Option<crate::presence::PresenceLevel>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1319,6 +1345,8 @@ fn merge_toml_checked(
     conflicts: &mut Vec<String>,
 ) -> EinmoTomlConfig {
     EinmoTomlConfig {
+        // A requirement: a nearer file may raise it, never lower it.
+        require_presence: crate_wide.require_presence.max(per_suite.require_presence),
         signing: SigningConfig {
             reviewer_key_prefix: stricter_prefix(
                 "reviewer_key_prefix",
@@ -1455,7 +1483,8 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
     // A name einmo does not know is an error, never "not set": a misspelt
     // `reviewer_key_prefix`, or one written outside `[signing]`, would
     // otherwise remove the reviewer requirement and leave the gate green.
-    const SECTIONS: [(&str, &[&str]); 2] = [
+    const SECTIONS: [(&str, &[&str]); 3] = [
+        ("presence", &["require"]),
         (
             "signing",
             &[
@@ -1587,6 +1616,27 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
             // — a typo, a wrong type — restricts: a guard that a spelling
             // mistake switches off is worse than no guard.
             config.signing.verified_interactive_only = Some(v.as_str() != Some("any"));
+        }
+    }
+
+    if let Some(presence) = value.get("presence") {
+        let table = presence.as_table().ok_or_else(|| {
+            EinmoError::Config("`presence` must be a table: write `[presence]`".to_string())
+        })?;
+        if let Some(v) = table.get("require") {
+            // A level einmo does not know, or a value of the wrong type,
+            // is an error, never "not set": ignored, it would leave the
+            // gate asking for no presence at all.
+            let word = v.as_str().ok_or_else(|| {
+                EinmoError::Config(format!(
+                    "[presence] require must be a string in double quotes, found {}",
+                    v.type_str()
+                ))
+            })?;
+            config.require_presence = Some(
+                crate::presence::PresenceLevel::parse(word)
+                    .map_err(|e| EinmoError::Config(format!("[presence] require: {e}")))?,
+            );
         }
     }
 

@@ -1567,3 +1567,514 @@ fn self_check_prints_this_binarys_hash_and_compares_it() {
     assert_eq!(wrong.code, 1);
     assert!(wrong.err.contains("self-check mismatch"), "{}", wrong.err);
 }
+
+// ---- EIMP-02 prototype: evidence of presence at the verified stage ----
+
+use einmo::sshsig::{FLAG_USER_PRESENT, FLAG_USER_VERIFIED, SoftwareAuthenticator};
+
+const REVIEWER: &str = "a long phrase only the reviewer knows";
+
+impl Suite {
+    /// Both cases attested by the reviewer, whose key the suite names, with
+    /// `require` as the presence the verified gate asks for.
+    fn attested(require: &str) -> Suite {
+        let suite = Suite::at_checked();
+        suite.reviewer_attests();
+        let shown = suite.ok(&["show", "verified/a.txt.einmo", "--full-keys"]);
+        let key: String = shown
+            .out
+            .lines()
+            .find(|line| line.trim_start().starts_with("stage:verified"))
+            .and_then(|line| line.split("pubkey=").nth(1))
+            .map(|rest| rest.chars().take(64).collect())
+            .unwrap_or_else(|| panic!("no verified stamp in:\n{}", shown.out));
+        std::fs::write(
+            suite.path().join("einmo.toml"),
+            format!(
+                "[signing]\nreviewer_key_prefix = \"{key}\"\n\n[presence]\nrequire = \"{require}\"\n"
+            ),
+        )
+        .unwrap();
+        suite
+    }
+
+    fn reviewer_attests(&self) {
+        self.ok(&[
+            "promote",
+            "checked",
+            "to",
+            "verified",
+            ".",
+            "--passphrase",
+            REVIEWER,
+        ]);
+    }
+
+    /// Enroll `device` as `name`, signed by `passphrase`.
+    fn enroll(
+        &self,
+        name: &str,
+        device: &SoftwareAuthenticator,
+        kind: &str,
+        passphrase: &str,
+    ) -> Ran {
+        let file = format!("{name}.pub");
+        std::fs::write(
+            self.path().join(&file),
+            format!("{} reviewer@desk\n", device.key().to_openssh_line()),
+        )
+        .unwrap();
+        self.run(&[
+            "enroll",
+            ".",
+            "--name",
+            name,
+            "--label",
+            "the reviewer's security key",
+            "--device-key",
+            &file,
+            "--kind",
+            kind,
+            "--passphrase",
+            passphrase,
+        ])
+    }
+
+    /// The challenge for what `name` has yet to cover, signed by `device`
+    /// claiming `flags`, and offered for recording.
+    fn touch(&self, name: &str, device: &SoftwareAuthenticator, flags: u8) -> Ran {
+        let written = self.run(&[
+            "presence-challenge",
+            ".",
+            "--reviewer",
+            name,
+            "--out",
+            "challenge",
+        ]);
+        if written.code != 0 {
+            return written;
+        }
+        let message = std::fs::read(self.path().join("challenge")).unwrap();
+        let signature = device.sign("einmo-presence-v1", &message, flags, 7);
+        std::fs::write(self.path().join("challenge.sig"), signature).unwrap();
+        self.run(&[
+            "presence-record",
+            ".",
+            "--reviewer",
+            name,
+            "--signature",
+            "challenge.sig",
+        ])
+    }
+
+    fn verified_gate(&self) -> Ran {
+        self.run(&["verify", ".", "--level", "verified"])
+    }
+}
+
+fn device(seed: u8) -> SoftwareAuthenticator {
+    SoftwareAuthenticator::from_seed([seed; 32])
+}
+
+/// Enroll, attest with one touch for the batch, and the gate that asked for
+/// hardware presence passes; before the touch, and with the record taken
+/// away, it names each artifact and both levels.
+#[test]
+fn one_touch_covers_the_batch_and_the_gate_asks_for_it() {
+    let suite = Suite::attested("hardware");
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    for case in ["a.txt.einmo", "b.txt.einmo"] {
+        assert!(
+            gate.err.contains(&format!(
+                "{case}: attested with presence `none`; this suite requires `hardware`"
+            )),
+            "{}",
+            gate.err
+        );
+    }
+
+    let key = device(1);
+    let enrolled = suite.enroll("desk-key", &key, "hardware", REVIEWER);
+    assert_eq!(enrolled.code, 0, "{}", enrolled.err);
+    assert!(!enrolled.err.contains("does not count"), "{}", enrolled.err);
+
+    // What the device is asked to sign says what it covers.
+    let written = suite.ok(&[
+        "presence-challenge",
+        ".",
+        "--reviewer",
+        "desk-key",
+        "--out",
+        "challenge",
+    ]);
+    assert!(
+        written.out.contains("one touch will cover 2 artifact(s)"),
+        "{}",
+        written.out
+    );
+    assert!(
+        written
+            .out
+            .contains("ssh-keygen -Y sign -n einmo-presence-v1"),
+        "{}",
+        written.out
+    );
+    let message = std::fs::read_to_string(suite.path().join("challenge")).unwrap();
+    assert!(
+        message.starts_with("einmo presence v1\nstage: verified\n"),
+        "{message}"
+    );
+    assert!(message.contains("artifacts: 2\n"), "{message}");
+
+    // A signature made without a touch, or over something else, records nothing.
+    let untouched = suite.touch("desk-key", &key, 0);
+    assert_ne!(untouched.code, 0);
+    assert!(
+        untouched.err.contains("without a touch"),
+        "{}",
+        untouched.err
+    );
+    std::fs::write(
+        suite.path().join("other.sig"),
+        key.sign(
+            "einmo-presence-v1",
+            b"some other batch\n",
+            FLAG_USER_PRESENT,
+            1,
+        ),
+    )
+    .unwrap();
+    let other = suite.run(&[
+        "presence-record",
+        ".",
+        "--reviewer",
+        "desk-key",
+        "--signature",
+        "other.sig",
+    ]);
+    assert_ne!(other.code, 0);
+    assert!(other.err.contains("does not verify"), "{}", other.err);
+    // Nor one made for a login or a commit: another namespace.
+    std::fs::write(
+        suite.path().join("git.sig"),
+        key.sign("git", message.as_bytes(), FLAG_USER_PRESENT, 1),
+    )
+    .unwrap();
+    let git = suite.run(&[
+        "presence-record",
+        ".",
+        "--reviewer",
+        "desk-key",
+        "--signature",
+        "git.sig",
+    ]);
+    assert_ne!(git.code, 0);
+    // Nor one by a device that is not the enrolled one.
+    let stranger = suite.touch("desk-key", &device(2), FLAG_USER_PRESENT);
+    assert_ne!(stranger.code, 0);
+    assert!(stranger.err.contains("another key"), "{}", stranger.err);
+    assert!(!suite.exists("einmo.presence"), "nothing was recorded");
+
+    let touched = suite.touch("desk-key", &key, FLAG_USER_PRESENT);
+    assert_eq!(touched.code, 0, "{}", touched.err);
+    assert!(touched.out.contains("(level: hardware)"), "{}", touched.out);
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 0, "{}\n{}", gate.out, gate.err);
+    let status = suite.ok(&["presence", "."]);
+    assert!(status.out.contains("required: hardware"), "{}", status.out);
+    assert!(
+        status.out.contains("accepted as hardware"),
+        "{}",
+        status.out
+    );
+    assert_eq!(
+        status.out.matches("  hardware ").count(),
+        2,
+        "{}",
+        status.out
+    );
+    // Everything is covered: there is nothing more to touch for.
+    let again = suite.touch("desk-key", &key, FLAG_USER_PRESENT);
+    assert_ne!(again.code, 0);
+    assert!(again.err.contains("nothing to cover"), "{}", again.err);
+
+    // One artifact stands on the batch's record without the other. (The
+    // gate now fails for the case missing at verified, and for nothing
+    // about presence.)
+    suite.ok(&["retract", ".", "verified", "b.txt"]);
+    let gate = suite.verified_gate();
+    assert!(!gate.err.contains("presence"), "{}", gate.err);
+    let status = suite.ok(&["presence", "."]);
+    assert_eq!(
+        status.out.matches("  hardware ").count(),
+        1,
+        "{}",
+        status.out
+    );
+
+    // The record taken away: the attestation stands, the presence does
+    // not — a shortfall, not an invalid record.
+    let records = suite.path().join("einmo.presence");
+    std::fs::rename(&records, suite.path().join("taken-away")).unwrap();
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err
+            .contains("a.txt.einmo: attested with presence `none`"),
+        "{}",
+        gate.err
+    );
+    assert!(!suite.ok(&["presence", "."]).out.contains("INVALID"));
+}
+
+/// Each way a record can be wrong is an error of its own, not a lower
+/// level: a device no longer enrolled, a record whose bytes were changed,
+/// a touch that covered other bytes than are there now.
+#[test]
+fn a_presence_record_that_is_wrong_is_an_error_of_its_own() {
+    let suite = Suite::attested("hardware");
+    let key = device(1);
+    assert_eq!(suite.enroll("desk-key", &key, "hardware", REVIEWER).code, 0);
+    assert_eq!(suite.touch("desk-key", &key, FLAG_USER_PRESENT).code, 0);
+    assert_eq!(suite.verified_gate().code, 0);
+    let record = std::fs::read_dir(suite.path().join("einmo.presence"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+
+    // The enrollment deleted: the record is by a device nobody enrolled.
+    let enrollment = suite.path().join("einmo.reviewers/desk-key.einmo");
+    let kept = std::fs::read(&enrollment).unwrap();
+    std::fs::remove_file(&enrollment).unwrap();
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err.contains("a device that is not enrolled"),
+        "{}",
+        gate.err
+    );
+    std::fs::write(&enrollment, &kept).unwrap();
+    assert_eq!(suite.verified_gate().code, 0);
+
+    // The record's own text changed.
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, text.replacen("a.txt.einmo", "c.txt.einmo", 1)).unwrap();
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1);
+    assert!(gate.err.contains("einmo.presence/"), "{}", gate.err);
+    std::fs::write(&record, &text).unwrap();
+    assert_eq!(suite.verified_gate().code, 0);
+
+    // The artifact attested again, a second later: other bytes than the
+    // touch was for.
+    suite.ok(&["retract", ".", "verified", "a.txt"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    suite.reviewer_attests();
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("the touch was for something else"),
+        "{}",
+        gate.err
+    );
+    assert!(
+        gate.err
+            .contains("a.txt.einmo: attested with presence `none`"),
+        "{}",
+        gate.err
+    );
+    assert!(!gate.err.contains("b.txt.einmo: attested"), "{}", gate.err);
+    // A touch for what is there now covers it, and only it.
+    let written = suite.ok(&[
+        "presence-challenge",
+        ".",
+        "--reviewer",
+        "desk-key",
+        "--out",
+        "challenge",
+    ]);
+    assert!(
+        written.out.contains("one touch will cover 1 artifact(s)"),
+        "{}",
+        written.out
+    );
+}
+
+/// What a device counts as: hardware with the flags it signed, software
+/// whatever it claims, and nothing once removed or if someone other than
+/// the reviewer enrolled it.
+#[test]
+fn a_device_counts_as_what_its_enrollment_and_its_signed_flags_say() {
+    // User verification is a level above a touch.
+    let suite = Suite::attested("hardware-verified");
+    let key = device(1);
+    assert_eq!(suite.enroll("desk-key", &key, "hardware", REVIEWER).code, 0);
+    assert_eq!(suite.touch("desk-key", &key, FLAG_USER_PRESENT).code, 0);
+    let gate = suite.verified_gate();
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err
+            .contains("attested with presence `hardware`; this suite requires `hardware-verified`"),
+        "{}",
+        gate.err
+    );
+    let unlocked = Suite::attested("hardware-verified");
+    assert_eq!(
+        unlocked.enroll("desk-key", &key, "hardware", REVIEWER).code,
+        0
+    );
+    let touched = unlocked.touch("desk-key", &key, FLAG_USER_PRESENT | FLAG_USER_VERIFIED);
+    assert!(
+        touched.out.contains("(level: hardware-verified)"),
+        "{}{}",
+        touched.out,
+        touched.err
+    );
+    assert_eq!(unlocked.verified_gate().code, 0);
+
+    // Enrolled as software, its claim to have been touched counts for nothing.
+    let soft = Suite::attested("hardware");
+    assert_eq!(soft.enroll("file-key", &key, "software", REVIEWER).code, 0);
+    let touched = soft.touch("file-key", &key, FLAG_USER_PRESENT | FLAG_USER_VERIFIED);
+    assert_eq!(touched.code, 0, "{}", touched.err);
+    assert!(touched.out.contains("(level: software)"), "{}", touched.out);
+    assert!(touched.err.contains("nobody's presence"), "{}", touched.err);
+    let gate = soft.verified_gate();
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err.contains("attested with presence `software`"),
+        "{}",
+        gate.err
+    );
+
+    // Removed: what it gave stays; it gives no more.
+    let suite = Suite::attested("hardware");
+    assert_eq!(suite.enroll("desk-key", &key, "hardware", REVIEWER).code, 0);
+    assert_eq!(suite.touch("desk-key", &key, FLAG_USER_PRESENT).code, 0);
+    let stranger = suite.run(&[
+        "unenroll",
+        ".",
+        "--name",
+        "desk-key",
+        "--passphrase",
+        "someone else's phrase",
+    ]);
+    assert_ne!(stranger.code, 0);
+    suite.ok(&[
+        "unenroll",
+        ".",
+        "--name",
+        "desk-key",
+        "--passphrase",
+        REVIEWER,
+    ]);
+    assert_eq!(
+        suite.verified_gate().code,
+        0,
+        "what was attested stays attested"
+    );
+    assert!(suite.ok(&["presence", "."]).out.contains("REMOVED at"));
+    let later = suite.touch("desk-key", &key, FLAG_USER_PRESENT);
+    assert_ne!(later.code, 0);
+    assert!(later.err.contains("was removed"), "{}", later.err);
+
+    // Enrolled by someone who is not the suite's reviewer: it does not
+    // count, the gate says so, and it can give no presence.
+    let suite = Suite::attested("hardware");
+    let enrolled = suite.enroll(
+        "mine",
+        &key,
+        "hardware",
+        "an agent, enrolling its own device",
+    );
+    assert_eq!(enrolled.code, 0);
+    assert!(
+        enrolled.err.contains("does not count yet"),
+        "{}",
+        enrolled.err
+    );
+    let touched = suite.touch("mine", &key, FLAG_USER_PRESENT);
+    assert_ne!(touched.code, 0);
+    let gate = suite.verified_gate();
+    assert!(
+        gate.err.contains("not this suite's configured reviewer"),
+        "{}",
+        gate.err
+    );
+    assert!(suite.ok(&["presence", "."]).out.contains("DOES NOT COUNT"));
+    // And the key anyone has enrolls nothing.
+    assert_ne!(suite.enroll("anyone", &key, "hardware", "").code, 0);
+
+    // A suite that asks for nothing is asked nothing.
+    let plain = Suite::attested("none");
+    assert_eq!(plain.verified_gate().code, 0);
+    let unknown = Suite::attested("retina");
+    let gate = unknown.verified_gate();
+    assert_ne!(gate.code, 0);
+    assert!(gate.err.contains("is not a presence level"), "{}", gate.err);
+}
+
+/// With a real OpenSSH key: an ordinary key lives in a file, so it enrolls
+/// as software only, and `presence-attest` has `ssh-keygen` sign with it.
+/// (Runs only where `ssh-keygen` is installed. A security key's touch
+/// cannot be exercised without the device.)
+#[test]
+fn presence_attest_has_openssh_sign_the_challenge() {
+    let suite = Suite::attested("software");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", "plain"])
+        .current_dir(suite.path())
+        .output();
+    let Ok(made) = made else {
+        eprintln!("ssh-keygen is not installed: presence-attest not exercised");
+        return;
+    };
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let enroll = |kind: &str| {
+        suite.run(&[
+            "enroll",
+            ".",
+            "--name",
+            "file-key",
+            "--label",
+            "a key in a file",
+            "--device-key",
+            "plain.pub",
+            "--kind",
+            kind,
+            "--passphrase",
+            REVIEWER,
+        ])
+    };
+    let as_hardware = enroll("hardware");
+    assert_ne!(as_hardware.code, 0);
+    assert!(
+        as_hardware.err.contains("software only"),
+        "{}",
+        as_hardware.err
+    );
+    assert_eq!(enroll("software").code, 0);
+    assert_eq!(suite.verified_gate().code, 1);
+    let attested = suite.run(&[
+        "presence-attest",
+        ".",
+        "--reviewer",
+        "file-key",
+        "--key",
+        "plain",
+    ]);
+    assert_eq!(attested.code, 0, "{}\n{}", attested.out, attested.err);
+    assert!(
+        attested.out.contains("(level: software)"),
+        "{}",
+        attested.out
+    );
+    assert_eq!(suite.verified_gate().code, 0);
+}

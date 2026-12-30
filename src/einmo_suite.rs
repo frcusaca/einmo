@@ -377,6 +377,18 @@ pub enum Problem {
     /// verified gate fails until the suite says whose signature it expects.
     /// (Maintainer decision, 2026-12-29.)
     NoReviewerKeyConfigured,
+    /// (`EIMP-02` prototype.) A verified artifact carries less evidence of
+    /// presence than the suite requires. Not an invalid signature: the
+    /// attestation stands, and nothing shows someone was there for it.
+    InsufficientPresence {
+        path: PathBuf,
+        have: crate::presence::PresenceLevel,
+        need: crate::presence::PresenceLevel,
+    },
+    /// (`EIMP-02` prototype.) A presence record, an enrollment, or what a
+    /// record says it covers, is wrong: an error in its own right, never a
+    /// lower level.
+    PresenceInvalid { path: PathBuf, why: String },
     /// A configured key prefix is too weak to name a key
     /// ([`crate::config::key_prefix_weakness`]): anyone can generate keys
     /// until one matches it. The gate that relies on the setting fails.
@@ -443,6 +455,8 @@ impl Problem {
             Problem::KeyDerivedFromEmptyPassphrase { .. } => "key-derived-from-empty-passphrase",
             Problem::PubliclyKnownKeyAttested { .. } => "publicly-known-key-attested",
             Problem::MissingIdentifiedChecker { .. } => "missing-identified-checker",
+            Problem::InsufficientPresence { .. } => "insufficient-presence",
+            Problem::PresenceInvalid { .. } => "presence-invalid",
             Problem::SectionSealMissing { .. } => "section-seal-missing",
             Problem::SectionSealInvalid { .. } => "section-seal-invalid",
             Problem::SectionSealAlgorithmUnknown { .. } => "section-seal-algorithm-unknown",
@@ -501,6 +515,8 @@ impl Problem {
             | Problem::MissingExpectedReviewer { .. }
             | Problem::KeyDerivedFromEmptyPassphrase { .. }
             | Problem::PubliclyKnownKeyAttested { .. }
+            | Problem::InsufficientPresence { .. }
+            | Problem::PresenceInvalid { .. }
             | Problem::SectionSealMissing { .. }
             | Problem::SectionSealInvalid { .. }
             | Problem::SectionSealAlgorithmUnknown { .. }
@@ -535,6 +551,8 @@ impl Problem {
             | Problem::SignedForAnotherSuite { path, .. }
             | Problem::UnsignedTextInStage { path, .. }
             | Problem::MissingStageStamp { path, .. }
+            | Problem::InsufficientPresence { path, .. }
+            | Problem::PresenceInvalid { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -624,6 +642,14 @@ impl Problem {
                 "a listed checker reviews it and promotes with their own key: \
                  `einmo promote output to checked <suite>` — the computer key, and any key \
                  whose passphrase is in einmo.toml, does not count"
+            }
+            Problem::InsufficientPresence { .. } => {
+                "the reviewer who attested it gives a touch for it on their enrolled device: \
+                 `einmo presence-attest <suite> --reviewer <name> --key <device key file>`"
+            }
+            Problem::PresenceInvalid { .. } => {
+                "restore the file from version control, or remove it and have the reviewer \
+                 give the touch again (`einmo presence <suite>` lists what counts)"
             }
             Problem::SectionSealMissing { .. } => {
                 "once every reviewer has signed, the sealer runs `einmo seal <suite> verified`"
@@ -818,6 +844,12 @@ impl std::fmt::Display for Problem {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Problem::InsufficientPresence { path, have, need } => write!(
+                f,
+                "{}: attested with presence `{have}`; this suite requires `{need}`",
+                path.display()
+            ),
+            Problem::PresenceInvalid { path, why } => write!(f, "{}: {why}", path.display()),
             Problem::SectionSealMissing { path } => write!(
                 f,
                 "{}: verified/ is not sealed — a post-quantum section signature is required and none is present",
@@ -1209,6 +1241,7 @@ impl EinmoTestRunner {
         }
         if level == ValidationLevel::Verified {
             add!(self.attestation_problems()?);
+            add!(self.presence_problems()?);
             // Opt-in: the stage as a whole, under a post-quantum signature.
             add!(self.section_seal_problems()?);
         }
@@ -1529,6 +1562,63 @@ impl EinmoTestRunner {
         }
         out.sort_by(|x, y| x.path().cmp(&y.path()));
         Ok(weak.into_iter().chain(out).collect())
+    }
+
+    /// (`EIMP-02` prototype.) Does every verified artifact carry the
+    /// evidence of presence the suite requires, and is every presence
+    /// record what it says it is? A suite that requires none and holds no
+    /// records and no enrollments is not asked.
+    fn presence_problems(&self) -> Result<Vec<Problem>> {
+        use crate::presence::{Presence, PresenceLevel};
+        let need = self.config.required_presence();
+        let presence = Presence::load(&self.config)?;
+        let mut out: Vec<Problem> = presence
+            .invalid()
+            .iter()
+            .map(|(path, why)| Problem::PresenceInvalid {
+                path: path.clone(),
+                why: why.clone(),
+            })
+            .collect();
+        if need == PresenceLevel::None && presence.has_no_records() {
+            return Ok(out);
+        }
+        if need > PresenceLevel::None {
+            // An enrollment that does not count is somebody's attempt to
+            // enroll; under a requirement it is said, not skipped.
+            for refused in presence.enrollments().refused() {
+                out.push(Problem::PresenceInvalid {
+                    path: PathBuf::from(crate::presence::REVIEWERS_DIR),
+                    why: format!("not an enrollment that counts — {refused}"),
+                });
+            }
+        }
+        let dir = self.config.stage_dir(Stage::Verified);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
+        for rel in present {
+            let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
+                continue; // reported by the stage-pair check
+            };
+            let path = rel.to_string_lossy();
+            if presence.covers_other_bytes(&path, &file) {
+                out.push(Problem::PresenceInvalid {
+                    path: rel.clone(),
+                    why: "a presence record names this artifact with other bytes than the \
+                          reviewer attested: the touch was for something else"
+                        .to_string(),
+                });
+            }
+            let have = presence.level_of(&path, &file);
+            if have < need {
+                out.push(Problem::InsufficientPresence {
+                    path: rel.clone(),
+                    have,
+                    need,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Is `verified/` sealed by the required key? Asked only when a sealer is

@@ -74,6 +74,34 @@ enum Command {
     /// Count who signed each stage, and under which signature suite.
     /// Read-only: it reports, and judges nothing.
     Census(CensusArgs),
+    /// PROTOTYPE (`EIMP-02`, a draft the maintainer has not accepted): as
+    /// the suite's reviewer, enroll a device whose signature is to count
+    /// as evidence that someone was present when you attested.
+    ///
+    /// Writes `einmo.reviewers/<name>.einmo`, signed with your reviewer
+    /// key, to be reviewed and committed: that review is the decision to
+    /// trust the device. einmo cannot tell a security key from software
+    /// imitating one; `--kind hardware` is your word for it.
+    Enroll(EnrollArgs),
+    /// PROTOTYPE (`EIMP-02`): stop using an enrolled device, from now.
+    /// Presence it gave before now stays.
+    Unenroll(ReviewerDeviceArgs),
+    /// PROTOTYPE (`EIMP-02`): what evidence of presence the suite holds —
+    /// the enrolled devices, and the level of each verified artifact.
+    /// Read-only.
+    Presence(CensusArgs),
+    /// PROTOTYPE (`EIMP-02`): write the challenge for everything a
+    /// reviewer has attested that their device has yet to cover, to be
+    /// signed with `ssh-keygen -Y sign -n einmo-presence-v1 -f <key>
+    /// <file>` — one touch for the batch.
+    PresenceChallenge(PresenceChallengeArgs),
+    /// PROTOTYPE (`EIMP-02`): record the device's signature over the
+    /// current challenge.
+    PresenceRecord(PresenceRecordArgs),
+    /// PROTOTYPE (`EIMP-02`): write the challenge, run `ssh-keygen` to
+    /// have the device sign it (it asks for the touch), and record the
+    /// signature — the three steps in one.
+    PresenceAttest(PresenceAttestArgs),
     /// Seal a stage: sign its whole contents, as they stand, with a
     /// post-quantum SLH-DSA (FIPS 205) key. Any later change breaks the seal.
     Seal(SealArgs),
@@ -364,6 +392,89 @@ impl std::fmt::Debug for SealArgs {
 }
 
 #[derive(Args, Debug)]
+struct EnrollArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// A name for the device: letters, digits, `-`, `_`.
+    #[arg(long)]
+    name: String,
+    /// What you call the device, in one line.
+    #[arg(long)]
+    label: String,
+    /// The device's OpenSSH public key file (`…_sk.pub`).
+    #[arg(long)]
+    device_key: PathBuf,
+    /// `hardware` (a security key, on your word) or `software`.
+    #[arg(long)]
+    kind: String,
+    /// Explicit passphrase.
+    #[arg(long)]
+    passphrase: Option<String>,
+    /// Read one passphrase line from stdin.
+    #[arg(long)]
+    stdin_passphrase: bool,
+    /// Force the interactive prompt.
+    #[arg(long)]
+    interactive: bool,
+}
+
+#[derive(Args, Debug)]
+struct ReviewerDeviceArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The enrolled device's name.
+    #[arg(long)]
+    name: String,
+    /// Explicit passphrase.
+    #[arg(long)]
+    passphrase: Option<String>,
+    /// Read one passphrase line from stdin.
+    #[arg(long)]
+    stdin_passphrase: bool,
+    /// Force the interactive prompt.
+    #[arg(long)]
+    interactive: bool,
+}
+
+#[derive(Args, Debug)]
+struct PresenceChallengeArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The enrolled device's name.
+    #[arg(long)]
+    reviewer: String,
+    /// Where to write the challenge. `ssh-keygen` writes its signature
+    /// beside it, as `<file>.sig`.
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args, Debug)]
+struct PresenceRecordArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The enrolled device's name.
+    #[arg(long)]
+    reviewer: String,
+    /// The signature file `ssh-keygen -Y sign` wrote.
+    #[arg(long)]
+    signature: PathBuf,
+}
+
+#[derive(Args, Debug)]
+struct PresenceAttestArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The enrolled device's name.
+    #[arg(long)]
+    reviewer: String,
+    /// The device's key file, as given to `ssh-keygen -f` (for a security
+    /// key, the handle file `ssh-keygen -t ed25519-sk` wrote).
+    #[arg(long)]
+    key: PathBuf,
+}
+
+#[derive(Args, Debug)]
 struct CensusArgs {
     /// The suite work directory.
     work_dir: PathBuf,
@@ -449,6 +560,12 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         Command::Show(a) => cmd_show(a),
         Command::List(a) => cmd_list(a),
         Command::Census(a) => cmd_census(a),
+        Command::Enroll(a) => cmd_enroll(a),
+        Command::Unenroll(a) => cmd_unenroll(a),
+        Command::Presence(a) => cmd_presence(a),
+        Command::PresenceChallenge(a) => cmd_presence_challenge(a),
+        Command::PresenceRecord(a) => cmd_presence_record(a),
+        Command::PresenceAttest(a) => cmd_presence_attest(a),
         Command::Seal(a) => cmd_seal(a),
         Command::Body(a) => cmd_body(a),
         Command::SelfCheck(a) => cmd_self_check(a),
@@ -1947,6 +2064,266 @@ fn seal_state(config: &TestConfig, stage: Stage) -> (&'static str, String) {
         Ok(Some(pubkey)) => ("valid", pubkey),
         Err(error) => ("invalid", error.to_string()),
     }
+}
+
+/// The reviewer's key for a record about the reviewer (an enrollment, a
+/// removal), by the cascade a promotion to verified uses.
+fn reviewer_record_key(
+    config: &TestConfig,
+    passphrase: Option<&str>,
+    stdin_passphrase: bool,
+    interactive: bool,
+) -> Result<KeySource> {
+    let stdin_line = if stdin_passphrase {
+        Some(read_stdin_line()?)
+    } else {
+        None
+    };
+    let env_pass = std::env::var("EINMO_PASSPHRASE").ok();
+    let inputs = KeyCascadeInputs {
+        cli_passphrase: passphrase,
+        stdin_passphrase: stdin_line.as_deref(),
+        interactive,
+        env_passphrase: env_pass.as_deref(),
+    };
+    resolve_stage_key(Stage::Verified, &inputs, config, prompt_tty)
+}
+
+fn cmd_enroll(args: EnrollArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let kind = crate::presence::DeviceKind::parse(&args.kind)?;
+    let line = std::fs::read_to_string(&args.device_key)
+        .map_err(|e| EinmoError::io(&args.device_key, e))?;
+    let key = reviewer_record_key(
+        &config,
+        args.passphrase.as_deref(),
+        args.stdin_passphrase,
+        args.interactive,
+    )?;
+    let path = crate::presence::enroll(&config, &args.name, &args.label, &line, kind, &key)?;
+    println!("enrollment written: {}", path.display());
+    let enrollments = crate::presence::Enrollments::load(&config)?;
+    if !enrollments.valid().iter().any(|e| e.name() == args.name) {
+        eprintln!(
+            "einmo: warning: it does not count yet — an enrollment counts when made by the \
+             key named in `[signing] reviewer_key_prefix`, and this one is not"
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_unenroll(args: ReviewerDeviceArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let key = reviewer_record_key(
+        &config,
+        args.passphrase.as_deref(),
+        args.stdin_passphrase,
+        args.interactive,
+    )?;
+    let path = crate::presence::remove(&config, &args.name, &key)?;
+    println!("removal written: {}", path.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Every verified artifact that reads, with its presence level.
+fn presence_levels(
+    config: &TestConfig,
+    presence: &crate::presence::Presence,
+) -> Result<Vec<(String, crate::presence::PresenceLevel)>> {
+    let dir = config.stage_dir(Stage::Verified);
+    let (present, _) = crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())?;
+    let mut levels: Vec<(String, crate::presence::PresenceLevel)> = present
+        .iter()
+        .filter_map(|rel| {
+            let file = EinmoFile::from_file(&dir.join(rel)).ok()?;
+            let path = rel.to_string_lossy().into_owned();
+            let level = presence.level_of(&path, &file);
+            Some((path, level))
+        })
+        .collect();
+    levels.sort();
+    Ok(levels)
+}
+
+fn cmd_presence(args: CensusArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let presence = crate::presence::Presence::load(&config)?;
+    let levels = presence_levels(&config, &presence)?;
+    let enrollments = presence.enrollments();
+    if args.json {
+        let devices: Vec<serde_json::Value> = enrollments
+            .valid()
+            .iter()
+            .map(|device| {
+                serde_json::json!({
+                    "name": device.name(),
+                    "label": device.label(),
+                    "kind": match device.kind() {
+                        crate::presence::DeviceKind::Hardware => "hardware",
+                        crate::presence::DeviceKind::Software => "software",
+                    },
+                    "stamp_key": device.stamp_key(),
+                    "device_key": device.device().to_openssh_line(),
+                    "removed_at": device.removed_at(),
+                })
+            })
+            .collect();
+        let artifacts: Vec<serde_json::Value> = levels
+            .iter()
+            .map(|(path, level)| serde_json::json!({ "path": path, "presence": level.word() }))
+            .collect();
+        let invalid: Vec<String> = presence
+            .invalid()
+            .iter()
+            .map(|(path, why)| format!("{}: {why}", path.display()))
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({
+                "required": config.required_presence().word(),
+                "devices": devices,
+                "refused_enrollments": enrollments.refused(),
+                "invalid_records": invalid,
+                "artifacts": artifacts,
+            })
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!("required: {}", config.required_presence());
+    for device in enrollments.valid() {
+        println!(
+            "device {}: {} — accepted as {}, for reviewer key {}…{}",
+            device.name(),
+            visible_text(device.label()),
+            match device.kind() {
+                crate::presence::DeviceKind::Hardware => "hardware",
+                crate::presence::DeviceKind::Software => "software (evidence of nobody's presence)",
+            },
+            &device.stamp_key()[..16],
+            device
+                .removed_at()
+                .map(|at| format!("; REMOVED at {at}"))
+                .unwrap_or_default()
+        );
+    }
+    for refused in enrollments.refused() {
+        println!("DOES NOT COUNT — {}", visible_text(refused));
+    }
+    for (path, why) in presence.invalid() {
+        println!("INVALID — {}: {}", path.display(), visible_text(why));
+    }
+    for (path, level) in &levels {
+        println!("  {level:<17} verified/{path}");
+    }
+    if levels.is_empty() {
+        println!("  nothing at verified");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_presence_challenge(args: PresenceChallengeArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let presence = crate::presence::Presence::load(&config)?;
+    let batch = presence.pending(&config, &args.reviewer)?;
+    if batch.is_empty() {
+        return Err(EinmoError::Config(format!(
+            "nothing to cover: every artifact {:?}'s reviewer attested already has this \
+             device's presence",
+            args.reviewer
+        )));
+    }
+    std::fs::write(&args.out, batch.message()).map_err(|e| EinmoError::io(&args.out, e))?;
+    println!("one touch will cover {} artifact(s):", batch.len());
+    for path in batch.paths() {
+        println!("  verified/{path}");
+    }
+    println!(
+        "challenge written: {out}\nsign it:   ssh-keygen -Y sign -n {namespace} -f <device key file> {out}\nrecord it: einmo presence-record {suite} --reviewer {name} --signature {out}.sig",
+        out = args.out.display(),
+        namespace = crate::presence::NAMESPACE,
+        suite = args.work_dir.display(),
+        name = args.reviewer,
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn report_recorded(path: &Path, level: crate::presence::PresenceLevel) {
+    println!("presence recorded: {} (level: {level})", path.display());
+    if level == crate::presence::PresenceLevel::Software {
+        eprintln!(
+            "einmo: note: this device is enrolled as software: its signature is evidence of \
+             nobody's presence"
+        );
+    }
+}
+
+fn cmd_presence_record(args: PresenceRecordArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let armored =
+        std::fs::read_to_string(&args.signature).map_err(|e| EinmoError::io(&args.signature, e))?;
+    let (path, level) = crate::presence::record(&config, &args.reviewer, &armored)?;
+    report_recorded(&path, level);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A new directory only this user can enter. Creating it fails if the name
+/// exists, so it is never one somebody else prepared.
+fn private_scratch_dir() -> Result<PathBuf> {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let dir = std::env::temp_dir().join(format!("einmo-presence-{}-{unique}", std::process::id()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).map_err(|e| EinmoError::io(&dir, e))?;
+    Ok(dir)
+}
+
+fn cmd_presence_attest(args: PresenceAttestArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let presence = crate::presence::Presence::load(&config)?;
+    let batch = presence.pending(&config, &args.reviewer)?;
+    if batch.is_empty() {
+        return Err(EinmoError::Config(format!(
+            "nothing to cover: every artifact {:?}'s reviewer attested already has this \
+             device's presence",
+            args.reviewer
+        )));
+    }
+    eprintln!("one touch will cover {} artifact(s):", batch.len());
+    for path in batch.paths() {
+        eprintln!("  verified/{path}");
+    }
+    // A fresh private directory: the challenge and the signature are
+    // nobody else's to replace between the two steps.
+    let scratch = private_scratch_dir()?;
+    let challenge = scratch.join("challenge");
+    std::fs::write(&challenge, batch.message()).map_err(|e| EinmoError::io(&challenge, e))?;
+    // The program and its arguments are fixed here; nothing from the
+    // suite's files chooses what runs. It inherits the terminal, so the
+    // device's own prompts (touch, PIN) reach the person.
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-n", crate::presence::NAMESPACE, "-f"])
+        .arg(&args.key)
+        .arg(&challenge)
+        .status()
+        .map_err(|e| EinmoError::io("ssh-keygen", e))?;
+    if !status.success() {
+        return Err(EinmoError::Config(
+            "ssh-keygen did not sign the challenge; nothing was recorded".to_string(),
+        ));
+    }
+    let signature = scratch.join("challenge.sig");
+    let armored = std::fs::read_to_string(&signature).map_err(|e| EinmoError::io(&signature, e));
+    // Nothing in it is secret; it is removed because it is no longer needed.
+    let _ = std::fs::remove_dir_all(&scratch);
+    let (path, level) = crate::presence::record(&config, &args.reviewer, &armored?)?;
+    report_recorded(&path, level);
+    Ok(ExitCode::SUCCESS)
 }
 
 fn cmd_census(args: CensusArgs) -> Result<ExitCode> {

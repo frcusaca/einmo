@@ -42,6 +42,7 @@ mod einmo_suite;
 mod error;
 mod format;
 mod journal;
+pub mod presence;
 mod review;
 mod review_server;
 mod signature;
