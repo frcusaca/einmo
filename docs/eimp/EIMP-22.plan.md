@@ -26,10 +26,14 @@ Implements `EIMP-22.md` §S.3. Impact: new library queries, server API, CLI
 (§Impact Overview); no migration.
 
 - [ ] (read `EIMP-22.md` §Motivation, §S.2, §S.3)
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `review::tests::flag_now_concatenates_with_an_existing_flagged_note`, the `review::tests` covering `ReviewMode` and `items()` (name each when read), the `review_server::tests` covering `list_cases` and `case_detail` (name each when read). Add each new test here as it is written.
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `review::tests::flag_now_concatenates_with_an_existing_flagged_note`, `review::tests::items_reflects_suite_scan`, `review::tests::filter_restricts_items_by_substring`, `review::tests::a_case_that_changed_after_it_was_opened_is_unopened_again`, `review::tests::only_promotions_are_reported_as_unopened`, `review_server::tests::create_session_then_list_cases`, `review_server::tests::put_decision_then_plan_reflects_it`, `review_server::tests::execute_applies_the_plan_that_was_shown_or_nothing`; and, where the prototype branch is the starting point, its `review::tests::coverage_tells_unopened_and_unchanged_from_unopened_and_changed` and `review_server::tests::plan_names_promotions_whose_case_was_never_opened`. Add each new test here as it is written.
 - [ ] Write the tests first: coverage for a hand-built session — changed and
       opened, changed and unopened, unchanged, flagged; the "never opened"
       breakdown separates changed from unchanged
+- [ ] Tests for the two rules the prototype's review added (`EIMP-22.md`
+      §S.3): a case matching a baseline that no named key signed is not
+      "unchanged"; a pending promotion whose source cannot be read is
+      counted, not dropped; a case name cannot pass for a line of the view
 - [ ] The session records what it serves (case, perspective) as events
 - [ ] "Changed since the last verified baseline" as a library query
 - [ ] `EinmoReview::coverage()`; the server route; `einmo review coverage`
@@ -37,6 +41,15 @@ Implements `EIMP-22.md` §S.3. Impact: new library queries, server API, CLI
 - [ ] The attest confirmation names anything attested unopened, separating
       changed from unchanged
 - [ ] Phase 1 green: full gate clean; commit
+
+> **Where the prototype stands (branch `eimp-22-review-coverage-prototype`,
+> not merged; no box above is checked by it).** Built: `EinmoReview::coverage`,
+> the `coverage` field of the plan the server returns, the view on the
+> review page and in the TUI client, and the tests for the review's rules.
+> Not built: the event log, "changed since the last verified baseline" as
+> its own query, `einmo review coverage`, the "flagged this session" line.
+> Its choices and its independent review:
+> `EIMP-22.workfile.prototype.md`.
 
 ## Phase 2 — Prediction prompts
 
@@ -59,14 +72,23 @@ Implements `EIMP-22.md` §S.5.
 - [ ] STOP! ASK HUMAN: which renderers ship with einmo, and should the review
       page be revived here or first on its own (`EIMP-22.md` §Open
       Questions)? Above message comes from EIMP-22; changes are on `jia`. PTAL
-- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the `zweimomo` test `perspectives::the_example_builds_a_config`, the existing perspective tests in `einmo_suite::tests` (name each when read), plus each new test as it is written.
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the `zweimomo` test `perspectives::the_example_builds_a_config`, `einmo_suite::tests::perspective_section_emitted`; and, where the prototype branch is the starting point, its `render::tests::tab_and_comma_separated_lines_are_tables`, `render::tests::what_is_not_plainly_a_table_has_no_rendering`, `render::tests::a_rendering_is_deterministic_and_its_digest_names_what_was_shown`, `render::tests::the_digest_tells_a_header_from_a_first_row`, `render::tests::a_cell_holding_markup_is_still_only_a_cell`, `review_server::tests::a_table_section_is_rendered_beside_its_text`. Add each new test as it is written.
 - [ ] Write the tests first: renderer determinism (same bytes, same digest);
       the text view is always offered; rendered HTML/SVG is served with
-      script and network disabled
+      script and network disabled; a rendering that is text shows only
+      pieces of the section's text (`EIMP-22.md` §S.5, the rule the
+      prototype's review added)
 - [ ] `Renderer`, `MediaType`; registration on `TestConfig`
 - [ ] The approved built-in renderers, each with its own difference view
 - [ ] Display in the server and the page
 - [ ] Phase 3 green: full gate clean; commit
+
+> **Where the prototype stands (same branch; no box above is checked by
+> it).** Built: `einmo::render` with two renderers chosen by the text's
+> shape (`tsv`, `csv`), `rendered` in the body the server returns, tables
+> drawn on the review page below the text. Not built: `Renderer` and
+> `MediaType` as registered types, pictures and sound, difference views, a
+> sandbox (rows of cells need none). The STOP above is unanswered.
 
 ## Use it before going further
 
@@ -126,6 +148,13 @@ Implements `EIMP-22.md` §S.6 and §S.7.
 - [ ] Update `docs/eimp/INDEX.md`
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Phases 1 and 3: the "Establish relevant tests" boxes now name
+real tests; added test tasks for the rules the prototype's independent
+review produced; added a note under each saying what the prototype branch
+has built and has not. No box checked; the plan has not begun.
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
