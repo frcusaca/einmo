@@ -1878,6 +1878,23 @@ impl EinmoTestRunner {
         {
             return Ok(vec![weak]);
         }
+        // (D108.) The first half of a seal key is a seed its maker chooses:
+        // anyone can make a working key beginning with it. Only the whole
+        // key names the sealer.
+        if expected.len() < crate::corpus_signer::SEAL_KEY_HEX {
+            return Ok(vec![Problem::WeakKeyPrefix {
+                level: ValidationLevel::Verified,
+                setting: "section_signer_prefix",
+                prefix: expected.to_string(),
+                why: format!(
+                    "has {} of the seal key's {} hex characters; the key's first half is a \
+                     seed whoever makes a key chooses, so anyone can make a seal key that \
+                     begins with it — write the whole key, as `einmo seal` prints it",
+                    expected.len(),
+                    crate::corpus_signer::SEAL_KEY_HEX
+                ),
+            }]);
+        }
         let path = PathBuf::from(".section.sig");
         let signer = crate::corpus_signer::CorpusSigner::for_suite(&self.config)?;
         let found = match signer.sealed_by(Stage::Verified) {
@@ -3434,6 +3451,17 @@ mod tests {
         let sealer = seal(&config, "the-sealer");
         let short = config.clone().with_required_section_signer(&sealer[..12]);
         assert_eq!(kinds(&verified_problems(&short)), ["weak-key-prefix"]);
+        // (D108.) Half the key is the half anyone can copy into a key of
+        // their own; anything short of the whole key is refused.
+        for length in [64, 127] {
+            let partial = config
+                .clone()
+                .with_required_section_signer(&sealer[..length]);
+            let problems = verified_problems(&partial);
+            assert_eq!(kinds(&problems), ["weak-key-prefix"], "{length}");
+            assert!(problems[0].to_string().contains("write the whole key"));
+        }
+        assert_eq!(sealer.len(), 128);
         let full = config.with_required_section_signer(sealer);
         assert!(verified_problems(&full).is_empty());
     }
@@ -3634,7 +3662,7 @@ mod tests {
     #[test]
     fn a_required_seal_that_is_absent_fails_the_verified_gate() {
         let (_tmp, config) = verified_case();
-        let required = config.with_required_section_signer("ab".repeat(16));
+        let required = config.with_required_section_signer("ab".repeat(64));
         assert_eq!(
             kinds(&verified_problems(&required)),
             ["section-seal-missing"]
@@ -3645,7 +3673,7 @@ mod tests {
     fn a_seal_by_the_required_key_passes() {
         let (_tmp, config) = verified_case();
         let sealer = seal(&config, "the-sealer");
-        let required = config.with_required_section_signer(&sealer[..32]);
+        let required = config.with_required_section_signer(&sealer);
         assert!(verified_problems(&required).is_empty());
     }
 
@@ -3655,7 +3683,7 @@ mod tests {
         let sealer = seal(&config, "the-sealer");
         let other = seal(&config, "someone-else");
         assert_ne!(sealer, other);
-        let required = config.with_required_section_signer(&sealer[..32]);
+        let required = config.with_required_section_signer(&sealer);
         let problems = verified_problems(&required);
         assert_eq!(kinds(&problems), ["section-sealed-by-unexpected-key"]);
         assert!(problems[0].to_string().contains(&sealer[..32]));
@@ -3668,7 +3696,7 @@ mod tests {
     fn a_change_after_sealing_breaks_the_seal() {
         let (_tmp, config) = verified_case();
         let sealer = seal(&config, "the-sealer");
-        let required = config.clone().with_required_section_signer(&sealer[..32]);
+        let required = config.clone().with_required_section_signer(&sealer);
         assert!(verified_problems(&required).is_empty());
 
         promote_with(
@@ -3709,7 +3737,7 @@ mod tests {
         );
         let config = naming_reviewer(config, "a-private-reviewer");
         let sealer = seal(&config, "the-sealer");
-        let required = config.clone().with_required_section_signer(&sealer[..32]);
+        let required = config.clone().with_required_section_signer(&sealer);
         assert!(verified_problems(&required).is_empty());
 
         std::fs::remove_file(config.stage_dir(Stage::Verified).join("b.foo.einmo")).unwrap();
@@ -3721,7 +3749,7 @@ mod tests {
     fn a_seal_by_a_publicly_known_key_fails_even_when_named() {
         let (_tmp, config) = verified_case();
         let empty = seal(&config, "");
-        let named = config.clone().with_required_section_signer(&empty[..32]);
+        let named = config.clone().with_required_section_signer(&empty);
         assert_eq!(
             kinds(&verified_problems(&named)),
             ["section-sealed-by-publicly-known-key"]
@@ -3733,11 +3761,11 @@ mod tests {
             &format!(
                 "[signing]\nchecked = \"written-down\"\nsection_signer_prefix = \"{}\"\n\
                  reviewer_key_prefix = \"{}\"\n",
-                &stored[..32],
+                stored,
                 signer_prefix("a-private-reviewer")
             ),
         );
-        assert_eq!(on_disk.required_section_signer(), Some(&stored[..32]));
+        assert_eq!(on_disk.required_section_signer(), Some(stored.as_str()));
         assert_eq!(
             kinds(&verified_problems(&on_disk)),
             ["section-sealed-by-publicly-known-key"]
@@ -3755,7 +3783,7 @@ mod tests {
         assert!(text.contains("slh_dsa_sha2_256s"), "{text}");
         std::fs::write(&path, text.replace("slh_dsa_sha2_256s", "ml_dsa_87")).unwrap();
 
-        let required = config.with_required_section_signer(&sealer[..32]);
+        let required = config.with_required_section_signer(&sealer);
         let problems = verified_problems(&required);
         assert_eq!(kinds(&problems), ["section-seal-algorithm-unknown"]);
         let text = format!("{} {}", problems[0], problems[0].remedy());
