@@ -2973,3 +2973,322 @@ fn the_verified_gate_refuses_an_agents_key_and_on_request_an_unknown_one() {
         gate.err
     );
 }
+
+/// Every file under `root`, by path, with its bytes.
+fn tree(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+/// (`EIMP-22` §S.10, prototype.) A what-if run answers "what would the
+/// results become" — for one case on another input, or for every case
+/// under another evaluator — and leaves every file of the suite as it was:
+/// inputs, the work file, and everything signed.
+#[test]
+fn a_what_if_run_shows_what_would_change_and_changes_nothing_in_the_suite() {
+    let suite = Suite::at_checked();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let variant = elsewhere.path().join("variant.txt");
+    std::fs::write(&variant, "uno\n").unwrap();
+    let before = tree(suite.path());
+
+    // One case, on another input.
+    let out = elsewhere.path().join("one");
+    let ran = suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--case",
+        "a.txt",
+        "--input",
+        variant.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ran.out.contains("against checked"), "{}", ran.out);
+    assert!(
+        ran.out.contains("-one") && ran.out.contains("+uno"),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains("1 moved"), "{}", ran.out);
+    assert!(ran.out.contains("not part of the suite"), "{}", ran.out);
+    // Only the case asked about is reported.
+    assert!(!ran.out.contains("b.txt"), "{}", ran.out);
+
+    // Every case, under another evaluator.
+    let out = elsewhere.path().join("all");
+    let ran = suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "tr a-z A-Z",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(
+        ran.out.contains("0 same, 2 moved, 0 new, 0 gone"),
+        "{}",
+        ran.out
+    );
+
+    // The same evaluator: nothing moves.
+    let out = elsewhere.path().join("same");
+    let ran = suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(
+        ran.out.contains("2 same, 0 moved, 0 new, 0 gone"),
+        "{}",
+        ran.out
+    );
+
+    assert!(
+        tree(suite.path()) == before,
+        "a what-if run changed the suite"
+    );
+}
+
+/// What a what-if run leaves behind is not a suite: nothing can be
+/// promoted from it. And it says what it ran on, the same way each time.
+#[test]
+fn a_what_if_result_cannot_be_promoted_and_names_what_it_ran_on() {
+    let suite = Suite::at_output();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let variant = elsewhere.path().join("variant.txt");
+    std::fs::write(&variant, "uno\n").unwrap();
+    let run = |out: &str| {
+        let out = elsewhere.path().join(out);
+        let ran = suite.ok(&[
+            "what-if",
+            ".",
+            "--command",
+            "cat",
+            "--case",
+            "a.txt",
+            "--input",
+            variant.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        let named: Vec<String> = ran
+            .out
+            .lines()
+            .filter(|line| line.starts_with("  input sha256 ") || line.starts_with("  command "))
+            .map(str::to_string)
+            .collect();
+        (out, named)
+    };
+    let (first, named) = run("first");
+    let (_, again) = run("again");
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert_eq!(named, again);
+
+    let promoted = suite.run(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        first.to_str().unwrap(),
+        "--passphrase",
+        "",
+    ]);
+    assert_ne!(promoted.code, 0, "{}", promoted.out);
+    assert!(first.join("results/a.txt.einmo").exists());
+}
+
+/// A what-if run is refused where it could touch the suite or would be
+/// ambiguous, before anything is run.
+#[test]
+fn a_what_if_run_is_refused_inside_the_suite_or_half_named() {
+    let suite = Suite::at_output();
+    let before = tree(suite.path());
+    let inside = suite.run(&["what-if", ".", "--command", "cat", "--out", "scratch"]);
+    assert_ne!(inside.code, 0);
+    assert!(inside.err.contains("outside the suite"), "{}", inside.err);
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let out = elsewhere.path().join("o");
+    let half = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--case",
+        "a.txt",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_ne!(half.code, 0);
+
+    let unknown = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--case",
+        "nope.txt",
+        "--input",
+        "input/a.txt",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_ne!(unknown.code, 0);
+    assert!(unknown.err.contains("nope.txt"), "{}", unknown.err);
+    assert!(tree(suite.path()) == before);
+}
+
+/// Found by review: ways a what-if run could write into the suite, or
+/// delete from it, while saying it had only read it.
+#[test]
+fn a_what_if_run_cannot_be_pointed_into_the_suite_by_a_link_or_a_refusal() {
+    let suite = Suite::at_checked();
+    let elsewhere = tempfile::tempdir().unwrap();
+    // `verified/` is a link to a directory elsewhere (a stage directory
+    // may be one); that directory is the suite's verified stage.
+    let linked = elsewhere.path().join("the-verified-stage");
+    std::fs::create_dir(&linked).unwrap();
+    let _ = std::fs::remove_dir(suite.path().join("verified"));
+    std::os::unix::fs::symlink(&linked, suite.path().join("verified")).unwrap();
+    std::fs::create_dir(suite.path().join("notes")).unwrap();
+    let before = tree(suite.path());
+    let dirs = |root: &Path| {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    found.push(path.clone());
+                    pending.push(path);
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let dirs_before = dirs(suite.path());
+
+    for out in [
+        linked.to_str().unwrap(),
+        linked.join("deeper").to_str().unwrap(),
+        "notes",
+        "x/y/z",
+        "input/new",
+    ] {
+        let ran = suite.run(&["what-if", ".", "--command", "cat", "--out", out]);
+        assert_ne!(ran.code, 0, "--out {out}: {}", ran.out);
+        assert!(
+            ran.err.contains("Nothing was run"),
+            "--out {out}: {}",
+            ran.err
+        );
+    }
+    assert!(tree(suite.path()) == before);
+    assert_eq!(
+        dirs(suite.path()),
+        dirs_before,
+        "a refusal made or removed a directory"
+    );
+    assert!(std::fs::read_dir(&linked).unwrap().next().is_none());
+
+    // The evaluator runs in the copy, not where einmo was started: what it
+    // writes by a relative path does not land in the suite.
+    let out = elsewhere.path().join("cwd");
+    suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "echo planted > input/planted.txt; echo planted > planted-here.txt; cat",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(
+        tree(suite.path()) == before,
+        "the evaluator wrote into the suite"
+    );
+}
+
+/// Found by review: the report could be wrong or silent. A held file that
+/// cannot be read is said to be so; an evaluator that fails is not an
+/// ordinary "moved"; a case the suite holds and the run did not produce
+/// is reported; the work file is not something to compare with.
+#[test]
+fn a_what_if_report_says_what_it_could_not_compare_and_what_failed() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let out = |name: &str| elsewhere.path().join(name).to_str().unwrap().to_string();
+
+    // The evaluator fails on every case.
+    let suite = Suite::at_checked();
+    let failing = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "exit 3",
+        "--out",
+        &out("failing"),
+    ]);
+    assert_ne!(failing.code, 0, "{}", failing.out);
+    assert!(failing.out.contains("records an error"), "{}", failing.out);
+
+    // The work file is not a stage to compare with.
+    let work = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--against",
+        "generated",
+        "--out",
+        &out("work"),
+    ]);
+    assert_ne!(work.code, 0);
+    assert!(work.err.contains("Nothing was run"), "{}", work.err);
+
+    // A case the suite holds, whose input is gone.
+    std::fs::remove_file(suite.path().join("input/b.txt")).unwrap();
+    let gone = suite.ok(&["what-if", ".", "--command", "cat", "--out", &out("gone")]);
+    assert!(gone.out.contains("- b.txt: gone"), "{}", gone.out);
+    assert!(
+        gone.out.contains("1 same, 0 moved, 0 new, 1 gone"),
+        "{}",
+        gone.out
+    );
+
+    // What `checked` holds for a case has been altered.
+    let suite = Suite::at_checked();
+    let artifact = suite.path().join("checked/a.txt.einmo");
+    let text = std::fs::read_to_string(&artifact).unwrap();
+    std::fs::write(&artifact, text.replacen("one", "onX", 1)).unwrap();
+    let altered = suite.run(&["what-if", ".", "--command", "cat", "--out", &out("altered")]);
+    assert_ne!(altered.code, 0, "{}", altered.out);
+    assert!(
+        altered
+            .out
+            .contains("! a.txt: checked holds a file that cannot be read"),
+        "{}",
+        altered.out
+    );
+    assert!(
+        altered.out.contains("= b.txt: same as checked"),
+        "{}",
+        altered.out
+    );
+}

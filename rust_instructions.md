@@ -56,7 +56,7 @@ and "never `.unwrap()` in production" is a Don't).
 
 ## Developer Guide
 
-Workspace: `einmo` (root, v0.0.6) + `zweimomo` (member, v0.0.1).
+Workspace: `einmo` (root, v0.0.7) + `zweimomo` (member, v0.0.1).
 
 ### Setup
 
@@ -1232,6 +1232,12 @@ AI-generated code is human-verified before submission. *(c23, c24)*
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Developer Guide workspace line updated for the `einmo` version
+bump `0.0.6` → `0.0.7` (the maintainer's decision: `jia` now makes a
+post-quantum stamp line that 0.0.6 and earlier refuse to read).
 
 **Date**: 2026-12-28
 **Updated By**: Claude Code (Fable 5.2)
