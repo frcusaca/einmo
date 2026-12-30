@@ -1,6 +1,6 @@
 # EIMP-22 workfile — the what-if prototype
 
-**Branch `eimp-22-whatif-prototype`. Not merged. `EIMP-22` is a `Draft`.**
+**Merged into `jia` on 2026-12-30 on the maintainer's word ("Yes, merge it"), from the branch `eimp-22-whatif-prototype`. `EIMP-22` is a `Draft`.**
 Built on 2026-12-30 after the maintainer said what the goal's
 "human/visual/sensual verification" means — understanding by every means,
 "what-if changes" among them (`EIMP-22.md` §S.9). The maintainer was not
@@ -133,6 +133,10 @@ moved.
   tried by the reviewer and works.)
 
 ## Last Updated
+
+**Date**: 2026-12-30 (merged)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Merged into `jia` on the maintainer's word.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)
