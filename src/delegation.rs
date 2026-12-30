@@ -3,10 +3,15 @@
 //!
 //! A delegation is an einmo envelope, `einmo.agents/<name>.einmo` in the
 //! suite directory, whose one body section `DELEGATION` holds the terms and
-//! whose one stamp, `stage:delegation`, is the principal's — a claim stamp
-//! under the composite suite (`EIMP-91` prototype), which signs its own
-//! name, so no other stamp of the principal's can be passed off as one. No
-//! new signature format is involved.
+//! whose one stamp, `stage:delegation`, is the principal's. No new
+//! signature format is involved. The stamp is the only one in the file, so
+//! what it signs is exactly the envelope's header, its metadata (which
+//! names the file `einmo.agents/<name>` and lists the one section) and the
+//! terms: a signature made over anything else is not a signature over
+//! those bytes, and cannot be passed off as a delegation.
+//!
+//! The principal signs with the key the suite already names as its
+//! reviewer (`[signing] reviewer_key_prefix`).
 //!
 //! What a delegation establishes is that the principal answers for the
 //! key. It does not establish which program holds the key, nor that the
@@ -14,10 +19,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::TestConfig;
+use crate::config::{KeySource, TestConfig};
 use crate::error::{EinmoError, Result};
 use crate::format::{EinmoFile, Metadata, Section, Status};
-use crate::signature::Stamps;
+use crate::signature::{StageKeypair, Stamps};
 use crate::stage::Stage;
 
 /// The directory, inside a suite, that holds its delegations.
@@ -203,6 +208,27 @@ fn is_timestamp(text: &str) -> bool {
         })
 }
 
+/// A time as a person writes it — `2027-01-05`, `2027-01-05T12:00:00Z`,
+/// or einmo's own full form — in einmo's full form.
+///
+/// # Errors
+///
+/// Returns [`EinmoError::Config`] for anything else.
+pub fn normalize_time(text: &str) -> Result<String> {
+    let full = match text.len() {
+        10 => format!("{text}T00:00:00.000000000Z"),
+        20 => format!("{}.000000000Z", text.trim_end_matches('Z')),
+        _ => text.to_string(),
+    };
+    if is_timestamp(&full) {
+        Ok(full)
+    } else {
+        Err(EinmoError::Config(format!(
+            "{text:?} is not a UTC time: write YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ"
+        )))
+    }
+}
+
 impl Delegation {
     /// The file name stem the delegation was read from.
     #[must_use]
@@ -263,7 +289,7 @@ fn signed_record(
     section: &str,
     body: String,
     stamp_key: &str,
-    principal: &crate::composite::CompositeKeypair,
+    principal: &StageKeypair,
 ) -> Result<Vec<u8>> {
     let metadata = Metadata {
         test,
@@ -283,7 +309,7 @@ fn signed_record(
         vec![Section::new(section, body)],
         Stamps::new(),
     );
-    file.append_stage_claim_with(stamp_key, principal)?;
+    file.append_stage_stamp_with(stamp_key, principal);
     file.serialize()
 }
 
@@ -299,8 +325,9 @@ pub fn delegate(
     config: &TestConfig,
     name: &str,
     terms: &DelegationTerms,
-    principal: &crate::composite::CompositeKeypair,
+    principal: &KeySource,
 ) -> Result<PathBuf> {
+    let principal = &StageKeypair::derive(principal.passphrase());
     validate_name(name)?;
     terms.validate()?;
     refuse_public_principal(principal)?;
@@ -331,14 +358,11 @@ pub fn delegate(
 ///
 /// Returns an error if there is no such delegation, `principal` is not the
 /// key that signed it, or it is already revoked.
-pub fn revoke(
-    config: &TestConfig,
-    name: &str,
-    principal: &crate::composite::CompositeKeypair,
-) -> Result<PathBuf> {
+pub fn revoke(config: &TestConfig, name: &str, principal: &KeySource) -> Result<PathBuf> {
+    let principal = &StageKeypair::derive(principal.passphrase());
     validate_name(name)?;
     let delegation = read_one(config, name)?;
-    if delegation.principal_key != hex::encode(principal.public_key()) {
+    if delegation.principal_key != principal.pubkey_hex() {
         return Err(EinmoError::Config(format!(
             "the delegation {name:?} was signed by another key: only its principal revokes it"
         )));
@@ -364,8 +388,8 @@ pub fn revoke(
     Ok(path)
 }
 
-fn refuse_public_principal(principal: &crate::composite::CompositeKeypair) -> Result<()> {
-    if crate::signature::is_computer_key(&hex::encode(principal.public_key())) {
+fn refuse_public_principal(principal: &StageKeypair) -> Result<()> {
+    if crate::signature::is_computer_key(&principal.pubkey_hex()) {
         return Err(EinmoError::Config(
             "a delegation is signed by a person's key: the empty passphrase gives the \
              computer key, which answers for nobody"
@@ -376,8 +400,8 @@ fn refuse_public_principal(principal: &crate::composite::CompositeKeypair) -> Re
 }
 
 /// Read a signed record: verified bytes, the expected name, exactly one
-/// body section, and exactly one stamp — a claim stamp of `stamp_key`.
-/// Returns the body and the signer's key.
+/// body section, and exactly one stamp, named `stamp_key`. Returns the
+/// body and the signer's key.
 fn read_record(
     path: &Path,
     test: &str,
@@ -402,12 +426,10 @@ fn read_record(
     let [stamp] = file.stamps().entries() else {
         return Err(refuse("carries more than one stamp".to_string()));
     };
-    // A claim stamp signs its own name. A version-1 stamp does not, and
-    // one made for something else could be renamed to this.
-    if stamp.key() != stamp_key || stamp.suite() == crate::SignatureSuite::Ed25519Argon2idV1 {
-        return Err(refuse(format!(
-            "is not signed by a `{stamp_key}` stamp that signs its own name"
-        )));
+    // The one stamp signs everything before it: the name checked above
+    // and the section just read.
+    if stamp.key() != stamp_key || !stamp.signs_content() {
+        return Err(refuse(format!("is not signed by a `{stamp_key}` stamp")));
     }
     Ok((only.body().to_string(), stamp.pubkey_hex().to_string()))
 }
@@ -565,7 +587,6 @@ impl Delegations {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::composite::CompositeKeypair;
     use crate::einmo_suite::ValidationLevel;
 
     fn terms(agent_key: &str) -> DelegationTerms {
@@ -582,13 +603,13 @@ mod tests {
     }
 
     fn agent_key() -> String {
-        crate::signature::StageKeypair::derive("an agent's own key").pubkey_hex()
+        StageKeypair::derive("an agent's own key").pubkey_hex()
     }
 
     /// A suite directory whose configured reviewer is `principal`.
-    fn suite_for(principal: &CompositeKeypair) -> (tempfile::TempDir, TestConfig) {
+    fn suite_for(principal: &KeySource) -> (tempfile::TempDir, TestConfig) {
         let tmp = tempfile::tempdir().unwrap();
-        let prefix = &hex::encode(principal.public_key())[..40];
+        let prefix = &StageKeypair::derive(principal.passphrase()).pubkey_hex()[..40];
         std::fs::write(
             tmp.path().join("einmo.toml"),
             format!("[signing]\nreviewer_key_prefix = \"{prefix}\"\n"),
@@ -601,8 +622,24 @@ mod tests {
     const INSIDE: &str = "2026-06-01T00:00:00.000000000Z";
 
     #[test]
+    fn a_time_is_accepted_as_a_person_writes_it() {
+        assert_eq!(normalize_time("2026-06-01").unwrap(), INSIDE);
+        assert_eq!(normalize_time("2026-06-01T00:00:00Z").unwrap(), INSIDE);
+        assert_eq!(normalize_time(INSIDE).unwrap(), INSIDE);
+        for bad in [
+            "",
+            "tomorrow",
+            "2026-6-1",
+            "2026-06-01T00:00:00",
+            "2026-06-01 00:00:00Z",
+        ] {
+            assert!(normalize_time(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_delegation_covers_what_its_terms_say_and_nothing_else() {
-        let principal = CompositeKeypair::derive("the maintainer's passphrase");
+        let principal = KeySource::from_passphrase("the maintainer's passphrase");
         let (_tmp, config) = suite_for(&principal);
         let agent = agent_key();
         delegate(&config, "ci", &terms(&agent), &principal).unwrap();
@@ -656,7 +693,7 @@ mod tests {
 
     #[test]
     fn terms_that_break_a_rule_are_refused_at_signing() {
-        let principal = CompositeKeypair::derive("the maintainer's passphrase");
+        let principal = KeySource::from_passphrase("the maintainer's passphrase");
         let (_tmp, config) = suite_for(&principal);
         let good = terms(&agent_key());
         let refused = |change: &dyn Fn(&mut DelegationTerms), word: &str| {
@@ -678,7 +715,7 @@ mod tests {
             "not a promotion",
         );
         refused(
-            &|t| t.agent_key = crate::signature::StageKeypair::derive("").pubkey_hex(),
+            &|t| t.agent_key = StageKeypair::derive("").pubkey_hex(),
             "computer key",
         );
         refused(&|t| t.agent_key = "ABCD".to_string(), "agent_key");
@@ -686,7 +723,7 @@ mod tests {
         refused(&|t| t.valid_until = "next year".to_string(), "valid_until");
         refused(&|t| t.valid_until = t.valid_from.clone(), "not after");
         // Nor is one signed by the key anyone can derive, or oddly named.
-        let nobody = CompositeKeypair::derive("");
+        let nobody = KeySource::from_passphrase("");
         assert!(delegate(&config, "x", &good, &nobody).is_err());
         assert!(delegate(&config, "../x", &good, &principal).is_err());
         assert!(!config.work_dir().join(AGENTS_DIR).join("x.einmo").exists());
@@ -694,11 +731,11 @@ mod tests {
 
     #[test]
     fn a_delegation_counts_only_if_the_configured_reviewer_signed_it_unaltered() {
-        let principal = CompositeKeypair::derive("the maintainer's passphrase");
+        let principal = KeySource::from_passphrase("the maintainer's passphrase");
         let (_tmp, config) = suite_for(&principal);
         let agent = agent_key();
         // Signed by somebody else.
-        let stranger = CompositeKeypair::derive("somebody else entirely");
+        let stranger = KeySource::from_passphrase("somebody else entirely");
         delegate(&config, "stranger", &terms(&agent), &stranger).unwrap();
         let loaded = Delegations::load(&config).unwrap();
         assert!(loaded.valid().is_empty());
@@ -744,14 +781,14 @@ mod tests {
 
     #[test]
     fn revoking_leaves_earlier_stamps_covered_and_refuses_later_ones() {
-        let principal = CompositeKeypair::derive("the maintainer's passphrase");
+        let principal = KeySource::from_passphrase("the maintainer's passphrase");
         let (_tmp, config) = suite_for(&principal);
         let agent = agent_key();
         let mut long = terms(&agent);
         long.valid_until = "2999-01-01T00:00:00.000000000Z".to_string();
         delegate(&config, "ci", &long, &principal).unwrap();
         // Only the principal revokes.
-        let stranger = CompositeKeypair::derive("somebody else entirely");
+        let stranger = KeySource::from_passphrase("somebody else entirely");
         assert!(revoke(&config, "ci", &stranger).is_err());
         assert!(revoke(&config, "none", &principal).is_err());
         revoke(&config, "ci", &principal).unwrap();

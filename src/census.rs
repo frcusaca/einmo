@@ -51,6 +51,10 @@ pub enum SignerClass {
     /// A key listed as allowed to vouch at the checked stage
     /// ([`TestConfig::with_required_checker_keys`]).
     Checker,
+    /// (`EIMP-12` prototype.) A key a delegation signed by the suite's
+    /// reviewer names as an agent's. Says who answers for the key, not
+    /// which program holds it.
+    Agent,
     /// Any other key. Not evidence of a human.
     Unknown,
 }
@@ -63,6 +67,7 @@ impl SignerClass {
             SignerClass::Anonymous => "anonymous",
             SignerClass::Reviewer => "reviewer",
             SignerClass::Checker => "checker",
+            SignerClass::Agent => "agent",
             SignerClass::Unknown => "unknown",
         }
     }
@@ -80,6 +85,8 @@ pub struct SignerClassifier {
     public: Vec<String>,
     reviewer_prefix: Option<String>,
     checker_prefixes: Vec<String>,
+    /// Keys the suite's delegations name as agents'.
+    agents: Vec<String>,
 }
 
 impl SignerClassifier {
@@ -109,6 +116,17 @@ impl SignerClassifier {
             public.push(crate::signature::composite_pubkey_hex(passphrase));
         }
         SignerClassifier {
+            // A suite whose delegations cannot be listed has none that
+            // count; the gates report the directory separately.
+            agents: crate::delegation::Delegations::load(config)
+                .map(|delegations| {
+                    delegations
+                        .valid()
+                        .iter()
+                        .map(|delegation| delegation.terms().agent_key.clone())
+                        .collect()
+                })
+                .unwrap_or_default(),
             public,
             reviewer_prefix: config
                 .reviewer_key_prefix()
@@ -144,6 +162,11 @@ impl SignerClassifier {
     pub fn classify(&self, pubkey_hex: &str) -> SignerClass {
         if self.public.iter().any(|known| known == pubkey_hex) {
             return SignerClass::Anonymous;
+        }
+        // An agent's key is an agent's whatever else it matches: it is
+        // never read as a person's.
+        if self.agents.iter().any(|agent| agent == pubkey_hex) {
+            return SignerClass::Agent;
         }
         match &self.reviewer_prefix {
             Some(prefix) if pubkey_hex.starts_with(prefix.as_str()) => SignerClass::Reviewer,

@@ -504,6 +504,20 @@ impl EinmoFile {
         keypair.pubkey_hex()
     }
 
+    /// (`EIMP-12` prototype.) Append a statement record for `stage`
+    /// (`checked`, not `stage:checked`), signed by `keypair`. The caller
+    /// appends that key's stage stamp next, which covers the record.
+    pub(crate) fn append_statement_with(
+        &mut self,
+        stage: &str,
+        text: &str,
+        keypair: &StageKeypair,
+    ) -> Result<()> {
+        let prefix = self.stamps.prefix_for_next_stamp(&self.signed_prefix());
+        keypair
+            .with_signing_key(|signing| self.stamps.append_statement(stage, text, signing, &prefix))
+    }
+
     /// (`EIMP-91` prototype.) Append a claim stamp for `stage_key` under
     /// the composite suite. It covers every byte now in the file, the
     /// existing stamps included.

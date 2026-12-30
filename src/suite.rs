@@ -42,6 +42,17 @@ pub struct EinmoSuite<S: EinmoStorage> {
     ids: Vec<EinmoId>,
 }
 
+/// (`EIMP-12` prototype.) What a promotion is held to beyond its
+/// selection of cases.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PromotionTerms<'a> {
+    /// For each case a person was shown, the SHA-256 of its source as
+    /// shown (see [`EinmoSuite::promote_listed`]).
+    pub listed: Option<&'a BTreeMap<EinmoId, [u8; 32]>>,
+    /// The signer's review claim over the cases promoted.
+    pub claim: Option<&'a crate::claim::ReviewClaim>,
+}
+
 impl<S: EinmoStorage> EinmoSuite<S> {
     /// Scan `storage`: union every id found at `Input` and every `Stage`
     /// (a stage's nested flagged sink is never asked — flagging is
@@ -210,6 +221,34 @@ impl<S: EinmoStorage> EinmoSuite<S> {
         ids: Option<&[EinmoId]>,
         listed: Option<&BTreeMap<EinmoId, [u8; 32]>>,
     ) -> Result<PromotionReport> {
+        let terms = PromotionTerms {
+            listed,
+            claim: None,
+        };
+        self.promote_claimed(from, to, key, filter, ids, terms)
+    }
+
+    /// (`EIMP-12` prototype.) [`promote_listed`](Self::promote_listed)
+    /// with the signer's review `claim`: each promoted artifact carries its
+    /// own part of it, signed. The claim must have an entry for every case
+    /// promoted and for no other, and that is settled before anything is
+    /// signed.
+    ///
+    /// # Errors
+    ///
+    /// As [`promote_listed`](Self::promote_listed); and
+    /// [`EinmoError::Config`] if the claim does not cover exactly the
+    /// cases promoted.
+    pub fn promote_claimed(
+        &self,
+        from: Stage,
+        to: Stage,
+        key: &KeySource,
+        filter: Option<&str>,
+        ids: Option<&[EinmoId]>,
+        terms: PromotionTerms<'_>,
+    ) -> Result<PromotionReport> {
+        let PromotionTerms { listed, claim } = terms;
         if !crate::transitions::is_legal_transition(from, to) {
             return Err(EinmoError::IllegalTransition {
                 from: from.to_string(),
@@ -249,6 +288,7 @@ impl<S: EinmoStorage> EinmoSuite<S> {
 
         // Look at every source before signing any: a batch that stops at a
         // bad artifact must not leave the earlier cases already signed.
+        let mut promoting: Vec<String> = Vec::new();
         for case in self.select(filter, ids) {
             // Presence by raw bytes: `promotable_source` does the verifying,
             // and names the case when it fails.
@@ -267,7 +307,11 @@ impl<S: EinmoStorage> EinmoSuite<S> {
                     )));
                 }
                 case.promotable_source(from)?;
+                promoting.push(case.id().as_str().to_string());
             }
+        }
+        if let Some(claim) = claim {
+            claim.check_covers(promoting.iter().map(String::as_str))?;
         }
 
         for case in self.select(filter, ids) {
@@ -281,7 +325,9 @@ impl<S: EinmoStorage> EinmoSuite<S> {
                     case.id()
                 )));
             }
-            let outcome = case.promote_expecting(from, to, &keypair, expected)?;
+            let statement = claim.and_then(|claim| claim.statement_for(case.id().as_str()));
+            let outcome =
+                case.promote_claiming(from, to, &keypair, expected, statement.as_deref())?;
 
             let non_human = match outcome {
                 PromoteOutcome::Promoted { non_human, .. } => non_human,

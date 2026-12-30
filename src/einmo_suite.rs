@@ -343,6 +343,14 @@ pub enum Problem {
         stamp: String,
         pubkey: String,
     },
+    /// (`EIMP-12` prototype.) A stamp whose signer is not who the suite's
+    /// rules on agents and identified signers allow at that stage.
+    AgentIdentity {
+        stage: Stage,
+        path: PathBuf,
+        pubkey: String,
+        fault: AgentFault,
+    },
     /// An artifact sits at one case's path but its signed `test:` names
     /// another: a signed artifact was copied or moved over this case. Every
     /// signature on it is genuine — for the other case.
@@ -452,6 +460,7 @@ impl Problem {
             Problem::KeyDerivedFromEmptyPassphrase { .. } => "key-derived-from-empty-passphrase",
             Problem::PubliclyKnownKeyAttested { .. } => "publicly-known-key-attested",
             Problem::MissingIdentifiedChecker { .. } => "missing-identified-checker",
+            Problem::AgentIdentity { fault, .. } => fault.label(),
             Problem::SectionSealMissing { .. } => "section-seal-missing",
             Problem::SectionSealInvalid { .. } => "section-seal-invalid",
             Problem::SectionSealAlgorithmUnknown { .. } => "section-seal-algorithm-unknown",
@@ -496,6 +505,7 @@ impl Problem {
             | Problem::UnsignedTextInStage { stage, .. }
             | Problem::MissingStageStamp { stage, .. }
             | Problem::BelowMinimumSuite { stage, .. }
+            | Problem::AgentIdentity { stage, .. }
             | Problem::SignedForAnotherSuite { stage, .. } => match stage {
                 Stage::Verified => ValidationLevel::Verified,
                 Stage::Checked => ValidationLevel::Checked,
@@ -541,6 +551,7 @@ impl Problem {
             | Problem::PubliclyKnownKeyAttested { path, .. }
             | Problem::MissingIdentifiedChecker { path, .. }
             | Problem::ReviewerKeyBelowVerified { path, .. }
+            | Problem::AgentIdentity { path, .. }
             | Problem::FiledUnderAnotherName { path, .. }
             | Problem::SignedForAnotherSuite { path, .. }
             | Problem::UnsignedTextInStage { path, .. }
@@ -601,6 +612,7 @@ impl Problem {
                 "this is another case's artifact: restore this case's own from version control, \
                  or delete it and regenerate and review the case"
             }
+            Problem::AgentIdentity { fault, .. } => fault.remedy(),
             Problem::ReviewerKeyBelowVerified { .. } => {
                 "treat the reviewer's key as exposed to re-labelling for this content: retract \
                  the artifact from checked, re-promote it with a different key, and have the \
@@ -835,6 +847,17 @@ impl std::fmt::Display for Problem {
                 path.display(),
                 &pubkey[..pubkey.len().min(16)]
             ),
+            Problem::AgentIdentity {
+                stage,
+                path,
+                pubkey,
+                fault,
+            } => write!(
+                f,
+                "{}: stage:{stage} is signed by {}…, {fault}",
+                path.display(),
+                &pubkey[..pubkey.len().min(16)]
+            ),
             Problem::MissingIdentifiedChecker { path, found } => write!(
                 f,
                 "{}: no configured checker vouched for it — stage:checked is signed by [{}]",
@@ -894,6 +917,146 @@ struct AttestationPolicyResult {
 
 /// The gate problem for a configured key prefix too weak to name a key, if
 /// it is one ([`crate::config::key_prefix_weakness`]).
+/// (`EIMP-12` prototype.) What is wrong with who signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentFault {
+    /// An agent's key at the verified stage: attesting is a person's.
+    AgentAtVerified,
+    /// The agent's stamp comes with no claim of its own.
+    MissingClaim,
+    /// The agent's statement is not a claim in the form einmo writes.
+    MalformedClaim(String),
+    /// A delegation names the key, and does not allow a promotion to
+    /// checked.
+    TransitionNotAllowed(String),
+    /// The claim's signed time is outside the delegation's window.
+    OutsideWindow(String),
+    /// The claim's signed time is at or after the delegation's revocation.
+    Revoked(String),
+    /// A key anyone can sign with.
+    Anonymous,
+    /// A key that is no agent's, checker's, or reviewer's.
+    Unidentified,
+    /// A file in `einmo.agents/` that does not count as a delegation.
+    DelegationRefused(String),
+}
+
+impl AgentFault {
+    fn label(&self) -> &'static str {
+        match self {
+            AgentFault::AgentAtVerified => "agent-key-at-verified",
+            AgentFault::MissingClaim => "agent-stamp-without-claim",
+            AgentFault::MalformedClaim(_) => "agent-claim-malformed",
+            AgentFault::TransitionNotAllowed(_) => "agent-transition-not-delegated",
+            AgentFault::OutsideWindow(_) => "agent-outside-delegation-window",
+            AgentFault::Revoked(_) => "agent-delegation-revoked",
+            AgentFault::Anonymous => "anonymous-signer",
+            AgentFault::Unidentified => "unidentified-signer",
+            AgentFault::DelegationRefused(_) => "delegation-refused",
+        }
+    }
+
+    fn remedy(&self) -> &'static str {
+        match self {
+            AgentFault::AgentAtVerified => {
+                "retract it from verified; a person attests with their own key: \
+                 `einmo promote checked to verified <suite> --interactive`"
+            }
+            AgentFault::MissingClaim | AgentFault::MalformedClaim(_) => {
+                "the agent promotes again with its claim: \
+                 `einmo promote output to checked <suite> --claim <file>`"
+            }
+            AgentFault::TransitionNotAllowed(_)
+            | AgentFault::OutsideWindow(_)
+            | AgentFault::Revoked(_) => {
+                "the principal signs a delegation that covers this work \
+                 (`einmo delegate`), and the agent promotes again under it; or a listed \
+                 checker or the reviewer signs instead"
+            }
+            AgentFault::Anonymous | AgentFault::Unidentified => {
+                "an agent with a delegation, a listed checker, or the reviewer promotes it \
+                 with their own key; `[agents] require_identified` is what asks for this"
+            }
+            AgentFault::DelegationRefused(_) => {
+                "remove the file from einmo.agents/, or have the configured reviewer sign \
+                 the delegation again (`einmo delegate`)"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for AgentFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AgentFault::AgentAtVerified => write!(
+                f,
+                "a key delegated to an agent: an agent does not attest at verified"
+            ),
+            AgentFault::MissingClaim => {
+                write!(
+                    f,
+                    "an agent's key, and the artifact carries no claim signed by it"
+                )
+            }
+            AgentFault::MalformedClaim(why) => {
+                write!(
+                    f,
+                    "an agent's key, and its statement is not a review claim ({why})"
+                )
+            }
+            AgentFault::TransitionNotAllowed(name) => write!(
+                f,
+                "an agent's key, and its delegation {name:?} does not allow output>checked"
+            ),
+            AgentFault::OutsideWindow(name) => write!(
+                f,
+                "an agent's key, and its claim is dated outside the window of its \
+                 delegation {name:?}"
+            ),
+            AgentFault::Revoked(name) => write!(
+                f,
+                "an agent's key, and its claim is dated after its delegation {name:?} was \
+                 revoked"
+            ),
+            AgentFault::Anonymous => write!(f, "a key anyone can sign with"),
+            AgentFault::Unidentified => write!(
+                f,
+                "which is not a delegated agent's key, a listed checker's, or the reviewer's"
+            ),
+            AgentFault::DelegationRefused(why) => write!(f, "not a delegation that counts: {why}"),
+        }
+    }
+}
+
+/// What, if anything, is wrong with an agent's `stage:checked` stamp.
+///
+/// The time compared with the delegation's window is the one in the
+/// agent's **claim**, which the agent signed. The stage stamp's own time is
+/// not used: a version-1 stage stamp does not sign it.
+fn agent_stamp_fault(
+    delegations: &crate::delegation::Delegations,
+    stamps: &crate::signature::Stamps,
+    pubkey: &str,
+) -> Option<AgentFault> {
+    use crate::delegation::Coverage;
+    let Some(record) = stamps.statement_from(Stage::Checked.dir_name(), pubkey) else {
+        return Some(AgentFault::MissingClaim);
+    };
+    if let Err(error) =
+        crate::claim::ArtifactClaim::from_statement(record.statement().unwrap_or_default())
+    {
+        return Some(AgentFault::MalformedClaim(error.to_string()));
+    }
+    match delegations.coverage(pubkey, Stage::Output, Stage::Checked, record.timestamp()) {
+        Coverage::Covered(_) => None,
+        Coverage::TransitionNotAllowed(name) => Some(AgentFault::TransitionNotAllowed(name)),
+        Coverage::OutsideWindow(name) => Some(AgentFault::OutsideWindow(name)),
+        Coverage::Revoked(name) => Some(AgentFault::Revoked(name)),
+        // (`names_agent` held, so a delegation exists.)
+        Coverage::NotDelegated => Some(AgentFault::Unidentified),
+    }
+}
+
 fn weak_prefix(level: ValidationLevel, setting: &'static str, prefix: &str) -> Option<Problem> {
     crate::config::key_prefix_weakness(prefix).map(|why| Problem::WeakKeyPrefix {
         level,
@@ -1239,9 +1402,11 @@ impl EinmoTestRunner {
         if level == ValidationLevel::Checked {
             add!(self.reviewer_key_below_verified_problems()?);
             add!(self.checker_problems()?);
+            add!(self.agent_problems(Stage::Checked)?);
         }
         if level == ValidationLevel::Verified {
             add!(self.attestation_problems()?);
+            add!(self.agent_problems(Stage::Verified)?);
             // Opt-in: the stage as a whole, under a post-quantum signature.
             add!(self.section_seal_problems()?);
         }
@@ -1547,6 +1712,80 @@ impl EinmoTestRunner {
                         path: rel.clone(),
                         stamp: stamp.key().to_string(),
                         pubkey: stamp.pubkey_hex().to_string(),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// (`EIMP-12` prototype.) Who signed at `stage`, judged against the
+    /// suite's delegations.
+    ///
+    /// Always: a key a delegation names as an agent's is never a person's,
+    /// so its stamp at verified is a problem. With
+    /// [`TestConfig::requires_identified_signers`]: every stamp at checked
+    /// is an agent's covered by its delegation and accompanied by its
+    /// claim, or a listed checker's, or the reviewer's; and every stamp at
+    /// verified is the reviewer's.
+    fn agent_problems(&self, stage: Stage) -> Result<Vec<Problem>> {
+        let delegations = crate::delegation::Delegations::load(&self.config)?;
+        let required = self.config.requires_identified_signers();
+        if !required && delegations.valid().is_empty() {
+            return Ok(Vec::new());
+        }
+        let classifier = crate::census::SignerClassifier::new(&self.config);
+        let dir = self.config.stage_dir(stage);
+        let (present, _) =
+            crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
+        let mut out = Vec::new();
+        // A file in `einmo.agents/` that does not count is not silently
+        // nothing: somebody meant it to delegate.
+        if required && stage == Stage::Checked {
+            for refused in delegations.refused() {
+                out.push(Problem::AgentIdentity {
+                    stage,
+                    path: PathBuf::from(crate::delegation::AGENTS_DIR),
+                    pubkey: String::new(),
+                    fault: AgentFault::DelegationRefused(refused.clone()),
+                });
+            }
+        }
+        for rel in present {
+            let Ok(file) = EinmoFile::from_file(&dir.join(&rel)) else {
+                continue; // reported by the stage-pair check
+            };
+            let stamps = file.stamps();
+            for stamp in stamps.entries() {
+                if stamp.key() != stage.stamp_key() {
+                    continue;
+                }
+                let pubkey = stamp.pubkey_hex();
+                use crate::census::SignerClass;
+                let named = delegations.names_agent(pubkey);
+                let class = classifier.classify(pubkey);
+                let fault = if named && stage == Stage::Verified {
+                    Some(AgentFault::AgentAtVerified)
+                } else if !required {
+                    None
+                } else if class == SignerClass::Anonymous {
+                    // Delegated or not: a key whose passphrase is in the
+                    // repository is everybody's.
+                    Some(AgentFault::Anonymous)
+                } else if named {
+                    agent_stamp_fault(&delegations, stamps, pubkey)
+                } else {
+                    match (class, stage) {
+                        (SignerClass::Reviewer, _) | (SignerClass::Checker, Stage::Checked) => None,
+                        _ => Some(AgentFault::Unidentified),
+                    }
+                };
+                if let Some(fault) = fault {
+                    out.push(Problem::AgentIdentity {
+                        stage,
+                        path: rel.clone(),
+                        pubkey: pubkey.to_string(),
+                        fault,
                     });
                 }
             }

@@ -363,6 +363,23 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         key: &StageKeypair,
         expected_source: Option<&[u8; 32]>,
     ) -> Result<PromoteOutcome> {
+        self.promote_claiming(from, to, key, expected_source, None)
+    }
+
+    /// (`EIMP-12` prototype.) [`promote_expecting`](Self::promote_expecting),
+    /// with the signer's `statement` about this case: it is written into
+    /// the artifact as a statement record under the same key, immediately
+    /// before that key's stage stamp, which covers it. Where the key has
+    /// already signed this content at `to`, nothing is written and the
+    /// statement it made then stands.
+    pub(crate) fn promote_claiming(
+        &self,
+        from: Stage,
+        to: Stage,
+        key: &StageKeypair,
+        expected_source: Option<&[u8; 32]>,
+        statement: Option<&str>,
+    ) -> Result<PromoteOutcome> {
         if !crate::transitions::is_legal_transition(from, to) {
             return Err(EinmoError::IllegalTransition {
                 from: from.to_string(),
@@ -403,6 +420,9 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
             // Content matches, new signer: append onto the EXISTING
             // file, preserving every prior stamp.
             let mut appended = existing;
+            if let Some(statement) = statement {
+                appended.append_statement_with(to.dir_name(), statement, key)?;
+            }
             appended.append_stage_stamp_with(to.stamp_key(), key);
             let bytes = appended.serialize()?;
             self.storage
@@ -420,6 +440,9 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         // The advisory block is unsigned and belongs to a flagged sink; it
         // is never carried into a stage under a new signature.
         file.clear_advisory();
+        if let Some(statement) = statement {
+            file.append_statement_with(to.dir_name(), statement, key)?;
+        }
         file.append_stage_stamp_with(to.stamp_key(), key);
         let bytes = file.serialize()?;
         self.storage

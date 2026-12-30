@@ -1,0 +1,226 @@
+# EIMP-12 workfile — the prototype branch
+
+`EIMP-12` (`docs/eimp/EIMP-12.md`) is a `Draft`. On 2026-12-29 the
+maintainer asked for it to be prototyped on a branch, with `jia` and the
+`Draft` status left as they are, to review the code before anything merges.
+This file lists what the branch holds and every choice made to get there, so
+each can be accepted or changed. Nothing here is accepted.
+
+- Branch: `eimp-12-agent-identity-prototype`
+- Based on: `eimp-91-stamp-format-prototype` (the `EIMP-91` prototype, also
+  unaccepted), because `EIMP-12` §S.1 names `EIMP-91` as a dependency. What
+  this branch actually uses from it is listed under choice 12.
+- Serves the third part of the goal in `AGENTS.md` §"The Goal": a
+  cryptographically identified, answerable agent and a human reviewer.
+
+## What it does, in one run
+
+```sh
+# The agent's harness prints the agent's public key (signs nothing).
+echo "$AGENT_PASSPHRASE" | einmo agent-key
+
+# The reviewer answers for that key: what it may do, and until when.
+einmo delegate <suite> --name ci --agent-key <64 hex> \
+    --label "coding agent, CI runner" --may 'output>checked' \
+    --valid-from 2027-01-05 --valid-until 2027-04-05 --interactive
+einmo delegations <suite>          # which count, which do not and why
+
+# The agent promotes with its claim, one entry per case.
+einmo promote output to checked <suite> --claim claim.toml
+
+# The reviewer reads the claim beside the result, then attests or flags.
+einmo show <suite>/checked/<case>.einmo
+einmo promote checked to verified <suite> --interactive
+einmo flag <suite> checked <case> --reason "which section covers this?"
+
+# The reviewer stops answering for the key, from now.
+einmo undelegate <suite> --name ci --interactive
+```
+
+`einmo.toml`, to make the gates ask:
+
+```toml
+[signing]
+reviewer_key_prefix = "<the reviewer's key>"   # who may delegate
+
+[agents]
+require_identified = true
+```
+
+A claim file:
+
+```toml
+specification = "docs/spec.md"
+not_checked = "nothing: every statement below was checked against the reference"
+unsure = "whether §division means integer division"     # optional
+
+[[case]]
+id = "nested_expressions++divisionByZero.js"
+verdict = "correct"                  # or "correct-with-note"
+basis = "spec"                       # spec | prior-verified | reasoning | other
+reference = "docs/spec.md#division"  # optional
+statement = "Division by zero raises; the recorded error text matches §division."
+```
+
+## What is on the branch
+
+| What | Where | Tests |
+|---|---|---|
+| Statement record: a line in the stamp chain, `statement:<stage>`, carrying text signed by its author together with the record's name, time, producer, key, and a digest of everything before it | `src/signature.rs` (`StampRole::Statement`, `statement_message`, `append_statement`) | 2 unit tests |
+| Delegation: terms, signing, reading, windows, revocation, coverage | `src/delegation.rs` | 5 unit tests |
+| Review claim: reading, rules of form, coverage of the promoted cases, file references | `src/claim.rs` | 5 unit tests |
+| Promotion with a claim | `src/case.rs` (`promote_claiming`), `src/suite.rs` (`promote_claimed`, `PromotionTerms`) | through the end-to-end tests |
+| `[agents] require_identified`; a nearer `einmo.toml` cannot switch it off | `src/config.rs` | through the end-to-end tests |
+| Gate rules and their messages | `src/einmo_suite.rs` (`agent_problems`, `AgentFault`) | through the end-to-end tests |
+| Signer class `agent` in `einmo census` | `src/census.rs` | through the end-to-end tests |
+| Commands `delegate`, `undelegate`, `delegations`, `agent-key`; `promote --claim`; the claim in `einmo show` | `src/cli.rs` | 4 end-to-end tests in `tests/cli.rs` |
+
+State at the last commit: 766 tests pass (`cargo nextest run --workspace`);
+`cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and rustdoc
+with `-D warnings` are clean. Also run by hand with the built binary in a
+scratch suite: the flow above, and a delegation whose end date was edited in
+the file (the gate refuses it and names the file).
+
+## What the gates do
+
+Always, where the suite has a delegation that counts:
+
+- a key named as an agent's cannot promote to verified (refused before
+  signing), and a `stage:verified` stamp from one fails the verified gate;
+- an agent's key cannot promote outside its delegation — a promotion it does
+  not list, a time outside its window, or after revocation.
+
+With `[agents] require_identified = true`:
+
+- every `stage:checked` stamp is from an agent covered by its delegation and
+  accompanied by its claim, or a listed checker (`[signing]
+  checker_key_prefixes`), or the reviewer — and the promotion is refused
+  before signing otherwise;
+- every `stage:verified` stamp is the reviewer's;
+- a key whose passphrase is written in `einmo.toml` is anyone's, delegated
+  or not;
+- a file in `einmo.agents/` that does not count is reported, not ignored.
+
+Without the setting and without delegations, nothing changes: the committed
+fixtures verify as before.
+
+## Choices made, each the maintainer's to change
+
+`EIMP-12` §S.8 lists what the maintainer decides. Each choice below says
+which of those it answers.
+
+1. **A delegation is an einmo envelope** (`EIMP-12` §S.4 recommended this):
+   `einmo.agents/<name>.einmo` in the suite directory, one body section
+   `DELEGATION` holding the terms as TOML, one stamp `stage:delegation`. No
+   new signature format. The reader requires exactly one section and exactly
+   one stamp, and that the signed `test:` line is `einmo.agents/<name>`, so
+   a delegation copied under another name does not count.
+2. **The principal is the suite's configured reviewer** (`[signing]
+   reviewer_key_prefix`), signing with the same Ed25519 key they attest
+   with. With no reviewer configured nobody may delegate. `EIMP-81` §S.5's
+   authorization policy would replace this rule.
+3. **The delegation names the agent's Ed25519 key only.** §S.4's sketch has
+   `agent_key = { suite, public }`. An agent's post-quantum stamp is under a
+   different key and is read as unknown, so under `require_identified` an
+   agent cannot also use `--post-quantum`.
+4. **`may` entries are written `output>checked`.** `checked>verified` is
+   refused when the delegation is signed and when it is read.
+5. **The window is half-open**, from `valid_from` up to but not including
+   `valid_until`, compared as text in einmo's one timestamp form.
+6. **Which time is compared.** For work already signed, the gate compares
+   the time in the agent's *claim* record, which the agent signed. It does
+   not use the stage stamp's time: a version-1 stage stamp does not sign it
+   (ledger D31). As §S.4 says, this limits an honest agent; an agent that
+   keeps its key can write an old date.
+7. **Revocation** is a second envelope, `<name>.revoked.einmo`, signed by
+   the same principal, holding the agent key and the time. Work dated before
+   it stays covered. A revocation by anyone else is an error, not ignored.
+   Deleting the delegation file also ends it, for earlier work too.
+8. **A delegation is never replaced in place.** `einmo delegate` refuses a
+   name that exists: revoke, then delegate under another name.
+9. **The claim's vocabularies** are §S.5's: verdict `correct` or
+   `correct-with-note`; basis `spec`, `prior-verified`, `reasoning`,
+   `other`. An unknown field anywhere in the claim is an error.
+10. **The claim covers exactly the cases promoted.** A missing entry is
+    refused (§S.5); so is an entry for a case not in the promotion, on the
+    reasoning that it was written for another batch.
+11. **A file reference** is looked for under the repository root (the first
+    directory at or above the suite holding `.git`), or the suite directory
+    where there is no repository. `#fragment` is not checked; anything with
+    `://` is not a file and is not fetched; a path with `..` is refused.
+12. **Where the claim sits** (§S.8). §S.5 says "inside the signed body". The
+    body is what the earlier stamps signed, so adding to it would break
+    them. The prototype puts each artifact's part of the claim in a
+    *statement record* in the stamp chain, written immediately before the
+    agent's `stage:checked` stamp. The record is signed by the agent; the
+    agent's stage stamp and every later stamp cover it. This is a new kind
+    of line in `STAMPS` — a format change, and the main thing to decide.
+    An einmo without the prototype refuses a file that has one.
+13. **Each artifact carries only its own entry** plus the batch fields
+    (`specification`, `not_checked`, `unsure`), not the whole claim.
+14. **Binding the reviewer's response** (§S.6). No digest field was added to
+    the verified stamp: the reviewer's stamp signs every byte before it, the
+    statement record included, so changing the claim after attestation
+    breaks the reviewer's signature (tested). An attestation made over a
+    claim is told from one made over none by whether the record is there.
+15. **A flag from checked** keeps the artifact, claim included, and adds the
+    reason as today's advisory line — which is unsigned. §S.6 wants the
+    reviewer's reply signed and bound to the claim; that is not built.
+16. **A claim needs a key of one's own.** `--claim` with the computer key,
+    or a key whose passphrase is in `einmo.toml`, is refused. Any other key
+    may state a claim, delegated or not (§Open Questions, first item: a
+    person promoting by hand may make one too; nothing requires it).
+17. **`--claim` is for `output to checked` only.** `generated to output`
+    takes no claim and, without `require_identified`, needs no identified
+    key (§Open Questions, fourth item). An agent's key is still held to its
+    delegation's `may` there.
+18. **`Unknown` keys by default** (§S.8): allowed, as today. Only
+    `require_identified` refuses them.
+19. **The setting only tightens**: `require_identified = true` in any
+    `einmo.toml` from the repository root down cannot be undone by a nearer
+    file, as with the other restrictions on `jia`.
+
+What the branch takes from the `EIMP-91` prototype: `Stamp::signs_content`
+treats a claim stamp as signing content (see "Found on the way"). Delegations
+and statement records are signed with Ed25519 only. Moving the branch onto
+`jia` alone would mean re-applying `src/signature.rs`'s changes without the
+suite field; the rest does not depend on it.
+
+## Not built
+
+- The review page and `einmo-review-server` do not show the claim or the
+  agent's label. `einmo show` prints the claim; `einmo delegations` says
+  whose key it is.
+- The reviewer's signed reply to a claim (choice 15).
+- Limiting a delegation to particular suites or paths (§Open Questions).
+- Delegating to a post-quantum key (choice 3).
+- A record type for an agent's doubt about the specification itself; the
+  optional `unsure` field is the only place for it.
+- The README text on what an agent identity does and does not establish
+  (§S.8). The module documentation of `src/delegation.rs` states it; the
+  README on this branch is unchanged.
+
+## What an agent identity does not establish
+
+As `EIMP-12` §S.1: not which model produced the work, not that the claim is
+true, not that the key stayed with the agent. A delegation says a named
+person answers for a key. The window is the agent's own word about time.
+Anyone who can write to the repository can delete a delegation or add a
+file to `einmo.agents/`; only the reviewer can make one that counts.
+
+## Found on the way
+
+- On the `EIMP-91` prototype, after merging `jia`'s "a file no stage stamp
+  vouches for is unsigned" rule: a file whose only stage stamp is a
+  post-quantum claim stamp was read as unsigned, because the rule counted
+  only version-1 stage stamps. No test there builds such a file. Fixed here
+  (`Stamp::signs_content`, used in `src/verify.rs`) and to be carried to
+  that branch.
+
+## Last Updated
+
+**Date**: 2026-12-29
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Created: what the `EIMP-12` prototype branch holds, how to run
+it, the nineteen choices made, what is not built, and a defect found in the
+`EIMP-91` prototype.

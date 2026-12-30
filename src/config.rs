@@ -224,6 +224,10 @@ pub struct TestConfig {
     /// The oldest suite a stage's attestation may be under. See
     /// [`TestConfig::with_minimum_suite`].
     minimum_suite: Option<crate::SignatureSuite>,
+    /// Whether every stamp at checked and verified must be from an
+    /// identified signer. See
+    /// [`TestConfig::with_identified_signers_required`].
+    require_identified: bool,
     /// A second suite every promotion also stamps under. See
     /// [`TestConfig::with_also_stamp_suite`].
     also_stamp_suite: Option<crate::SignatureSuite>,
@@ -299,6 +303,7 @@ impl TestConfig {
             section_signer_prefix: toml.signing.section_signer_prefix.clone(),
             // Validated when the file was read; an unknown name never
             // reaches here.
+            require_identified: toml.require_identified.unwrap_or(false),
             minimum_suite: toml
                 .minimum_suite
                 .as_deref()
@@ -638,6 +643,25 @@ impl TestConfig {
     #[must_use]
     pub fn minimum_suite(&self) -> Option<crate::SignatureSuite> {
         self.minimum_suite
+    }
+
+    /// (`EIMP-12` prototype.) Require every `stage:checked` stamp to be
+    /// from an identified signer — an agent covered by a delegation, a
+    /// listed checker, or the reviewer — every agent's stamp to come with
+    /// its claim, and every `stage:verified` stamp to be the reviewer's
+    /// (`[agents] require_identified = true` in `einmo.toml`). Off by
+    /// default: the gates then ask this of nobody, as before.
+    #[must_use]
+    pub fn with_identified_signers_required(mut self, required: bool) -> Self {
+        self.require_identified = required;
+        self
+    }
+
+    /// Whether identified signers are required. See
+    /// [`with_identified_signers_required`](Self::with_identified_signers_required).
+    #[must_use]
+    pub fn requires_identified_signers(&self) -> bool {
+        self.require_identified
     }
 
     /// Whether a stamp under `suite` is acceptable evidence in this suite:
@@ -1186,6 +1210,8 @@ pub struct EinmoTomlConfig {
     /// `[crypto] minimum_suite`: identifier of the oldest suite a stage's
     /// attestation may be under (`EIMP-91` prototype).
     pub minimum_suite: Option<String>,
+    /// `[agents] require_identified` (`EIMP-12` prototype).
+    pub require_identified: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1405,6 +1431,11 @@ fn merge_toml_checked(
         .map(|suite| suite.identifier().to_string());
     EinmoTomlConfig {
         minimum_suite,
+        // A requirement: once set above, a nearer file does not lift it.
+        require_identified: match (crate_wide.require_identified, per_suite.require_identified) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (above, near) => near.or(above),
+        },
         signing: SigningConfig {
             reviewer_key_prefix: stricter_prefix(
                 "reviewer_key_prefix",
@@ -1546,7 +1577,8 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
     // A name einmo does not know is an error, never "not set": a misspelt
     // `reviewer_key_prefix`, or one written outside `[signing]`, would
     // otherwise remove the reviewer requirement and leave the gate green.
-    const SECTIONS: [(&str, &[&str]); 3] = [
+    const SECTIONS: [(&str, &[&str]); 4] = [
+        ("agents", &["require_identified"]),
         ("crypto", &["minimum_suite"]),
         (
             "signing",
@@ -1714,6 +1746,22 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                     .map_err(|e| EinmoError::Config(format!("[crypto] minimum_suite: {e}")))?;
                 config.minimum_suite = Some(name.to_string());
             }
+        }
+    }
+
+    if let Some(agents) = value.get("agents") {
+        let table = agents.as_table().ok_or_else(|| {
+            EinmoError::Config("`agents` must be a table: write `[agents]`".to_string())
+        })?;
+        if let Some(v) = table.get("require_identified") {
+            // Of the wrong type it is an error, never "not set": ignored,
+            // it would leave the gates asking nothing of who signed.
+            config.require_identified = Some(v.as_bool().ok_or_else(|| {
+                EinmoError::Config(format!(
+                    "[agents] require_identified must be true or false, found {}",
+                    v.type_str()
+                ))
+            })?);
         }
     }
 

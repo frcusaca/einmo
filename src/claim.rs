@@ -128,18 +128,6 @@ impl CaseClaim {
         }
         Ok(claim)
     }
-
-    fn write_into(&self, table: &mut toml::Table) {
-        let mut put = |key: &str, text: &str| {
-            table.insert(key.to_string(), toml::Value::String(text.to_string()));
-        };
-        put("verdict", &self.verdict);
-        put("basis", &self.basis);
-        if let Some(reference) = &self.reference {
-            put("reference", reference);
-        }
-        put("statement", &self.statement);
-    }
 }
 
 const BATCH_KEYS: [&str; 3] = ["specification", "not_checked", "unsure"];
@@ -282,17 +270,25 @@ impl ReviewClaim {
     #[must_use]
     pub fn statement_for(&self, id: &str) -> Option<String> {
         let case = self.cases.get(id)?;
-        let mut table = toml::Table::new();
-        let mut put = |key: &str, text: &str| {
-            table.insert(key.to_string(), toml::Value::String(text.to_string()));
-        };
-        put("specification", &self.specification);
-        put("not_checked", &self.not_checked);
-        if let Some(unsure) = &self.unsure {
-            put("unsure", unsure);
-        }
-        case.write_into(&mut table);
-        Some(table.to_string())
+        // Written in the order a reviewer reads it: the verdict and the
+        // statement first, then what they rest on, then what was left out.
+        let lines = [
+            ("verdict", Some(&case.verdict)),
+            ("statement", Some(&case.statement)),
+            ("basis", Some(&case.basis)),
+            ("reference", case.reference.as_ref()),
+            ("specification", Some(&self.specification)),
+            ("not_checked", Some(&self.not_checked)),
+            ("unsure", self.unsure.as_ref()),
+        ];
+        Some(
+            lines
+                .into_iter()
+                .filter_map(|(key, text)| {
+                    text.map(|text| format!("{key} = {}\n", toml::Value::String(text.clone())))
+                })
+                .collect(),
+        )
     }
 }
 

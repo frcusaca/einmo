@@ -94,7 +94,9 @@ pub use signature::{Stamp, StampRole, Stamps};
 pub use signature_suite::{SignatureSuite, SuiteStatus};
 pub use stage::{EinmoId, Stage};
 pub use storage::{ArtifactLocation, EinmoDirectory, EinmoStorage};
-pub use suite::{CorpusSignatureUpdate, DirectoryNode, EinmoSuite, PromotionEffect};
+pub use suite::{
+    CorpusSignatureUpdate, DirectoryNode, EinmoSuite, PromotionEffect, PromotionTerms,
+};
 pub use suite_lock::{SuiteLock, live_review_socket, suite_lock_path};
 pub use transitions::{
     FlagReport, NoteReport, PromotionReport, RestampReport, RetractReport, SignatureReport,

@@ -68,6 +68,25 @@ enum Command {
     /// nothing. The stamp format may still change, and an einmo without
     /// this prototype refuses a file that carries such a stamp.
     Restamp(RestampArgs),
+    /// PROTOTYPE (`EIMP-12`, a draft the maintainer has not accepted): as
+    /// the suite's reviewer, sign a delegation — a statement that an
+    /// agent's key may make the named promotions between two dates.
+    ///
+    /// Writes `einmo.agents/<name>.einmo` in the suite, to be committed. A
+    /// delegation counts only when signed by the key named in `[signing]
+    /// reviewer_key_prefix`; it never allows a promotion to verified. It
+    /// says who answers for the key, not which program holds it.
+    Delegate(DelegateArgs),
+    /// PROTOTYPE (`EIMP-12`): revoke a delegation you signed, from now.
+    /// What the agent signed before now stays covered.
+    Undelegate(UndelegateArgs),
+    /// PROTOTYPE (`EIMP-12`): list the suite's delegations — which count,
+    /// which do not and why. Read-only.
+    Delegations(CensusArgs),
+    /// PROTOTYPE (`EIMP-12`): print the public key a passphrase gives —
+    /// what an agent hands its principal to be named in a delegation.
+    /// Reads one passphrase line from standard input; signs nothing.
+    AgentKey,
     /// Move files from a stage into flagged/ (advisory line, no stamp).
     Flag(FlagArgs),
     /// Retract (demote) artifacts from a stage, cascading forward through
@@ -143,12 +162,70 @@ struct PromoteArgs {
     /// passphrase entry for both stamps.
     #[arg(long)]
     post_quantum: bool,
+    /// PROTOTYPE (`EIMP-12`, a draft): the signer's review claim, a TOML
+    /// file with an entry for every case promoted. Each artifact carries
+    /// its own part, signed with the promoting key. Only for
+    /// `output to checked`.
+    #[arg(long)]
+    claim: Option<PathBuf>,
     /// Override the directory-walk depth limit (tier 1).
     #[arg(long)]
     walk_depth_limit: Option<usize>,
     /// Emit machine-readable JSON.
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Args, Debug)]
+struct DelegateArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// A name for the delegation: letters, digits, `-`, `_`.
+    #[arg(long)]
+    name: String,
+    /// The agent's full public key (64 hex characters; `einmo census
+    /// <suite> --json` prints keys in full).
+    #[arg(long)]
+    agent_key: String,
+    /// What you say the agent is, in one line.
+    #[arg(long)]
+    label: String,
+    /// A promotion the agent may make, as `output>checked`. Repeatable.
+    #[arg(long, required = true)]
+    may: Vec<String>,
+    /// First moment covered (UTC): `2027-01-05` or `2027-01-05T12:00:00Z`.
+    #[arg(long)]
+    valid_from: String,
+    /// The moment from which nothing is covered (UTC).
+    #[arg(long)]
+    valid_until: String,
+    /// Explicit passphrase.
+    #[arg(long)]
+    passphrase: Option<String>,
+    /// Read one passphrase line from stdin.
+    #[arg(long)]
+    stdin_passphrase: bool,
+    /// Force the interactive prompt.
+    #[arg(long)]
+    interactive: bool,
+}
+
+#[derive(Args, Debug)]
+struct UndelegateArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The delegation's name.
+    #[arg(long)]
+    name: String,
+    /// Explicit passphrase.
+    #[arg(long)]
+    passphrase: Option<String>,
+    /// Read one passphrase line from stdin.
+    #[arg(long)]
+    stdin_passphrase: bool,
+    /// Force the interactive prompt.
+    #[arg(long)]
+    interactive: bool,
 }
 
 #[derive(Args, Debug)]
@@ -490,6 +567,22 @@ fn dispatch(command: Command) -> Result<ExitCode> {
     match command {
         Command::Promote(a) => cmd_promote(a),
         Command::Restamp(a) => cmd_restamp(a),
+        Command::Delegate(a) => cmd_delegate(a),
+        Command::Undelegate(a) => cmd_undelegate(a),
+        Command::Delegations(a) => cmd_delegations(a),
+        Command::AgentKey => {
+            let passphrase = read_stdin_line()?;
+            let key = crate::signature::StageKeypair::derive(&passphrase).pubkey_hex();
+            if crate::signature::is_computer_key(&key) {
+                return Err(EinmoError::Config(
+                    "the empty passphrase gives the computer key, which anyone can sign \
+                     with: it identifies no agent"
+                        .to_string(),
+                ));
+            }
+            println!("{key}");
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Flag(a) => cmd_flag(a),
         Command::Retract(a) => cmd_retract(a),
         Command::Compare(a) => cmd_compare(a),
@@ -769,6 +862,23 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     let files = resolve_files(positional_files)?;
     let ids = files_ref_to_ids(&files, &config)?;
     require_named_at(ids.as_deref(), from, &config, "promote")?;
+    // Read, and held to its rules of form, before any passphrase is asked
+    // for or anything is signed.
+    let claim = match &args.claim {
+        None => None,
+        Some(_) if to != Stage::Checked => {
+            return Err(EinmoError::Config(format!(
+                "--claim goes with `output to checked`, the promotion that says the results \
+                 are correct; this is `{from} to {to}`"
+            )));
+        }
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| EinmoError::io(path, e))?;
+            let claim = crate::claim::ReviewClaim::from_toml(&text)?;
+            claim.check_references(&reference_root(&work_dir))?;
+            Some(claim)
+        }
+    };
     note_live_review(&work_dir, "Promoting");
     let suite = EinmoSuite::scan(EinmoDirectory::new(config.clone()), None)?;
     let mut shown = None;
@@ -807,13 +917,17 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
     // The check above is early notice. What holds is this: deriving the
     // key takes time (deliberately), and the promotion signs only bytes
     // that hash to what was listed, hashed in the read that is signed.
-    let report = suite.promote_listed(
+    agent_promotion_rules(&config, from, to, &key, claim.is_some())?;
+    let report = suite.promote_claimed(
         from,
         to,
         &key,
         args.filter.as_deref(),
         ids.as_deref(),
-        listed.as_ref(),
+        crate::PromotionTerms {
+            listed: listed.as_ref(),
+            claim: claim.as_ref(),
+        },
     )?;
     // The same key and the same selection, at the stage just promoted
     // to: restamp adds the post-quantum stamp beside the one just made
@@ -854,6 +968,228 @@ fn cmd_promote(args: PromoteArgs) -> Result<ExitCode> {
                 restamped.already.len()
             );
         }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Where a claim's file references are looked for: the repository root
+/// (the first directory at or above the suite holding `.git`), and the
+/// suite directory itself where there is no repository.
+fn reference_root(work_dir: &Path) -> PathBuf {
+    let start = work_dir
+        .canonicalize()
+        .unwrap_or_else(|_| work_dir.to_path_buf());
+    start
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map_or(start.clone(), Path::to_path_buf)
+}
+
+/// (`EIMP-12` prototype.) What the suite's delegations and `[agents]
+/// require_identified` ask of the key about to sign, asked before it signs.
+///
+/// A suite with no delegations, no requirement and no claim asks nothing,
+/// and the key is not derived a second time to find that out.
+fn agent_promotion_rules(
+    config: &TestConfig,
+    from: Stage,
+    to: Stage,
+    key: &KeySource,
+    has_claim: bool,
+) -> Result<()> {
+    use crate::census::SignerClass;
+    use crate::delegation::{Coverage, Delegations};
+    let delegations = Delegations::load(config)?;
+    let required = config.requires_identified_signers();
+    if !has_claim && !required && delegations.valid().is_empty() {
+        return Ok(());
+    }
+    let refuse = |why: String| Err(EinmoError::Config(format!("{why}. Nothing was signed")));
+    let pubkey = crate::signature::StageKeypair::derive(key.passphrase()).pubkey_hex();
+    let class = crate::census::SignerClassifier::new(config).classify(&pubkey);
+    let named = delegations.names_agent(&pubkey);
+    if has_claim && class == SignerClass::Anonymous {
+        return refuse(
+            "a claim is a statement someone answers for, and this key is one anyone can \
+             sign with: promote with the agent's own key"
+                .to_string(),
+        );
+    }
+    if named && to == Stage::Verified {
+        return refuse(
+            "this key is delegated to an agent: an agent does not attest at verified".to_string(),
+        );
+    }
+    if named {
+        let now = crate::signature::now_iso8601();
+        let why = match delegations.coverage(&pubkey, from, to, &now) {
+            Coverage::Covered(_) => None,
+            Coverage::TransitionNotAllowed(name) => Some(format!(
+                "its delegation {name:?} does not allow `{from}>{to}`"
+            )),
+            Coverage::OutsideWindow(name) => Some(format!(
+                "now is outside the window of its delegation {name:?}"
+            )),
+            Coverage::Revoked(name) => Some(format!("its delegation {name:?} was revoked")),
+            Coverage::NotDelegated => Some("no delegation covers it".to_string()),
+        };
+        if let Some(why) = why {
+            return refuse(format!("this key is an agent's, and {why}"));
+        }
+        if required && to == Stage::Checked && !has_claim {
+            return refuse(
+                "this suite requires an agent's claim with its promotion to checked: pass \
+                 --claim <file>"
+                    .to_string(),
+            );
+        }
+    } else if required && to != Stage::Output {
+        let allowed = matches!(
+            (class, to),
+            (SignerClass::Reviewer, _) | (SignerClass::Checker, Stage::Checked)
+        );
+        if !allowed {
+            return refuse(format!(
+                "this suite requires identified signers, and the key {}… is {}: not a \
+                 delegated agent's, a listed checker's, or the reviewer's",
+                &pubkey[..16],
+                class.word()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn cmd_delegate(args: DelegateArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let may = args
+        .may
+        .iter()
+        .map(|entry| {
+            let (from, to) = entry.split_once('>').ok_or_else(|| {
+                EinmoError::Config(format!("--may {entry:?}: write it as `output>checked`"))
+            })?;
+            Ok((Stage::parse(from)?, Stage::parse(to)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let terms = crate::delegation::DelegationTerms {
+        agent_key: args.agent_key,
+        label: args.label,
+        may,
+        valid_from: crate::delegation::normalize_time(&args.valid_from)?,
+        valid_until: crate::delegation::normalize_time(&args.valid_until)?,
+    };
+    // Refused for its terms before a passphrase is asked for.
+    terms.validate()?;
+    eprintln!(
+        "You are about to answer for the key {}…\n  as: {}\n  it may: {}\n  from {} until {}",
+        &terms.agent_key[..16],
+        visible_text(&terms.label),
+        args.may.join(", "),
+        terms.valid_from,
+        terms.valid_until
+    );
+    let stdin_passphrase = if args.stdin_passphrase {
+        Some(read_stdin_line()?)
+    } else {
+        None
+    };
+    let key = resolve_promotion_key(
+        Stage::Verified,
+        args.passphrase.as_deref(),
+        args.interactive,
+        &config,
+        stdin_passphrase,
+        false,
+    )?;
+    let path = crate::delegation::delegate(&config, &args.name, &terms, &key)?;
+    println!("delegation written: {}", path.display());
+    let loaded = crate::delegation::Delegations::load(&config)?;
+    if !loaded.valid().iter().any(|d| d.name() == args.name) {
+        eprintln!(
+            "einmo: warning: it does not count yet — a delegation counts when signed by \
+             the key named in `[signing] reviewer_key_prefix`, and this one is not"
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_undelegate(args: UndelegateArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let stdin_passphrase = if args.stdin_passphrase {
+        Some(read_stdin_line()?)
+    } else {
+        None
+    };
+    let key = resolve_promotion_key(
+        Stage::Verified,
+        args.passphrase.as_deref(),
+        args.interactive,
+        &config,
+        stdin_passphrase,
+        false,
+    )?;
+    let path = crate::delegation::revoke(&config, &args.name, &key)?;
+    println!("revocation written: {}", path.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_delegations(args: CensusArgs) -> Result<ExitCode> {
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    let loaded = crate::delegation::Delegations::load(&config)?;
+    let may = |delegation: &crate::delegation::Delegation| -> Vec<String> {
+        delegation
+            .terms()
+            .may
+            .iter()
+            .map(|(from, to)| format!("{from}>{to}"))
+            .collect()
+    };
+    if args.json {
+        let valid: Vec<serde_json::Value> = loaded
+            .valid()
+            .iter()
+            .map(|delegation| {
+                serde_json::json!({
+                    "name": delegation.name(),
+                    "agent_key": delegation.terms().agent_key,
+                    "label": delegation.terms().label,
+                    "may": may(delegation),
+                    "valid_from": delegation.terms().valid_from,
+                    "valid_until": delegation.terms().valid_until,
+                    "principal_key": delegation.principal_key(),
+                    "revoked_at": delegation.revoked_at(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({ "delegations": valid, "refused": loaded.refused() })
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    if loaded.valid().is_empty() && loaded.refused().is_empty() {
+        println!("no delegations");
+    }
+    for delegation in loaded.valid() {
+        let terms = delegation.terms();
+        println!(
+            "{}: key {} — {}\n  may {}; from {} until {}{}\n  answered for by {}",
+            delegation.name(),
+            terms.agent_key,
+            visible_text(&terms.label),
+            may(delegation).join(", "),
+            terms.valid_from,
+            terms.valid_until,
+            delegation
+                .revoked_at()
+                .map(|at| format!("; REVOKED at {at}"))
+                .unwrap_or_default(),
+            delegation.principal_key()
+        );
+    }
+    for refused in loaded.refused() {
+        println!("DOES NOT COUNT — {}", visible_text(refused));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1830,6 +2166,19 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
                 }
             );
         }
+        // (`EIMP-12` prototype.) What a signer stated about this case,
+        // under its own signature.
+        for record in file.stamps().statements() {
+            let key = record.pubkey_hex();
+            println!(
+                "statement for {} by {}… (signed by that key; its truth is the reviewer's to judge):",
+                record.statement_stage().unwrap_or_default(),
+                &key[..key.len().min(8)]
+            );
+            for line in record.statement().unwrap_or_default().lines() {
+                println!("  | {}", visible_text(line));
+            }
+        }
         if let Some(adv) = file.advisory() {
             println!(
                 "advisory (UNSIGNED: anyone can add or change this text): {}",
@@ -2228,6 +2577,9 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
                 }
                 crate::SignerClass::Reviewer => " (matches the configured reviewer prefix)",
                 crate::SignerClass::Checker => " (a configured checker key)",
+                crate::SignerClass::Agent => {
+                    " (an agent's key: a delegation by the reviewer answers for it)"
+                }
                 crate::SignerClass::Unknown => " (not a key einmo knows; not evidence of a person)",
             };
             let _ = writeln!(
@@ -3567,6 +3919,7 @@ mod tests {
                 stdin_passphrase: false,
                 interactive: false,
                 post_quantum: false,
+                claim: None,
                 walk_depth_limit: None,
                 json: false,
             })

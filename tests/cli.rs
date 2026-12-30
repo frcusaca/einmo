@@ -2171,3 +2171,537 @@ fn minimum_suite_is_met_stage_by_stage_by_each_signer_restamping() {
     // verified: already restamped by the reviewer above.
     suite.ok(&["verify", ".", "--level", "verified"]);
 }
+
+// ---- EIMP-12 prototype: delegations, claims, identified signers ----
+
+const REVIEWER: &str = "a long phrase only the reviewer knows";
+const AGENT: &str = "the agent's own key, kept by its harness";
+
+const CLAIM: &str = r#"specification = "spec.md"
+not_checked = "nothing: both outputs were compared with the specification line by line"
+
+[[case]]
+id = "a.txt"
+verdict = "correct"
+basis = "spec"
+reference = "spec.md#echo"
+statement = "The output is the input, as the specification says of echo."
+
+[[case]]
+id = "b.txt"
+verdict = "correct-with-note"
+basis = "reasoning"
+statement = "The output is the input. No section of the specification names this case."
+"#;
+
+impl Suite {
+    fn key_of_passphrase(&self, passphrase: &str) -> String {
+        let ran = self.run_with_stdin(&["agent-key"], &format!("{passphrase}\n"));
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        ran.out.trim().to_string()
+    }
+
+    /// At output, with the reviewer named, identified signers required, a
+    /// specification and a claim file in place. Returns the agent's key.
+    fn with_identified_signers() -> (Suite, String) {
+        let suite = Suite::at_output();
+        let reviewer = suite.key_of_passphrase(REVIEWER);
+        std::fs::write(
+            suite.path().join("einmo.toml"),
+            format!(
+                "[signing]\nreviewer_key_prefix = \"{reviewer}\"\n\n[agents]\nrequire_identified = true\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(suite.path().join("spec.md"), "# echo\n").unwrap();
+        std::fs::write(suite.path().join("claim.toml"), CLAIM).unwrap();
+        let agent = suite.key_of_passphrase(AGENT);
+        (suite, agent)
+    }
+
+    fn delegate(&self, name: &str, agent: &str, from: &str, until: &str) -> Ran {
+        self.run(&[
+            "delegate",
+            ".",
+            "--name",
+            name,
+            "--agent-key",
+            agent,
+            "--label",
+            "coding agent, CI runner",
+            "--may",
+            "output>checked",
+            "--valid-from",
+            from,
+            "--valid-until",
+            until,
+            "--passphrase",
+            REVIEWER,
+        ])
+    }
+
+    fn agent_promotes(&self, extra: &[&str]) -> Ran {
+        let mut args = vec![
+            "promote",
+            "output",
+            "to",
+            "checked",
+            ".",
+            "--passphrase",
+            AGENT,
+        ];
+        args.extend_from_slice(extra);
+        self.run(&args)
+    }
+}
+
+/// The whole exchange: the reviewer delegates; the agent promotes with its
+/// claim; the claim is shown beside the result and the gate passes; the
+/// agent cannot attest; revoking leaves what was signed standing and
+/// refuses anything new; the reviewer flags one case and attests the other,
+/// and the claim is under the reviewer's signature.
+#[test]
+fn an_agent_promotes_under_a_delegation_with_a_claim_the_reviewer_signs_over() {
+    let (suite, agent) = Suite::with_identified_signers();
+
+    // No delegation yet: the agent's key is nobody's.
+    let early = suite.agent_promotes(&["--claim", "claim.toml"]);
+    assert_ne!(early.code, 0);
+    assert!(
+        early.err.contains("requires identified signers"),
+        "{}",
+        early.err
+    );
+    assert!(!suite.exists("checked/a.txt.einmo"));
+
+    let delegated = suite.delegate("ci", &agent, "2026-01-01", "2999-01-01");
+    assert_eq!(delegated.code, 0, "{}", delegated.err);
+    assert!(
+        delegated
+            .err
+            .contains("You are about to answer for the key"),
+        "{}",
+        delegated.err
+    );
+    assert!(
+        !delegated.err.contains("does not count"),
+        "{}",
+        delegated.err
+    );
+    let listed = suite.ok(&["delegations", "."]);
+    assert!(
+        listed.out.contains(&format!("ci: key {agent}")),
+        "{}",
+        listed.out
+    );
+    assert!(listed.out.contains("may output>checked"), "{}", listed.out);
+
+    // The claim is owed, complete, and in form — each refusal names what
+    // is wrong, and nothing is signed.
+    let none = suite.agent_promotes(&[]);
+    assert!(none.err.contains("--claim"), "{}", none.err);
+    let write_claim = |text: &str| std::fs::write(suite.path().join("bad.toml"), text).unwrap();
+    for (from, to, word) in [
+        ("id = \"b.txt\"", "id = \"c.txt\"", "no entry for b.txt"),
+        (
+            "verdict = \"correct\"\n",
+            "verdict = \"probably\"\n",
+            "\"a.txt\"",
+        ),
+        ("spec.md#echo", "missing.md#echo", "missing.md"),
+        (
+            "nothing: both outputs were compared with the specification line by line",
+            " ",
+            "not_checked",
+        ),
+    ] {
+        write_claim(&CLAIM.replacen(from, to, 1));
+        let refused = suite.agent_promotes(&["--claim", "bad.toml"]);
+        assert_ne!(refused.code, 0, "{from}");
+        assert!(refused.err.contains(word), "{from}: {}", refused.err);
+        assert!(!suite.exists("checked/a.txt.einmo"), "{from}");
+    }
+
+    let promoted = suite.agent_promotes(&["--claim", "claim.toml"]);
+    assert_eq!(promoted.code, 0, "{}", promoted.err);
+    assert!(
+        promoted.out.contains("promoted 2 file(s)"),
+        "{}",
+        promoted.out
+    );
+
+    // Beside the result: what the agent stated, and that it is the agent's.
+    let shown = suite.ok(&["show", "checked/a.txt.einmo"]);
+    assert!(
+        shown
+            .out
+            .contains(&format!("statement for checked by {}…", &agent[..8])),
+        "{}",
+        shown.out
+    );
+    assert!(
+        shown.out.contains("| verdict = \"correct\""),
+        "{}",
+        shown.out
+    );
+    assert!(
+        shown.out.contains("as the specification says of echo"),
+        "{}",
+        shown.out
+    );
+    assert!(
+        !shown.out.contains("No section of the specification"),
+        "only its own entry"
+    );
+    suite.ok(&["verify", ".", "--level", "checked"]);
+    let census = suite.ok(&["census", "."]);
+    assert!(census.out.contains("agent "), "{}", census.out);
+
+    // An agent does not attest.
+    let attest = suite.run(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        AGENT,
+    ]);
+    assert_ne!(attest.code, 0);
+    assert!(
+        attest.err.contains("an agent does not attest at verified"),
+        "{}",
+        attest.err
+    );
+    assert!(!suite.exists("verified/a.txt.einmo"));
+
+    // Revoked: what was signed before stands, and nothing new is signed.
+    let stranger = suite.run(&[
+        "undelegate",
+        ".",
+        "--name",
+        "ci",
+        "--passphrase",
+        "someone else's phrase",
+    ]);
+    assert_ne!(stranger.code, 0);
+    suite.ok(&["undelegate", ".", "--name", "ci", "--passphrase", REVIEWER]);
+    suite.ok(&["verify", ".", "--level", "checked"]);
+    assert!(suite.ok(&["delegations", "."]).out.contains("REVOKED at"));
+    let late = suite.agent_promotes(&["--claim", "claim.toml"]);
+    assert_ne!(late.code, 0);
+    assert!(late.err.contains("was revoked"), "{}", late.err);
+
+    // The reviewer's reply: one case flagged with a reason, the other
+    // attested. The next reader of the flagged case finds both the claim
+    // and the reply.
+    suite.ok(&[
+        "flag",
+        ".",
+        "checked",
+        "b.txt",
+        "--reason",
+        "which section covers this?",
+    ]);
+    let flagged = suite.ok(&["show", "checked/flagged/b.txt.einmo"]);
+    assert!(
+        flagged.out.contains("No section of the specification"),
+        "{}",
+        flagged.out
+    );
+    assert!(
+        flagged.out.contains("which section covers this?"),
+        "{}",
+        flagged.out
+    );
+    suite.ok(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        REVIEWER,
+    ]);
+    assert!(suite.exists("verified/a.txt.einmo"));
+    assert!(!suite.exists("verified/b.txt.einmo"));
+
+    // The reviewer's signature is over the claim: change the claim in the
+    // attested artifact and it no longer verifies.
+    let path = suite.path().join("verified/a.txt.einmo");
+    let attested = std::fs::read_to_string(&path).unwrap();
+    let swapped = attested.replacen(
+        "verdict = \\\"correct\\\"",
+        "verdict = \\\"correct-with-note\\\"",
+        1,
+    );
+    assert_ne!(swapped, attested, "{attested}");
+    std::fs::write(&path, swapped).unwrap();
+    let broken = suite.run(&["show", "verified/a.txt.einmo"]);
+    assert_ne!(broken.code, 0, "{}", broken.out);
+    // And an attestation made over a claim can be told from one made over
+    // none: the record is in the file, before the reviewer's stamp.
+    let record = attested.find("\"key\":\"statement:checked\"").unwrap();
+    let verified = attested.find("\"key\":\"stage:verified\"").unwrap();
+    assert!(record < verified);
+}
+
+/// With identified signers required, the checked gate names each stamp
+/// that is nobody's, and an agent's work dated outside its delegation.
+#[test]
+fn the_gates_hold_signers_to_who_they_are() {
+    // Signed at checked by the key anyone has.
+    let (suite, agent) = Suite::with_identified_signers();
+    let anonymous = suite.run(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    assert_ne!(anonymous.code, 0);
+    assert!(
+        anonymous.err.contains("requires identified signers"),
+        "{}",
+        anonymous.err
+    );
+
+    // Signed before the requirement was set: the gate says so.
+    let config = std::fs::read_to_string(suite.path().join("einmo.toml")).unwrap();
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        config.replace("require_identified = true", "require_identified = false"),
+    )
+    .unwrap();
+    suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    suite.ok(&["verify", ".", "--level", "checked"]);
+    std::fs::write(suite.path().join("einmo.toml"), &config).unwrap();
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("a key anyone can sign with"),
+        "{}",
+        gate.err
+    );
+
+    // An agent's work, then its delegation replaced by one whose window
+    // has passed: the claim's signed date is outside it.
+    let (suite, agent2) = Suite::with_identified_signers();
+    assert_eq!(agent, agent2, "one passphrase, one key");
+    assert_eq!(
+        suite
+            .delegate("ci", &agent, "2026-01-01", "2999-01-01")
+            .code,
+        0
+    );
+    assert_eq!(suite.agent_promotes(&["--claim", "claim.toml"]).code, 0);
+    suite.ok(&["verify", ".", "--level", "checked"]);
+    std::fs::rename(
+        suite.path().join("einmo.agents/ci.einmo"),
+        suite.path().join("ci.einmo.kept"),
+    )
+    .unwrap();
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err.contains("not a delegated agent's key"),
+        "{}",
+        gate.err
+    );
+    assert_eq!(
+        suite
+            .delegate("ci", &agent, "2020-01-01", "2021-01-01")
+            .code,
+        0
+    );
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert_eq!(gate.code, 1);
+    assert!(
+        gate.err
+            .contains("outside the window of its delegation \"ci\""),
+        "{}",
+        gate.err
+    );
+    let again = suite.agent_promotes(&["--claim", "claim.toml"]);
+    assert!(again.err.contains("outside the window"), "{}", again.err);
+
+    // A delegation somebody else signed does not count, and is not silent.
+    let ran = suite.run(&[
+        "delegate",
+        ".",
+        "--name",
+        "mine",
+        "--agent-key",
+        &agent,
+        "--label",
+        "self-made",
+        "--may",
+        "output>checked",
+        "--valid-from",
+        "2026-01-01",
+        "--valid-until",
+        "2999-01-01",
+        "--passphrase",
+        "the agent, delegating to itself",
+    ]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(ran.err.contains("does not count yet"), "{}", ran.err);
+    let gate = suite.run(&["verify", ".", "--level", "checked"]);
+    assert!(
+        gate.err.contains("not this suite's configured reviewer"),
+        "{}",
+        gate.err
+    );
+    assert!(
+        suite
+            .ok(&["delegations", "."])
+            .out
+            .contains("DOES NOT COUNT")
+    );
+
+    // Never to verified, whoever signs the delegation.
+    let ran = suite.run(&[
+        "delegate",
+        ".",
+        "--name",
+        "attest",
+        "--agent-key",
+        &agent,
+        "--label",
+        "x",
+        "--may",
+        "checked>verified",
+        "--valid-from",
+        "2026-01-01",
+        "--valid-until",
+        "2999-01-01",
+        "--passphrase",
+        REVIEWER,
+    ]);
+    assert_ne!(ran.code, 0);
+    assert!(ran.err.contains("cannot be delegated"), "{}", ran.err);
+    assert!(!suite.exists("einmo.agents/attest.einmo"));
+}
+
+/// A claim is somebody's statement: it is not taken from the key anyone
+/// has, nor on any promotion but the one that says "correct".
+#[test]
+fn a_claim_goes_only_with_a_checked_promotion_by_a_key_of_ones_own() {
+    let suite = Suite::at_output();
+    std::fs::write(suite.path().join("spec.md"), "# echo\n").unwrap();
+    std::fs::write(suite.path().join("claim.toml"), CLAIM).unwrap();
+    let anonymous = suite.run(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+        "--claim",
+        "claim.toml",
+    ]);
+    assert_ne!(anonymous.code, 0);
+    assert!(anonymous.err.contains("anyone can"), "{}", anonymous.err);
+    assert!(!suite.exists("checked/a.txt.einmo"));
+    // No delegations, no requirement: any key of one's own may still state
+    // its claim, and the gates ask nothing more than before.
+    let own = suite.run(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        AGENT,
+        "--claim",
+        "claim.toml",
+    ]);
+    assert_eq!(own.code, 0, "{}", own.err);
+    suite.ok(&["verify", ".", "--level", "checked"]);
+    let wrong = suite.run(&[
+        "promote",
+        "checked",
+        "to",
+        "verified",
+        ".",
+        "--passphrase",
+        REVIEWER,
+        "--claim",
+        "claim.toml",
+    ]);
+    assert_ne!(wrong.code, 0);
+    assert!(
+        wrong.err.contains("--claim goes with `output to checked`"),
+        "{}",
+        wrong.err
+    );
+    let nobody = suite.run_with_stdin(&["agent-key"], "\n");
+    assert_ne!(nobody.code, 0);
+}
+
+/// At verified an agent's key is never a person's, even beside the
+/// reviewer's own attestation; and with identified signers required, nor
+/// is a key einmo knows nothing about.
+#[test]
+fn the_verified_gate_refuses_an_agents_key_and_on_request_an_unknown_one() {
+    let suite = Suite::at_checked();
+    let reviewer = suite.key_of_passphrase(REVIEWER);
+    let agent = suite.key_of_passphrase(AGENT);
+    let config = format!("[signing]\nreviewer_key_prefix = \"{reviewer}\"\n");
+    std::fs::write(suite.path().join("einmo.toml"), &config).unwrap();
+    for passphrase in [AGENT, REVIEWER] {
+        suite.ok(&[
+            "promote",
+            "checked",
+            "to",
+            "verified",
+            ".",
+            "--passphrase",
+            passphrase,
+        ]);
+    }
+    // Nothing says whose the second key is, and nothing asks.
+    suite.ok(&["verify", ".", "--level", "verified"]);
+
+    // Asked: it is nobody's.
+    std::fs::write(
+        suite.path().join("einmo.toml"),
+        format!("{config}\n[agents]\nrequire_identified = true\n"),
+    )
+    .unwrap();
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(gate.err.contains("or the reviewer's"), "{}", gate.err);
+
+    // Not asked, but the reviewer has since said the key is an agent's.
+    std::fs::write(suite.path().join("einmo.toml"), &config).unwrap();
+    assert_eq!(
+        suite
+            .delegate("ci", &agent, "2026-01-01", "2999-01-01")
+            .code,
+        0
+    );
+    let gate = suite.run(&["verify", ".", "--level", "verified"]);
+    assert_eq!(gate.code, 1, "{}\n{}", gate.out, gate.err);
+    assert!(
+        gate.err.contains("an agent does not attest at verified"),
+        "{}",
+        gate.err
+    );
+    assert!(
+        gate.err.contains("verified/a.txt") || gate.err.contains("a.txt"),
+        "{}",
+        gate.err
+    );
+}
