@@ -199,6 +199,17 @@ unchanged since you last verified them" is a reasonable thing to attest.
 "9 never opened, 4 of them changed" is not, and the tool should say so in
 those words rather than as a percentage.
 
+Two rules the prototype's review added
+(`EIMP-22.workfile.prototype.md` §"Independent review", findings 1 and 2):
+
+- **"Unchanged" needs a signer.** A case is unchanged only where the
+  baseline it matches was signed by a key the suite names. Content that is
+  merely present in the destination proves nothing: anything able to write
+  the directory can put it there.
+- **"Opened" is no more than "served"** until the review record of §S.6
+  exists. The tool knows what it sent, not what reached a screen, and the
+  view should use the weaker word.
+
 ### S.4 — Prediction prompts (no format change)
 
 For a case in prediction mode the tool shows the INPUT section (and the
@@ -243,6 +254,11 @@ Rules, because a renderer decides what the human believes:
   record stores the digest of what was shown.
 - **The text is always available.** A rendering is an additional view, never
   a replacement; the reviewer can always see the bytes being attested.
+- **A rendering shows only what the text says.** A renderer that reads the
+  text into values and writes them out again shows its own spelling of
+  them: the prototype's JSON table drew `1e2` as `100.0` and `null` like
+  `"null"`, and was removed (same review, finding 4). Where a rendering is
+  text, each piece shown is a piece of the section.
 - **Sandboxed display.** Rendered HTML and SVG are shown without script
   execution or network access.
 - **Difference views are renderer-specific.** Two images are compared as
@@ -364,10 +380,29 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
 
 ## Open Questions
 
-- **Is this the right reading of the goal?** "Comprehensively check their
-  understanding of the software" could instead mean explanation — the tool
-  helping the reviewer build a model of what the software does — rather
-  than testing the model they have. This draft does the second.
+- **Is this the right reading of the goal?** *Answered by the maintainer,
+  2026-12-30 — "It's close", and wider than this draft:*
+
+  > human/visualsensual verificaiton means we want maximally enable human
+  > to understand the software in all the ways we can. If we play a song
+  > and it helps them understand, then we play a song. But more likely
+  > visualization, interactive coding, interacting with code, what-if
+  > changes, etc. plus visualization, summary statistics and more complex
+  > summary statements, theorems about the program, all that.
+
+  So the aim is understanding by every means, of which testing the
+  reviewer's own model (this draft) is one. **This specification has not
+  yet been revised to that scope.** What the answer adds, none of it
+  specified here yet:
+
+  - visualization of results and of the program's behavior;
+  - interacting with the code under review, and what-if changes — alter
+    an input or the code, and see what the results become, without
+    disturbing anything signed;
+  - summary statistics over a suite's results;
+  - larger summary statements, up to theorems about the program — claims
+    covering many cases at once, which someone must be able to check;
+  - sound, where it helps.
 - **Which renderers ship with einmo?**
 - **Is a non-text renderer's output ever part of what is attested**, or
   always only a view of it?
@@ -392,6 +427,19 @@ Rejected: the reviewer attests bytes, and must always be able to see them.
   (`root_causes`), README §Perspectives.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §Open Questions, first item: the maintainer's answer of
+2026-12-30, verbatim, and what it adds to this draft's scope. The
+specification is not yet revised to it. The coverage view and table views
+were merged into `jia` the same day.
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.3 and §S.5: three rules learned from the independent review
+of the prototype — "unchanged" needs a named signer, "opened" is no more
+than "served", and a rendering shows only what the text says.
 
 **Date**: 2026-12-28 (3)
 **Updated By**: Claude Code (Fable 5.2)

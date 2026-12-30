@@ -36,6 +36,7 @@ mod census;
 mod cli;
 mod collation;
 mod compare;
+pub mod composite;
 mod config;
 mod corpus_signer;
 mod einmo_suite;
@@ -43,9 +44,11 @@ mod error;
 mod format;
 mod journal;
 pub mod presence;
+pub mod render;
 mod review;
 mod review_server;
 mod signature;
+mod signature_suite;
 pub mod sshsig;
 mod stage;
 mod storage;
@@ -80,22 +83,23 @@ pub use journal::{
     Journal, JournalDecision, JournalEvent, JournalLevel, JournalLine, journal_dir, journal_path,
 };
 pub use review::{
-    ActiveClaim, Decision, DiffHunks, DiffLine, EinmoReview, Executed, ExecutionPlan,
-    ExecutionReport, PlannedAction, Provenance, ReviewItem, ReviewMode, ReviewOpts, SectionDiff,
-    SignerSet, StampSummary, VerifiedBody,
+    ActiveClaim, Coverage, CoveredCase, Decision, DiffHunks, DiffLine, EinmoReview, Executed,
+    ExecutionPlan, ExecutionReport, PlannedAction, Provenance, ReviewItem, ReviewMode, ReviewOpts,
+    SectionDiff, SignerSet, StampSummary, VerifiedBody,
 };
 pub use review_server::{
     ApiError, AppState, DiffLineResponse, DiffResponse, SectionDiffResponse, SessionId, bind_tcp,
     private_socket_path, router, router_tcp, serve_tcp, serve_tcp_on, serve_uds,
 };
 pub use signature::{Stamp, StampRole, Stamps};
+pub use signature_suite::{SignatureSuite, SuiteStatus};
 pub use stage::{EinmoId, Stage};
 pub use storage::{ArtifactLocation, EinmoDirectory, EinmoStorage};
 pub use suite::{CorpusSignatureUpdate, DirectoryNode, EinmoSuite, PromotionEffect};
 pub use suite_lock::{SuiteLock, live_review_socket, suite_lock_path};
 pub use transitions::{
-    FlagReport, NoteReport, PromotionReport, RetractReport, SignatureReport, confirm_signatures,
-    confirm_stage_signatures, promote_flag_to_note,
+    FlagReport, NoteReport, PromotionReport, RestampReport, RetractReport, SignatureReport,
+    confirm_signatures, confirm_stage_signatures, promote_flag_to_note,
 };
 pub use verify::{
     FileVerification, StampVerification, VerificationReport, verify, verify_all, verify_bytes,

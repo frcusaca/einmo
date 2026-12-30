@@ -691,10 +691,14 @@ impl Enrollments {
         let work_dir = config.work_dir();
         let mut loaded = Enrollments::default();
         let names = enrollment_names(work_dir)?;
+        // By the signer's name, never by a key's leading bytes: a
+        // post-quantum key can be made to begin with any bytes.
         let is_reviewer = |key: &str| {
+            let name = crate::signature::signer_identity(key);
             config
-                .reviewer_key_prefix()
-                .is_some_and(|prefix| !prefix.is_empty() && key.starts_with(prefix))
+                .reviewer_key_names()
+                .iter()
+                .any(|prefix| !prefix.is_empty() && name.starts_with(prefix))
         };
         // The roster first: nothing counts but as it lists it.
         let roster = match read_roster(config) {

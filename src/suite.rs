@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::case::{EinmoCase, PromoteOutcome};
+use crate::case::{EinmoCase, PromoteOutcome, RestampOutcome};
 use crate::config::KeySource;
 use crate::corpus_signer::CorpusSigner;
 use crate::error::{EinmoError, Result};
 use crate::signature::StageKeypair;
 use crate::stage::{EinmoId, Stage, mirror_input_path};
 use crate::storage::{ArtifactLocation, EinmoStorage};
-use crate::transitions::{FlagReport, Promoted, PromotionReport, RetractReport};
+use crate::transitions::{FlagReport, Promoted, PromotionReport, RestampReport, RetractReport};
 
 /// What [`EinmoSuite::update_corpus_signature`] did to `stage`'s
 /// `.section.sig` (`EIMP-7` §S.8).
@@ -295,6 +295,59 @@ impl<S: EinmoStorage> EinmoSuite<S> {
                 non_human,
                 passphrase_score: overall_passphrase_score,
             });
+        }
+        Ok(report)
+    }
+
+    /// (`EIMP-91` §S.5, prototype.) Re-attest `stage` under the composite
+    /// post-quantum suite: every selected artifact that carries this
+    /// passphrase's version-1 stamp of `stage` gains a stamp of the same
+    /// stage under the same passphrase's post-quantum key. Only appends;
+    /// running it again changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EinmoError::Config`] for the generation stage, which is a
+    /// work file and attests nothing. Propagates verify-on-inspect and
+    /// storage failures; every selected artifact is read and verified
+    /// before any is written. A storage failure part-way through the
+    /// writing leaves the earlier artifacts stamped; since restamping only
+    /// appends and skips what is already stamped, running it again
+    /// finishes the batch.
+    pub fn restamp(
+        &self,
+        stage: Stage,
+        key: &KeySource,
+        filter: Option<&str>,
+        ids: Option<&[EinmoId]>,
+    ) -> Result<RestampReport> {
+        if stage == Stage::Generated {
+            return Err(EinmoError::Config(
+                "generated is the work file: it is rebuilt on every run and there is nothing \
+                 in it to re-attest. Restamp output, checked or verified"
+                    .to_string(),
+            ));
+        }
+        let legacy = StageKeypair::derive(key.passphrase()).pubkey_hex();
+        let composite = crate::composite::CompositeKeypair::derive(key.passphrase());
+        let composite_hex = hex::encode(composite.public_key());
+        let mut report = RestampReport {
+            non_human: crate::signature::is_computer_key(&legacy),
+            pubkey_hex: composite_hex.clone(),
+            ..RestampReport::default()
+        };
+        // Look at every artifact before signing any.
+        for case in self.select(filter, ids) {
+            case.read(ArtifactLocation::Stage(stage))?;
+        }
+        for case in self.select(filter, ids) {
+            let path = mirror_input_path(Path::new(case.id().as_str()));
+            match case.restamp(stage, &legacy, &composite, &composite_hex)? {
+                RestampOutcome::Restamped => report.restamped.push(path),
+                RestampOutcome::AlreadyRestamped => report.already.push(path),
+                RestampOutcome::NotSignedByThisKey => report.not_signed_by_this_key.push(path),
+                RestampOutcome::Absent => {}
+            }
         }
         Ok(report)
     }

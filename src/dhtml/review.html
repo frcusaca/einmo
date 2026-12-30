@@ -90,6 +90,10 @@
   .toast.visible { opacity: 1; }
 
   .event-log { position: fixed; bottom: 0; left: 0; right: 0; height: 24px; pointer-events: none; background: var(--surface); border-top: 1px solid var(--border); padding: 4px 16px; font-size: 11px; color: var(--dim); font-family: var(--mono); max-height: 24px; overflow: hidden; }
+.rendered { margin-top: 10px; white-space: normal; }
+.rendered-caption { color: var(--dim); font-size: 11px; margin-bottom: 4px; }
+.rendered table { border-collapse: collapse; }
+.rendered th, .rendered td { border: 1px solid var(--dim); padding: 2px 8px; text-align: left; white-space: pre; }
 </style>
 </head>
 <body>
@@ -230,11 +234,26 @@ async function refreshCases() {
   const differing = new URLSearchParams(location.search).get('differing');
   let url = `/einmo/${sessionId}/cases`;
   if (differing) url += `?differing=true`;
+  // What the open case's panes were drawn from: everything about it but
+  // the decision, which the panes do not show.
+  const shown = c => JSON.stringify({ ...c, decision: undefined });
+  const before = cases[currentIdx] ? shown(cases[currentIdx]) : null;
   cases = await api('GET', url);
   renderCaseList();
   document.getElementById('stats').textContent = `${cases.length} case(s)`;
-  if (currentIdx >= 0 && currentIdx < cases.length) selectCase(currentIdx);
+  if (currentIdx < 0 || currentIdx >= cases.length) return;
+  // The open case is fetched again only if it changed, and never while
+  // the plan lies over it: a fetch is what the session counts as the case
+  // having been served, and nobody is looking at the panes then. (It is
+  // also what redrew a large table after every keypress.)
+  if (before !== null && shown(cases[currentIdx]) === before) return;
+  const planOpen = document.getElementById('plan-overlay').classList.contains('visible');
+  if (planOpen) { panesStale = true; return; }
+  selectCase(currentIdx);
 }
+
+// Set when the open case changed while the plan was over it.
+let panesStale = false;
 
 function renderCaseList() {
   const el = document.getElementById('case-list');
@@ -274,7 +293,8 @@ function provenanceText(p, stage) {
   for (const s of p.stamps.filter(s => s.key.startsWith('stage:'))) {
     const who = s.computer_key ? 'the computer key (anyone can sign with it)' : `key ${s.pubkey.slice(0, 8)}…`;
     const here = s.key === `stage:${stage}` ? '  <- this stage' : '';
-    lines.push(`${oneLine(s.key)}: ${who}, ${oneLine(s.timestamp)}${here}`);
+    const pq = s.post_quantum ? ', post-quantum' : '';
+    lines.push(`${oneLine(s.key)}: ${who}${pq}, ${oneLine(s.timestamp)}${here}`);
   }
   return lines.join('\n') + '\n' + '─'.repeat(24) + '\n';
 }
@@ -304,7 +324,18 @@ async function selectCase(idx) {
 
   const inputPane = document.getElementById('pane-input');
   inputPane.textContent = '(the input appears here once the case has a result)';
+  // Still the chosen case? (By id: the list is fetched anew on every
+  // session event.)
+  const stillHere = () => currentIdx === idx && cases[idx] && cases[idx].id === c.id;
+  // A case passed over on the way to another is not fetched: a fetch is
+  // what the session counts as the case having been served.
   for (const stage of ['output', 'checked', 'verified']) {
+    document.getElementById(`pane-${stage}`).textContent = isAt(c, stage) ? 'loading…' : `(nothing at ${stage} yet)`;
+  }
+  await new Promise(resolve => setTimeout(resolve, 250));
+  if (!stillHere()) return;
+  for (const stage of ['output', 'checked', 'verified']) {
+    if (!stillHere()) return;
     const pane = document.getElementById(`pane-${stage}`);
     // Say plainly that a stage is empty, rather than asking for a file
     // that is not there and showing the error.
@@ -312,8 +343,10 @@ async function selectCase(idx) {
     pane.textContent = 'loading…';
     let text;
     let input = null;
+    let rendered = [];
     try {
       const body = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/body/${stage}`);
+      rendered = body.rendered || [];
       // The input is shown once, in its own pane, and left out of the
       // stage panes, so what differs between stages is what is read.
       const found = body.sections.find(s => s[0] === 'INPUT');
@@ -324,9 +357,16 @@ async function selectCase(idx) {
       text = `(${stage}: ${e.message})`;
     }
     // Another case may have been chosen while this one was loading.
-    if (currentIdx !== idx || cases[idx] !== c) return;
+    if (!stillHere()) return;
     pane.textContent = text;
     if (input !== null && stage === 'output') inputPane.textContent = input;
+    // Sections that are tables, also as tables — below the text, which
+    // stays: the text is what is signed. The input's goes in its pane.
+    for (const r of rendered) {
+      const into = r.section === 'INPUT' ? inputPane : pane;
+      if (r.section === 'INPUT' && stage !== 'output') continue;
+      into.appendChild(renderedTable(r));
+    }
   }
 }
 
@@ -472,6 +512,15 @@ async function showPlan() {
     div.innerHTML = `<span class="kind ${escHtml(kind)}">${escHtml(kind)}</span> ${escHtml(visible(a.id))}${target ? ' → ' + escHtml(target) : ''}${effect}`;
     el.appendChild(div);
   }
+  // What the pending promotions rest on, in the server's own words.
+  for (const coverage of (plan.coverage || [])) {
+    const view = document.createElement('pre');
+    view.className = 'action coverage';
+    view.style.whiteSpace = 'pre-wrap';
+    if (coverage.changed_never_opened.length > 0) view.style.color = 'var(--yellow)';
+    view.textContent = visible(coverage.summary);
+    el.appendChild(view);
+  }
   if (plan.unopened && plan.unopened.length > 0) {
     const warn = document.createElement('div');
     warn.className = 'action';
@@ -503,6 +552,7 @@ async function showPlan() {
 
 function closePlan() {
   document.getElementById('plan-overlay').classList.remove('visible');
+  if (panesStale) { panesStale = false; if (currentIdx >= 0) selectCase(currentIdx); }
 }
 
 async function executePlan() {
@@ -610,6 +660,31 @@ function visible(s) {
 // short, and `%41` names a different case altogether.
 function caseSeg(c) {
   return encodeURIComponent(c.id);
+}
+
+// A rendered section, drawn with elements made here: every cell is set as
+// text, so nothing in a result can arrive as markup.
+function renderedTable(r) {
+  const figure = document.createElement('div');
+  figure.className = 'rendered';
+  const caption = document.createElement('div');
+  caption.className = 'rendered-caption';
+  caption.textContent = `${r.section} as a table (${r.renderer}; ${r.rows.length} row(s)) — a view of the text above, which is what is signed`;
+  figure.appendChild(caption);
+  const table = document.createElement('table');
+  const addRow = (cells, tag) => {
+    const tr = document.createElement('tr');
+    for (const cell of cells) {
+      const el = document.createElement(tag);
+      el.textContent = visible(cell);
+      tr.appendChild(el);
+    }
+    table.appendChild(tr);
+  };
+  if (r.header) addRow(r.header, 'th');
+  for (const row of r.rows) addRow(row, 'td');
+  figure.appendChild(table);
+  return figure;
 }
 
 function escHtml(s) {

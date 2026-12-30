@@ -290,7 +290,7 @@ while (( idx < ${#ids[@]} )); do
             echo "$prov_json" | jq -r --arg stage "$stage" '.provenance as $p
                 | (if $p.status != "normal" then "   !! EVALUATOR ERROR (\($p.status)): \($p.status_detail | gsub("[[:cntrl:]]"; "?"))" else empty end),
                   ($p.stamps[] | select(.key | startswith("stage:"))
-                   | "   \(.key): \(if .computer_key then "the computer key (anyone can sign with it)" else "key \(.pubkey[0:8])…" end)")'
+                   | "   \(.key): \(if .computer_key then "the computer key (anyone can sign with it)" else "key \(.pubkey[0:8])…" end)\(if .post_quantum then ", post-quantum" else "" end)")'
             break
         fi
     done
@@ -473,6 +473,10 @@ else
              elif $effect == "same" then "   (same content is already there: adds a signature)"
              elif $effect == "new" then "   (new)" else "" end)'
     echo "$plan_json" | jq -r '.claims // [] | .[] | "  CLAIMED: \(.id) (\(.remaining_secs)s remaining)"' 2>/dev/null || true
+    # What the pending promotions rest on, in the server's own words.
+    # (Names in it are quoted and escaped by the server; anything else
+    # that is not printable is shown, not sent to the terminal.)
+    echo "$plan_json" | jq -r '.coverage // [] | .[] | .summary' | LC_ALL=C sed 's/^/   /' | cat -v
     unopened_count="$(echo "$plan_json" | jq '.unopened // [] | length')"
     if (( unopened_count > 0 )); then
         echo "   WARNING: ${unopened_count} promotion(s) are for cases never opened in this session:"

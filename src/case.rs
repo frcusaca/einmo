@@ -33,6 +33,19 @@ enum StageRead {
     Tampered,
 }
 
+/// What `EinmoCase::restamp` did (`EIMP-91` prototype).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RestampOutcome {
+    /// A claim stamp was appended.
+    Restamped,
+    /// This key's claim stamp was already there.
+    AlreadyRestamped,
+    /// The artifact carries no stamp of this stage from this key.
+    NotSignedByThisKey,
+    /// Nothing at the stage.
+    Absent,
+}
+
 /// The outcome of one `EinmoCase::promote` call — replaces the
 /// `(String, bool)` tuple `review.rs`'s `promote_one_accumulating`
 /// returned with a named enum, per this crate's state/status/error-is-an-
@@ -415,6 +428,45 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
             non_human,
             passphrase_score: None,
         })
+    }
+
+    /// (`EIMP-91` §S.5, prototype.) Re-attest this case's artifact at
+    /// `stage`: if it carries a version-1 `stage` stamp from
+    /// `legacy_pubkey_hex`, append a claim stamp of the same stage under
+    /// the composite suite. Nothing else in the file changes, and a second
+    /// call does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the artifact fails verify-on-inspect, or on any
+    /// storage failure.
+    pub(crate) fn restamp(
+        &self,
+        stage: Stage,
+        legacy_pubkey_hex: &str,
+        composite: &crate::composite::CompositeKeypair,
+        composite_pubkey_hex: &str,
+    ) -> Result<RestampOutcome> {
+        let location = ArtifactLocation::Stage(stage);
+        let mut file = match classify_optional_bytes(self.storage.read(&self.id, location)?) {
+            ReadState::Absent => return Ok(RestampOutcome::Absent),
+            ReadState::Verified(file) => file,
+            ReadState::Invalid(invalid) => {
+                return Err(invalid.into_error(format_args!("{} at {stage}", self.id)));
+            }
+        };
+        let stamps = file.stamps();
+        if stamps.has_claim_stamp_from(stage.stamp_key(), composite_pubkey_hex) {
+            return Ok(RestampOutcome::AlreadyRestamped);
+        }
+        // You may re-attest only what you attested.
+        if !stamps.has_legacy_stage_stamp_from(stage.stamp_key(), legacy_pubkey_hex) {
+            return Ok(RestampOutcome::NotSignedByThisKey);
+        }
+        file.append_stage_claim_with(stage.stamp_key(), composite)?;
+        let bytes = file.serialize()?;
+        self.storage.write(&self.id, location, &bytes)?;
+        Ok(RestampOutcome::Restamped)
     }
 
     /// Read and verify the artifact a promotion from `from` would sign, and

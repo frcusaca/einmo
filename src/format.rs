@@ -504,6 +504,18 @@ impl EinmoFile {
         keypair.pubkey_hex()
     }
 
+    /// (`EIMP-91` prototype.) Append a claim stamp for `stage_key` under
+    /// the composite suite. It covers every byte now in the file, the
+    /// existing stamps included.
+    pub(crate) fn append_stage_claim_with(
+        &mut self,
+        stage_key: &str,
+        keypair: &crate::composite::CompositeKeypair,
+    ) -> Result<()> {
+        let prefix = self.stamps.prefix_for_next_stamp(&self.signed_prefix());
+        self.stamps.append_stage_claim(stage_key, keypair, &prefix)
+    }
+
     /// `true` iff the whole stamp chain verifies **and a stage stamp is in
     /// it**. A file with no stamps, or with only `compiled` and
     /// `configured` (which sign keys, not content), has nothing vouching
@@ -514,7 +526,10 @@ impl EinmoFile {
     /// For bytes from disk use [`verify_bytes`](crate::verify_bytes).
     #[must_use]
     pub fn chain_valid(&self) -> bool {
-        self.stamps.highest_stage_stamp().is_some()
+        self.stamps
+            .entries()
+            .iter()
+            .any(crate::signature::Stamp::signs_content)
             && self.stamps.chain_valid(&self.signed_prefix())
     }
 

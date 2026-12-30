@@ -78,7 +78,7 @@ pub struct SignerClassifier {
     /// Keys anyone can derive: the computer key, the stock compiled key, and
     /// the key of every passphrase written in `einmo.toml`.
     public: Vec<String>,
-    reviewer_prefix: Option<String>,
+    reviewer_names: Vec<String>,
     checker_prefixes: Vec<String>,
 }
 
@@ -91,6 +91,10 @@ impl SignerClassifier {
         let mut public = vec![
             hex::encode(computer.to_bytes()),
             hex::encode(compiled.to_bytes()),
+            // The empty passphrase is everyone's under the composite suite
+            // too (`EIMP-91` prototype): the same list `is_computer_key`
+            // answers from.
+            crate::signature::composite_computer_pubkey_hex().to_string(),
         ];
         // A passphrase committed in a config file is as public as the file.
         // The key it derives identifies whoever can read the repository.
@@ -100,13 +104,17 @@ impl SignerClassifier {
             .filter(|passphrase| !passphrase.is_empty());
         for passphrase in stored {
             public.push(crate::signature::StageKeypair::derive(passphrase).pubkey_hex());
+            // The same passphrase is as public under the composite suite
+            // (`EIMP-91` prototype).
+            public.push(crate::signature::composite_pubkey_hex(passphrase));
         }
         SignerClassifier {
             public,
-            reviewer_prefix: config
-                .reviewer_key_prefix()
-                .filter(|prefix| !prefix.is_empty())
-                .map(str::to_string),
+            reviewer_names: config
+                .reviewer_key_names()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             // An empty prefix would match every key; it names none.
             checker_prefixes: config
                 .required_checker_keys()
@@ -122,10 +130,9 @@ impl SignerClassifier {
     #[must_use]
     pub fn is_identified_checker(&self, pubkey_hex: &str) -> bool {
         !self.public.iter().any(|known| known == pubkey_hex)
-            && self
-                .checker_prefixes
-                .iter()
-                .any(|prefix| pubkey_hex.starts_with(prefix.as_str()))
+            && self.checker_prefixes.iter().any(|prefix| {
+                crate::signature::signer_identity(pubkey_hex).starts_with(prefix.as_str())
+            })
     }
 
     /// Classify one stamp's public key.
@@ -138,10 +145,17 @@ impl SignerClassifier {
         if self.public.iter().any(|known| known == pubkey_hex) {
             return SignerClass::Anonymous;
         }
-        match &self.reviewer_prefix {
-            Some(prefix) if pubkey_hex.starts_with(prefix.as_str()) => SignerClass::Reviewer,
-            _ if self.is_identified_checker(pubkey_hex) => SignerClass::Checker,
-            _ => SignerClass::Unknown,
+        let name = crate::signature::signer_identity(pubkey_hex);
+        match () {
+            () if self
+                .reviewer_names
+                .iter()
+                .any(|reviewer| name.starts_with(reviewer.as_str())) =>
+            {
+                SignerClass::Reviewer
+            }
+            () if self.is_identified_checker(pubkey_hex) => SignerClass::Checker,
+            () => SignerClass::Unknown,
         }
     }
 }
@@ -177,6 +191,10 @@ pub struct StageCensus {
     pub unverifiable: Vec<EinmoId>,
     /// Artifacts with no stamp in this stage's own role.
     pub without_stage_stamp: Vec<EinmoId>,
+    /// Artifacts that carry this stage's stamp, but none under a
+    /// post-quantum suite (`EIMP-91` prototype): what still has to be
+    /// restamped before a post-quantum minimum can be required.
+    pub without_post_quantum_stage_stamp: Vec<EinmoId>,
     /// Who signed this stage, most artifacts first.
     pub signers: Vec<SignerCount>,
     /// Artifacts whose stage-role stamps are *all* from publicly known keys —
@@ -184,6 +202,8 @@ pub struct StageCensus {
     pub anonymous_only: usize,
     /// Every stamp on this stage's artifacts, in any role.
     pub stamps: usize,
+    /// Those stamps, by the signature suite each was made under.
+    pub stamps_by_suite: BTreeMap<&'static str, usize>,
 }
 
 /// The census of a whole suite. See [`stamp_census`].
@@ -200,15 +220,14 @@ impl StampCensus {
         self.stages.iter().map(|s| s.stamps).sum()
     }
 
-    /// Stamps per signature suite. Today there is exactly one suite, so this
-    /// has at most one entry; it is a map so that a report built on it does
-    /// not change shape when a second suite exists.
+    /// Stamps per signature suite, over every stage.
     #[must_use]
     pub fn stamps_by_suite(&self) -> BTreeMap<&'static str, usize> {
-        let total = self.total_stamps();
         let mut by_suite = BTreeMap::new();
-        if total > 0 {
-            by_suite.insert(LEGACY_SIGNATURE_SUITE, total);
+        for stage in &self.stages {
+            for (suite, count) in &stage.stamps_by_suite {
+                *by_suite.entry(*suite).or_insert(0) += count;
+            }
         }
         by_suite
     }
@@ -234,9 +253,11 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             artifacts: 0,
             unverifiable: Vec::new(),
             without_stage_stamp: Vec::new(),
+            without_post_quantum_stage_stamp: Vec::new(),
             signers: Vec::new(),
             anonymous_only: 0,
             stamps: 0,
+            stamps_by_suite: BTreeMap::new(),
         };
         let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
         for case in suite.cases() {
@@ -250,6 +271,12 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             };
             census.artifacts += 1;
             census.stamps += file.stamps().entries().len();
+            for stamp in file.stamps().entries() {
+                *census
+                    .stamps_by_suite
+                    .entry(stamp.suite().identifier())
+                    .or_insert(0) += 1;
+            }
             // One artifact counts once per distinct key, however many stamps
             // that key left on it.
             let mut keys: Vec<&str> = file
@@ -264,6 +291,16 @@ pub fn stamp_census(config: &TestConfig) -> Result<StampCensus> {
             if keys.is_empty() {
                 census.without_stage_stamp.push(case.id().clone());
                 continue;
+            }
+            if !file
+                .stamps()
+                .entries()
+                .iter()
+                .any(|stamp| stamp.key() == role && stamp.suite().is_post_quantum())
+            {
+                census
+                    .without_post_quantum_stage_stamp
+                    .push(case.id().clone());
             }
             if keys
                 .iter()
@@ -374,6 +411,47 @@ mod tests {
 
     fn pubkey(passphrase: &str) -> String {
         crate::signature::StageKeypair::derive(passphrase).pubkey_hex()
+    }
+
+    /// Found by review. The leading 32 bytes of a composite key are the
+    /// ML-DSA half's matrix seed, which whoever makes the key chooses: a
+    /// key can be made to begin with anybody's key. So a composite key is
+    /// named by the hash of all of it, and its own leading bytes name
+    /// nobody.
+    #[test]
+    fn a_composite_key_is_not_named_by_its_leading_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let alice = pubkey("alice-passphrase");
+        let alice_composite = crate::signature::composite_pubkey_hex("alice-passphrase");
+        // Keys as a forger makes them: beginning with Alice's version-1
+        // key, or with the start of her composite key.
+        let forged_from = |start: &str| format!("{start}{}", &"5a".repeat(1984)[start.len()..]);
+        for (configured, forged) in [
+            (alice.as_str(), forged_from(&alice)),
+            (&alice_composite[..64], forged_from(&alice_composite[..64])),
+        ] {
+            let config = config_in(tmp.path()).with_reviewer_key_prefix(configured);
+            assert_eq!(forged.len(), alice_composite.len());
+            assert!(forged.starts_with(configured));
+            assert_ne!(classify_signer(&forged, &config), SignerClass::Reviewer);
+            let checkers = config_in(tmp.path()).with_required_checker_keys([configured]);
+            assert_ne!(classify_signer(&forged, &checkers), SignerClass::Checker);
+        }
+        // Her composite key is named by its hash, in full or by a prefix.
+        let name = crate::signature::signer_identity(&alice_composite).into_owned();
+        assert_eq!(name.len(), 64);
+        assert!(!alice_composite.starts_with(&name));
+        for configured in [&name[..], &name[..32]] {
+            let config = config_in(tmp.path()).with_reviewer_key_prefix(configured);
+            assert_eq!(
+                classify_signer(&alice_composite, &config),
+                SignerClass::Reviewer
+            );
+        }
+        // A version-1 key is named by itself, as before.
+        let config = config_in(tmp.path()).with_reviewer_key_prefix(&alice[..32]);
+        assert_eq!(classify_signer(&alice, &config), SignerClass::Reviewer);
+        assert_eq!(crate::signature::signer_identity("zz"), "(not a key)");
     }
 
     #[test]

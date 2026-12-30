@@ -361,6 +361,14 @@ pub enum Problem {
     /// match, with whoever signs at the later one skipped. (`verified/` has
     /// its own, older report: [`Problem::MissingVerifiedAttestation`].)
     MissingStageStamp { stage: Stage, path: PathBuf },
+    /// (`EIMP-91` prototype.) A minimum suite is configured
+    /// ([`TestConfig::with_minimum_suite`]) and every stamp this artifact
+    /// carries for its own stage is under an older one.
+    BelowMinimumSuite {
+        stage: Stage,
+        path: PathBuf,
+        minimum: crate::SignatureSuite,
+    },
     /// A suite name is required ([`TestConfig::with_required_suite_name`])
     /// and this artifact was signed for a suite of another name: it was
     /// brought in from elsewhere, or made before the suite was named.
@@ -449,6 +457,7 @@ impl Problem {
             Problem::SignedForAnotherSuite { .. } => "signed-for-another-suite",
             Problem::UnsignedTextInStage { .. } => "unsigned-text-in-stage",
             Problem::MissingStageStamp { .. } => "missing-stage-stamp",
+            Problem::BelowMinimumSuite { .. } => "below-minimum-suite",
             Problem::SignedByUnexpectedKey { .. } => "signed-by-unexpected-key",
             Problem::MissingVerifiedAttestation { .. } => "missing-verified-attestation",
             Problem::MissingExpectedReviewer { .. } => "missing-expected-reviewer",
@@ -500,6 +509,7 @@ impl Problem {
             Problem::FiledUnderAnotherName { stage, .. }
             | Problem::UnsignedTextInStage { stage, .. }
             | Problem::MissingStageStamp { stage, .. }
+            | Problem::BelowMinimumSuite { stage, .. }
             | Problem::SignedForAnotherSuite { stage, .. } => match stage {
                 Stage::Verified => ValidationLevel::Verified,
                 Stage::Checked => ValidationLevel::Checked,
@@ -553,6 +563,7 @@ impl Problem {
             | Problem::MissingStageStamp { path, .. }
             | Problem::InsufficientPresence { path, .. }
             | Problem::PresenceInvalid { path, .. }
+            | Problem::BelowMinimumSuite { path, .. }
             | Problem::SectionSealMissing { path }
             | Problem::SectionSealInvalid { path, .. }
             | Problem::SectionSealAlgorithmUnknown { path, .. }
@@ -586,6 +597,10 @@ impl Problem {
             }
             Problem::SignatureDoesNotVerify { .. } => {
                 "the artifact is tampered or corrupt: regenerate and re-promote"
+            }
+            Problem::BelowMinimumSuite { .. } => {
+                "whoever signed it at this stage re-attests under the required suite: \
+                 `einmo restamp <suite> <stage>` with their own passphrase"
             }
             Problem::MissingStageStamp { .. } => {
                 "it was copied here, not promoted: delete it and promote the earlier stage's \
@@ -727,6 +742,18 @@ impl std::fmt::Display for Problem {
                 stage.dir_name(),
                 path.display()
             ),
+            Problem::BelowMinimumSuite {
+                stage,
+                path,
+                minimum,
+            } => write!(
+                f,
+                "{}/{}: every {} stamp is under a signature suite older than the required \
+                 minimum, {minimum}",
+                stage.dir_name(),
+                path.display(),
+                stage.stamp_key()
+            ),
             Problem::MissingStageStamp { stage, path } => write!(
                 f,
                 "{}/{}: carries no {} stamp — nothing was signed at this stage",
@@ -771,7 +798,7 @@ impl std::fmt::Display for Problem {
                 "{}: the reviewer's key {}… signed at {stamp}; a signature does not cover its \
                  stage name, so this one can be re-labelled as a verified attestation",
                 path.display(),
-                &pubkey[..pubkey.len().min(16)]
+                crate::signature::short_signer(pubkey, 16)
             ),
             Problem::NoReviewerKeyConfigured => write!(
                 f,
@@ -819,7 +846,7 @@ impl std::fmt::Display for Problem {
                 found,
             } => write!(
                 f,
-                "{}: expected reviewer is absent — no stage:verified signer matches {expected_prefix}; found [{}]",
+                "{}: expected reviewer is absent — no stage:verified signer matches {expected_prefix} (under an accepted suite, if `[crypto] minimum_suite` is set); found [{}]",
                 path.display(),
                 found.join(", ")
             ),
@@ -832,7 +859,7 @@ impl std::fmt::Display for Problem {
                 f,
                 "{}: stage:verified is signed by {}…, a key anyone can derive — its passphrase is stored in einmo.toml, or it is the stock build key — so the stamp does not show who attested",
                 path.display(),
-                &pubkey[..pubkey.len().min(16)]
+                crate::signature::short_signer(pubkey, 16)
             ),
             Problem::MissingIdentifiedChecker { path, found } => write!(
                 f,
@@ -840,7 +867,7 @@ impl std::fmt::Display for Problem {
                 path.display(),
                 found
                     .iter()
-                    .map(|key| format!("{}…", &key[..key.len().min(16)]))
+                    .map(|key| format!("{}…", crate::signature::short_signer(key, 16)))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -910,7 +937,8 @@ fn weak_prefix(level: ValidationLevel, setting: &'static str, prefix: &str) -> O
 
 fn evaluate_verified_attestation(
     file: &EinmoFile,
-    expected_prefix: Option<&str>,
+    expected_names: &[&str],
+    expected_suite: Option<crate::SignatureSuite>,
     classifier: &crate::census::SignerClassifier,
 ) -> AttestationPolicyResult {
     let verified_signers: Vec<String> = file
@@ -925,10 +953,20 @@ fn evaluate_verified_attestation(
         .filter(|pubkey| crate::signature::is_computer_key(pubkey))
         .cloned()
         .collect::<Vec<_>>();
-    let expected_reviewer_match = expected_prefix.map(|prefix| {
-        verified_signers
-            .iter()
-            .any(|pubkey| pubkey.starts_with(prefix))
+    // The reviewer's attestation: a `stage:verified` stamp from the named
+    // key and, when a suite is required, under that suite. A stamp under
+    // another suite is not the reviewer's attestation, whoever's key it is.
+    // (The reviewer may be configured under several names: their key
+    // under each suite. Any of them, under an accepted suite, is theirs.)
+    let expected_reviewer_match = (!expected_names.is_empty()).then(|| {
+        file.stamps().entries().iter().any(|stamp| {
+            let name = crate::signature::signer_identity(stamp.pubkey_hex());
+            stamp.key() == Stage::Verified.stamp_key()
+                && expected_names
+                    .iter()
+                    .any(|expected| name.starts_with(expected))
+                && expected_suite.is_none_or(|minimum| stamp.suite() >= minimum)
+        })
     });
     let mut public_key_offenders = verified_signers
         .iter()
@@ -1391,6 +1429,28 @@ impl EinmoTestRunner {
                     path: rel.clone(),
                 });
             }
+            // Signed at this stage, but only under a suite the repository
+            // no longer accepts. (Not `generated/`: the work file attests
+            // nothing and is rebuilt on every run.)
+            if let Some(minimum) = self
+                .config
+                .minimum_suite()
+                .filter(|_| stage != Stage::Generated)
+            {
+                let mut own = file
+                    .stamps()
+                    .entries()
+                    .iter()
+                    .filter(|stamp| stamp.key() == stage.stamp_key())
+                    .peekable();
+                if own.peek().is_some() && !own.any(|stamp| stamp.suite() >= minimum) {
+                    out.push(Problem::BelowMinimumSuite {
+                        stage,
+                        path: rel.clone(),
+                        minimum,
+                    });
+                }
+            }
             if file.advisory().is_some() {
                 out.push(Problem::UnsignedTextInStage {
                     stage,
@@ -1430,16 +1490,18 @@ impl EinmoTestRunner {
         let dir = self.config.stage_dir(Stage::Verified);
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
-        let expected_prefix = self.config.reviewer_key_prefix().map(str::to_string);
+        let expected_names = self.config.reviewer_key_names();
+        // For messages: the name, or the names with "or" between them.
+        let expected_prefix = (!expected_names.is_empty()).then(|| expected_names.join(" or "));
         // Built once: it derives the key of every passphrase stored in
         // einmo.toml, and each derivation is a deliberate Argon2id cost.
         let classifier = crate::census::SignerClassifier::new(&self.config);
         let mut out = Vec::new();
-        if let Some(prefix) = &expected_prefix {
+        for name in &expected_names {
             out.extend(weak_prefix(
                 ValidationLevel::Verified,
                 "reviewer_key_prefix",
-                prefix,
+                name,
             ));
         }
         // Something is held out as verified, and nothing says by whom it
@@ -1452,8 +1514,12 @@ impl EinmoTestRunner {
             let Ok(file) = EinmoFile::from_file(&path) else {
                 continue; // SignatureInvalid is reported by the stage-pair check
             };
-            let policy =
-                evaluate_verified_attestation(&file, expected_prefix.as_deref(), &classifier);
+            let policy = evaluate_verified_attestation(
+                &file,
+                &expected_names,
+                self.config.minimum_suite(),
+                &classifier,
+            );
             let mut artifact_problems = Vec::new();
             if policy.verified_signers.is_empty() {
                 artifact_problems.push(Problem::MissingVerifiedAttestation { path: rel.clone() });
@@ -1474,7 +1540,13 @@ impl EinmoTestRunner {
             if let (Some(false), Some(prefix)) =
                 (policy.expected_reviewer_match, expected_prefix.as_ref())
             {
-                let mut found = policy.verified_signers.clone();
+                // Each key found, by its name: a version-1 key itself, the
+                // hash of the whole of any other.
+                let mut found: Vec<String> = policy
+                    .verified_signers
+                    .iter()
+                    .map(|key| crate::signature::signer_identity(key).into_owned())
+                    .collect();
                 found.sort();
                 found.dedup();
                 artifact_problems.push(Problem::MissingExpectedReviewer {
@@ -1493,9 +1565,10 @@ impl EinmoTestRunner {
     /// Has the configured reviewer's key signed anything in `checked/` at a
     /// stage below verified? Asked only when a reviewer key is configured.
     fn reviewer_key_below_verified_problems(&self) -> Result<Vec<Problem>> {
-        let Some(prefix) = self.config.reviewer_key_prefix().filter(|p| !p.is_empty()) else {
+        let names = self.config.reviewer_key_names();
+        if names.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         let dir = self.config.stage_dir(Stage::Checked);
         let (present, _) =
             crate::stage::walk_input_tree_reporting(&dir, self.config.walk_depth_limit())?;
@@ -1505,8 +1578,12 @@ impl EinmoTestRunner {
                 continue; // reported by the stage-pair check
             };
             for stamp in file.stamps().entries() {
+                let name = crate::signature::signer_identity(stamp.pubkey_hex());
+                // The danger is re-labelling; a stamp that signs its own
+                // stage name cannot be re-labelled and is not reported.
                 if stamp.key() != Stage::Verified.stamp_key()
-                    && stamp.pubkey_hex().starts_with(prefix)
+                    && !stamp.signs_its_stage_name()
+                    && names.iter().any(|reviewer| name.starts_with(reviewer))
                 {
                     out.push(Problem::ReviewerKeyBelowVerified {
                         path: rel.clone(),
@@ -1553,10 +1630,14 @@ impl EinmoTestRunner {
                 .collect();
             found.sort();
             found.dedup();
-            if !found
-                .iter()
-                .any(|key| classifier.is_identified_checker(key))
-            {
+            // A listed checker vouches only through a stamp under a suite
+            // the repository accepts.
+            let vouched = file.stamps().entries().iter().any(|stamp| {
+                stamp.key() == Stage::Checked.stamp_key()
+                    && self.config.accepts_suite(stamp.suite())
+                    && classifier.is_identified_checker(stamp.pubkey_hex())
+            });
+            if !vouched {
                 out.push(Problem::MissingIdentifiedChecker { path: rel, found });
             }
         }

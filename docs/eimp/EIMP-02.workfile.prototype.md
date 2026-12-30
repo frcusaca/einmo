@@ -246,6 +246,16 @@ Fixed on the branch, each with a test:
 
 ## If this branch were merged: what changes, and for whom
 
+**The maintainer's answer, 2026-12-30: "Wait for a real key."** This
+branch stays unmerged until the maintainer has run enroll, attest and
+verify with a physical security key. It is level with `jia`, which that
+day took in review coverage and the post-quantum stamp. Bringing it level
+needed one change of substance: who the reviewer is, for an enrollment or
+a roster, is now decided by the signer's name and the reviewer's list of
+names, as everywhere else — it was decided by the leading characters of
+the key, which a post-quantum key's maker can choose. No test of its own:
+making such a key needs a generator the test suite does not have.
+
 Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
 progressively"). Merging, and moving `EIMP-02` out of `Draft`, are the
 maintainer's.
@@ -304,6 +314,12 @@ security-key-shaped public key — and the only thing that stops that counting
 is a person reading the enrollment file before it is committed.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The maintainer's answer (wait for a real key); the branch
+brought level with `jia` after two merges there, and the one change of
+substance that needed.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)
