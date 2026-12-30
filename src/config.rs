@@ -930,7 +930,9 @@ impl TestConfig {
         let pubkey = crate::signature::StageKeypair::derive(passphrase).pubkey_hex();
         // (`EIMP-91` prototype.) A reviewer may be named by a composite key
         // as well, and a prefix does not say which kind it is of.
-        let composite = crate::signature::composite_pubkey_hex(passphrase).starts_with(prefix);
+        let composite =
+            crate::signature::signer_identity(&crate::signature::composite_pubkey_hex(passphrase))
+                .starts_with(prefix);
         if pubkey.starts_with(prefix) || composite {
             return Err(EinmoError::Config(format!(
                 "this is the reviewer's key, and it may only sign at the verified stage. A \

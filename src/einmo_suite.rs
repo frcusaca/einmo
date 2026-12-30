@@ -772,7 +772,7 @@ impl std::fmt::Display for Problem {
                 "{}: the reviewer's key {}… signed at {stamp}; a signature does not cover its \
                  stage name, so this one can be re-labelled as a verified attestation",
                 path.display(),
-                &pubkey[..pubkey.len().min(16)]
+                crate::signature::short_signer(pubkey, 16)
             ),
             Problem::NoReviewerKeyConfigured => write!(
                 f,
@@ -833,7 +833,7 @@ impl std::fmt::Display for Problem {
                 f,
                 "{}: stage:verified is signed by {}…, a key anyone can derive — its passphrase is stored in einmo.toml, or it is the stock build key — so the stamp does not show who attested",
                 path.display(),
-                &pubkey[..pubkey.len().min(16)]
+                crate::signature::short_signer(pubkey, 16)
             ),
             Problem::MissingIdentifiedChecker { path, found } => write!(
                 f,
@@ -841,7 +841,7 @@ impl std::fmt::Display for Problem {
                 path.display(),
                 found
                     .iter()
-                    .map(|key| format!("{}…", &key[..key.len().min(16)]))
+                    .map(|key| format!("{}…", crate::signature::short_signer(key, 16)))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -927,7 +927,7 @@ fn evaluate_verified_attestation(
     let expected_reviewer_match = expected_prefix.map(|prefix| {
         file.stamps().entries().iter().any(|stamp| {
             stamp.key() == Stage::Verified.stamp_key()
-                && stamp.pubkey_hex().starts_with(prefix)
+                && crate::signature::signer_identity(stamp.pubkey_hex()).starts_with(prefix)
                 && expected_suite.is_none_or(|minimum| stamp.suite() >= minimum)
         })
     });
@@ -1541,7 +1541,7 @@ impl EinmoTestRunner {
             };
             for stamp in file.stamps().entries() {
                 if stamp.key() != Stage::Verified.stamp_key()
-                    && stamp.pubkey_hex().starts_with(prefix)
+                    && crate::signature::signer_identity(stamp.pubkey_hex()).starts_with(prefix)
                 {
                     out.push(Problem::ReviewerKeyBelowVerified {
                         path: rel.clone(),

@@ -278,13 +278,14 @@ pub fn confirm_stage_signatures(
             .strip_prefix(path)
             .unwrap_or(&file_path)
             .to_path_buf();
-        let matched =
-            match &stage_key {
-                None => file.stamps().stamped_by(pubkey_prefix),
-                Some(key) => file.stamps().entries().iter().any(|stamp| {
-                    stamp.key() == key && stamp.pubkey_hex().starts_with(pubkey_prefix)
-                }),
-            };
+        let matched = match &stage_key {
+            None => file.stamps().stamped_by(pubkey_prefix),
+            Some(key) => file.stamps().entries().iter().any(|stamp| {
+                stamp.key() == key
+                    && crate::signature::signer_identity(stamp.pubkey_hex())
+                        .starts_with(pubkey_prefix)
+            }),
+        };
         if matched {
             report.matched.push(rel);
         } else {
