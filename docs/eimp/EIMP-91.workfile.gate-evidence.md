@@ -505,8 +505,8 @@ Consequences, each the maintainer's to weigh:
   `a_nearer_file_narrows_the_reviewers_names_and_cannot_add_one`,
   `one_einmo_toml_names_the_reviewer_through_a_migration` (end to end:
   before the minimum, minimum set too early, after). Not done: the library
-  type still has `reviewer_key_prefix()` returning the first name; README
-  §configuration on this branch does not describe the list.
+  type still has `reviewer_key_prefix()` returning the first name. (README
+  on this branch describes the list since 2026-12-30.)
 - Nothing in a file links a reviewer's version-1 key to their composite
   key. The link is the passphrase, at `restamp`.
 
@@ -542,7 +542,63 @@ malformed keys and signatures; suite switching and unknown suites; key
 derivation; `restamp` by another passphrase; the `einmo.toml` chain not
 lowering `minimum_suite`.
 
+## If this branch were merged: what changes, and for whom
+
+Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
+progressively"); the maintainer's standing word on this branch is "Keep on
+branch, I'll review". Merging, and moving `EIMP-91` out of `Draft`, are
+the maintainer's.
+
+- **A suite that sets nothing new**: every gate gives the result it gave
+  before. Existing artifacts verify unchanged and are not rewritten; new
+  promotions make the same version-1 stamps. The test suite's legacy
+  fixtures pass untouched.
+- **What an existing suite can newly be handed**: an artifact carrying a
+  stamp line of a new kind (the claim stamp, choice 7), in a file that
+  still begins `#einmo 1`. A version of einmo from before the merge does
+  not know that line. That is a file-format addition, and the reason this
+  is a protocol decision (`EIMP-91.md` §S.9).
+- **Opt-in, each off unless set**: `einmo restamp`; `promote
+  --post-quantum`; `[signing] also_stamp_suite`; `[crypto] minimum_suite`
+  (with it, gates fail on artifacts whose stage stamps are all under an
+  older suite); `reviewer_key_prefix` as a list.
+- **Output that changes for everyone**: `einmo show` prints `suite=` on
+  claim stamps; `einmo census` counts stamps per suite, in text and JSON;
+  the review server's stamp entries gain `suite` and `post_quantum`.
+  Additions only.
+- **Size**: each post-quantum stamp adds about 9 kB to its artifact.
+- **Dependencies**: one, `fips204` 0.5.2 (ML-DSA-65), by the author of the
+  `fips205` crate `jia` already uses for seals. It claims no independent
+  audit. The composite construction on top of it is einmo's code
+  (`src/composite.rs`, about 500 lines), checked against the RFC's
+  published vector and a second implementation
+  (`scripts/eimp91_crosscheck`).
+- **The library**: a new public module `composite`; `SignatureSuite`,
+  `SuiteStatus` and `RestampReport` exported; `TestConfig` gains the
+  minimum suite and the reviewer's name list; one new `Problem` variant,
+  `BelowMinimumSuite` (a `match` over `Problem` without a wildcard arm
+  stops compiling).
+- **Open, from the second review, and not fixable by a patch**: `restamp`
+  cannot tell a relabelled version-1 stamp from a real one (finding 2 — it
+  now lists what it will sign at verified); `minimum_suite` at `output`
+  and `checked` is met by anyone's post-quantum stamp (finding 3); without
+  `minimum_suite` a post-quantum stamp can be removed unnoticed (finding
+  4).
+- **The plan** (`docs/eimp/EIMP-91.plan.md`): its protocol gate is
+  unanswered and no box is checked. The branch names one thing
+  differently: the plan's `einmo audit-crypto` is `einmo census` here.
+  The plan's status schedule (dates for deprecating the legacy suite) is
+  not built: on the branch the legacy suite is accepted indefinitely.
+- **The agent-identity branch** (`eimp-12-agent-identity-prototype`) is
+  built on this one and cannot merge before it.
+
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "If this branch were merged: what changes, and for
+whom"; noted that the README on the branch now describes the reviewer's
+name list.
 
 **Date**: 2026-12-30
 **Updated By**: Claude Code (Fable 5.2)

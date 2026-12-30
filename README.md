@@ -559,13 +559,32 @@ also_stamp_suite = "mldsa65-ed25519-sha512-argon2id-v1"
   stamps per suite and says which suites are post-quantum.
 - Each such stamp adds about 9 kB to the artifact.
 
-**Requiring it.** A reviewer is named by a prefix of their key, and the
-post-quantum key is a different key. Set `reviewer_key_prefix` to a prefix
-of the reviewer's post-quantum key (`einmo restamp … --json` prints it as
-`pubkey`; `einmo census --json` lists it) and the verified gate passes
-only on artifacts that carry their post-quantum attestation: one with only
-the version-1 stamp fails as `missing-expected-reviewer` until it is
-restamped.
+**Requiring it.** The reviewer's post-quantum key is a different key, and
+it has a different kind of name. A version-1 key is named by its own 64
+hex characters. A post-quantum key is named by the **SHA-256 of the whole
+key** — never by its leading characters, which whoever makes such a key
+can choose. `einmo restamp … --json` and `einmo census --json` print the
+name as `signer`, and `einmo show --full-keys` as `signer=`.
+
+`reviewer_key_prefix` may hold one name or a list of the same person's
+names:
+
+```toml
+[signing]
+reviewer_key_prefix = [
+  "a1b2c3f606f19132f950c9aab64407f7fc1ebc706ecf5ec4cfd8c04ec357a7d2",  # their version-1 key
+  "5d0c3e9a4b7f21886c1d0e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d",  # their post-quantum name
+]
+```
+
+A stamp from either counts as the reviewer's, so the same `einmo.toml`
+serves before, during and after the move; which stamps count at all is
+`minimum_suite`'s to say, below. Name only the post-quantum key and the
+verified gate passes only on artifacts that carry that attestation: one
+with only the version-1 stamp fails as `missing-expected-reviewer` until
+it is restamped. Nothing in a file links the two names; the link is the
+reviewer's passphrase, and the list in `einmo.toml` is someone's statement
+that they are one person.
 
 **Requiring it everywhere: `[crypto] minimum_suite`.**
 
@@ -589,15 +608,21 @@ Moving a repository over, from the bottom up:
 2. Whoever signed each stage runs `einmo restamp <suite> <stage>` with
    their own passphrase: `output` (usually the computer key), then
    `checked`, then the reviewer at `verified`. Nobody can do it for them.
-3. Name the reviewer by their post-quantum key, then set `minimum_suite`.
+3. Add the reviewer's post-quantum name to `reviewer_key_prefix`, then set
+   `minimum_suite`.
 
 A gate reports problems in both stages of the link it checks, so
 `--level checked` stays red until `output` has been brought forward too.
 
-What it does **not** do yet: no gate requires a post-quantum stamp unless
-the reviewer is named that way, new promotions still make version-1
-stamps, and the version-1 stamps beside it
-are as forgeable as before by anyone who can break Ed25519. The choices
+What it does **not** do: until `minimum_suite` is set, a post-quantum
+stamp protects nothing — remove it and a valid version-1 file is left,
+and no gate notices. No gate requires a post-quantum stamp unless
+`minimum_suite` is set or the reviewer is named only that way; new
+promotions still make version-1 stamps as well; and those are as
+forgeable as before by anyone who can break Ed25519. `restamp` repeats
+whatever stamp of that stage your key made, and a version-1 stamp does
+not sign its stage name, so at `verified` it lists what it will sign
+first: read that list. The choices
 made in the prototype are listed for review in
 `docs/eimp/EIMP-91.workfile.gate-evidence.md`.
 
@@ -1627,7 +1652,9 @@ restriction:
 - `verified_source = "interactive"` set anywhere in the chain holds;
 - `reviewer_key_prefix` and `section_signer_prefix` name who must sign: a
   nearer file may make the prefix longer (the same key, named more
-  exactly) and may not name a different key;
+  exactly) and may not name a different key. Where `reviewer_key_prefix`
+  is a list, a nearer file may lengthen a name or leave one out, and may
+  not add one;
 - `checker_key_prefixes`: a nearer file may narrow the list and may not add
   a key to it; an empty list does not switch the requirement off.
 
@@ -2577,6 +2604,14 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: On the `eimp-91-stamp-format-prototype` branch: "Requiring it"
+rewritten — a post-quantum key is named by the SHA-256 of the whole key,
+and `reviewer_key_prefix` may be a list; the migration step and the
+`einmo.toml` chain rule say so; "what it does not do" now states that a
+post-quantum stamp protects nothing until `minimum_suite` is set.
 
 **Date**: 2026-12-29 (prototype branch)
 **Updated By**: Claude Code (Fable 5.2)
