@@ -165,6 +165,7 @@ number given.
 | 1 | **A new stamp format** (`EIMP-91`): a stamp that signs its own stage name, timestamp, producer and suite identity, names its algorithm, and is a composite of ML-DSA-65 and Ed25519 | Accept. It is the only cure for D31 (a `checked` signature re-labelled `verified`) and D36 (a review replayed in another suite), and it is pillar 4. ML-DSA-65 rather than -87 because RFC 10073 pairs only -65 with Ed25519; both candidate libraries pass NIST's sample vectors | Pillars 1, 3, 4; the shared protocol gate with `EIMP-81`, `-02`, `-12`, `-22` |
 | 1a | **Maintainer, 2026-12-29: prototype `EIMP-91` on a branch.** The format is to be built on a separate branch with tests and test vectors; `jia` and the EIMP's `Draft` status stay as they are until the maintainer has reviewed the code. This is not acceptance of decision 1 | — | A reviewable implementation |
 | 1b | **Maintainer, 2026-12-29 (second set of answers).** (i) `EIMP-91`: keep the prototype on its branch; the maintainer will review it. (ii) `EIMP-02` and `EIMP-12`: prototype both on branches, as with `EIMP-91` — tests, `jia` and the `Draft` statuses untouched, nothing merges before the maintainer has reviewed the code. Not acceptance of either. (iii) A reader refuses any artifact not byte-for-byte in einmo's canonical form: decided yes, implemented the same day (D106). (iv) Decision 17: read every `einmo.toml` from the suite up to the repository root, the stricter setting winning | — | Reviewable implementations; closes D98 |
+| 1c | **Built 2026-12-29, awaiting the maintainer's review — three prototype branches, none merged, all three EIMPs still `Draft`.** Each branch carries a workfile listing what it holds, how to run it, every choice made, and what is not built: `eimp-91-stamp-format-prototype` → `docs/eimp/EIMP-91.workfile.gate-evidence.md` §"The prototype branch"; `eimp-12-agent-identity-prototype` (built on the `EIMP-91` branch) → `docs/eimp/EIMP-12.workfile.prototype.md`; `eimp-02-human-presence-prototype` (built on `jia`; changes no artifact's format) → `docs/eimp/EIMP-02.workfile.prototype.md`. **Both `EIMP-12` and `EIMP-02` branches were attacked by an independent reviewer on 2026-12-29**: each workfile has a section "Independent review" listing what was reproduced and fixed, and what is open because it needs a design decision (chiefly: a revocation or removal is undone by deleting its file; a claim can be backdated; one touch covers everything pending). A fourth, **made without asking** on the pattern of the other three: `eimp-22-review-coverage-prototype` (built on `jia`; `EIMP-22` §S.3 only, a coverage view before confirming; no format change) → `docs/eimp/EIMP-22.workfile.prototype.md`. The `EIMP-02` prototype was checked against `ssh-keygen` and **not with a real security key** | — | The maintainer's review of each branch's numbered choices |
 | 2 | **Evidence a person was present** (`EIMP-02`): a hardware authenticator's touch-gated signature; meanwhile a per-reviewer key-derivation salt | Accept the hardware path; decide the salt with decision 1, since it changes derived keys. Today a reviewer's passphrase can be guessed offline (D29) | Pillar 1 |
 | 3 | ~~Should the verified gate fail when no `reviewer_key_prefix` is configured?~~ **Decided 2026-12-29: yes.** Implemented the same day (D88): a suite holding verified artifacts with no reviewer named fails with `no-reviewer-key-configured` | — | Done |
 | 4 | `EIMP-12` (agent identity, delegation, the signed review claim) | Accept in principle; it shares decision 1's format change | Pillar 3 |
@@ -296,6 +297,22 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-29 (7)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Row 1c: the `EIMP-12` and `EIMP-02` prototype branches were
+attacked by an independent reviewer; where the fixed and open findings are.
+
+**Date**: 2026-12-29 (6)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Row 1c: added the `EIMP-22` coverage-view prototype branch,
+made without asking the maintainer, and where its workfile is.
+
+**Date**: 2026-12-29 (5)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Decisions awaiting the maintainer": added row 1c — the three
+prototype branches (`EIMP-91`, `EIMP-12`, `EIMP-02`) are built and pushed,
+none merged, each with a workfile of its choices; where each workfile is.
 
 **Date**: 2026-12-29 (4)
 **Updated By**: Claude Code (Fable 5.2)
