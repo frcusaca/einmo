@@ -287,10 +287,11 @@ Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
 progressively"). Merging, and moving `EIMP-12` out of `Draft`, are the
 maintainer's.
 
-- **It cannot merge alone.** The branch is built on
-  `eimp-91-stamp-format-prototype` and contains all of it; everything in
-  that branch's own list (`EIMP-91.workfile.gate-evidence.md` §"If this
-  branch were merged") comes with it.
+- **It now stands on `jia` alone.** The post-quantum branch it was built
+  on was merged into `jia` on 2026-12-30, and so was review coverage; this
+  branch is level with both. The maintainer's answer that day accepted the
+  post-quantum stamp and not this branch's statement record: it stays
+  here.
 - **A suite with no delegation and no `[agents]` section**: every gate
   gives the result it gave, with three exceptions, each a tightening.
   (1) A `statement:` line anywhere but directly before its own stage stamp
@@ -362,6 +363,11 @@ file to `einmo.agents/`; only the reviewer can make one that counts.
   too.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The post-quantum branch was merged into `jia`; this branch is
+level with it and now differs from `jia` by agent identity only.
 
 **Date**: 2026-12-30 (3)
 **Updated By**: Claude Code (Fable 5.2)

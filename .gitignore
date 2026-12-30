@@ -7,3 +7,4 @@ mcp.*
 # `generated`. Stage directory names are not einmo.toml-settable, so such a
 # suite has no escape today -- see EIMP-01.md S.1. No suite here has one.
 generated/
+.einmo-review.sock*

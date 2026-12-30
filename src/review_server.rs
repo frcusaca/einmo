@@ -330,10 +330,47 @@ async fn case_detail(
 pub struct BodyResponse {
     /// `(section name, section body)` pairs, STAMPS excluded.
     pub sections: Vec<(String, String)>,
+    /// (`EIMP-22` §S.5, prototype.) Sections that are plainly tables,
+    /// rendered as tables ([`crate::render`]). An addition to `sections`,
+    /// never instead of it: the text is what is signed.
+    #[serde(default)]
+    pub rendered: Vec<RenderedSection>,
     /// Where the artifact came from and who has signed it so far
     /// ([`crate::review::Provenance`]).
     #[serde(default)]
     pub provenance: ProvenanceResponse,
+}
+
+/// (`EIMP-22` §S.5, prototype.) One section rendered as a table: cells as
+/// data, for the client to draw with its own elements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedSection {
+    /// The section it renders.
+    pub section: String,
+    /// `tsv` or `csv`.
+    pub renderer: String,
+    /// Column names, where the section has them.
+    pub header: Option<Vec<String>>,
+    /// The rows of cells.
+    pub rows: Vec<Vec<String>>,
+    /// [`crate::render::Rendering::digest`]: names what was shown.
+    pub digest: String,
+}
+
+fn rendered_sections(sections: &[(String, String)]) -> Vec<RenderedSection> {
+    sections
+        .iter()
+        .filter_map(|(name, text)| {
+            let rendering = crate::render::render(text)?;
+            Some(RenderedSection {
+                section: name.clone(),
+                renderer: rendering.renderer.to_string(),
+                digest: rendering.digest(),
+                header: rendering.header,
+                rows: rendering.rows,
+            })
+        })
+        .collect()
 }
 
 /// [`crate::review::Provenance`] on the wire.
@@ -401,6 +438,7 @@ async fn case_body(
     let review = state.get(session)?;
     let body = review.body(&id, stage).map_err(ApiError::from)?;
     Ok(Json(BodyResponse {
+        rendered: rendered_sections(&body.sections),
         sections: body.sections,
         provenance: body.provenance.into(),
     }))
@@ -726,6 +764,52 @@ impl From<crate::review::ActiveClaim> for ClaimResponse {
 }
 
 /// `GET /einmo/<session>/plan` response body — a preview of what
+/// (`EIMP-22` §S.3, prototype.) The coverage of the pending promotions to
+/// one stage, as numbers and as the text a reviewer is shown.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CoverageResponse {
+    /// The destination stage.
+    pub to: String,
+    /// Cases about to be promoted there.
+    pub total: usize,
+    /// Of those, new or changed against what the destination holds (or
+    /// with a source that cannot be read).
+    pub changed: usize,
+    /// Of those, the same as the destination holds where no key the suite
+    /// names signed it there.
+    #[serde(default)]
+    pub unvouched: usize,
+    /// Never served to this session.
+    pub never_opened: usize,
+    /// Never served, and new, changed, or matching a destination no named
+    /// key signed, by id: what needs a look before signing.
+    pub changed_never_opened: Vec<String>,
+    /// [`crate::Coverage::summary`]: the view in words.
+    pub summary: String,
+}
+
+impl From<crate::Coverage> for CoverageResponse {
+    fn from(coverage: crate::Coverage) -> Self {
+        CoverageResponse {
+            to: coverage.to.dir_name().to_string(),
+            total: coverage.cases.len(),
+            changed: coverage.cases.iter().filter(|case| case.changed).count(),
+            unvouched: coverage
+                .cases
+                .iter()
+                .filter(|case| !case.changed && !case.vouched)
+                .count(),
+            never_opened: coverage.never_opened(),
+            changed_never_opened: coverage
+                .changed_never_opened()
+                .into_iter()
+                .map(|id| id.as_str().to_string())
+                .collect(),
+            summary: coverage.summary(),
+        }
+    }
+}
+
 /// `POST … /execute` would do right now; also the end-of-pass summary the
 /// client renders (EIMP-2 §5).
 #[derive(Debug, Serialize, Deserialize)]
@@ -748,6 +832,10 @@ pub struct PlanResponse {
     /// ([`EinmoReview::promotion_effects`]). Advisory.
     #[serde(default)]
     pub effects: Vec<PromotionEffectResponse>,
+    /// (`EIMP-22` §S.3, prototype.) What the pending promotions rest on,
+    /// per destination stage ([`EinmoReview::coverage`]). Advisory.
+    #[serde(default)]
+    pub coverage: Vec<CoverageResponse>,
     /// Names this plan and the content each decision was made on
     /// ([`EinmoReview::plan_digest`]). Sent back as `plan` in the execute
     /// request, it makes the execution apply to this plan or to nothing.
@@ -812,6 +900,7 @@ async fn get_plan(
         .collect();
     Ok(Json(PlanResponse {
         digest: review.plan_digest(&plan),
+        coverage: review.coverage().into_iter().map(Into::into).collect(),
         unopened,
         evaluator_errors,
         effects,
@@ -1640,6 +1729,32 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body: BodyResponse = body_json(resp).await;
         assert!(body.sections.iter().any(|(name, _)| name == "OUTPUT"));
+    }
+
+    /// (`EIMP-22` §S.5, prototype.) A section that is a table comes back
+    /// rendered as well as in full; one that is not, only in full.
+    #[test]
+    fn a_table_section_is_rendered_beside_its_text() {
+        let sections = vec![
+            ("INPUT".to_string(), "name,n\na,1\n".to_string()),
+            ("OUTPUT".to_string(), "it printed some prose".to_string()),
+        ];
+        let rendered = rendered_sections(&sections);
+        let [only] = &rendered[..] else {
+            panic!("{rendered:?}");
+        };
+        assert_eq!(
+            (only.section.as_str(), only.renderer.as_str()),
+            ("INPUT", "csv")
+        );
+        assert_eq!(only.rows, [["name", "n"], ["a", "1"]]);
+        assert_eq!(
+            only.digest,
+            crate::render::render("name,n\na,1\n").unwrap().digest()
+        );
+        // A response from before this field existed still reads.
+        let old: BodyResponse = serde_json::from_str(r#"{"sections":[["OUTPUT","x"]]}"#).unwrap();
+        assert!(old.rendered.is_empty());
     }
 
     #[tokio::test]
@@ -2832,6 +2947,28 @@ mod tests {
         let plan: PlanResponse = body_json(app.clone().oneshot(plan_req()).await.unwrap()).await;
         assert_eq!(plan.actions.len(), 1);
         assert_eq!(plan.unopened, ["a.foo"]);
+        // (`EIMP-22` prototype.) The same, as the coverage view: one case,
+        // new at checked, not opened.
+        let [coverage] = &plan.coverage[..] else {
+            panic!("{:?}", plan.coverage);
+        };
+        assert_eq!(
+            (
+                coverage.to.as_str(),
+                coverage.total,
+                coverage.changed,
+                coverage.never_opened
+            ),
+            ("checked", 1, 1, 1)
+        );
+        assert_eq!(coverage.changed_never_opened, ["a.foo"]);
+        assert!(
+            coverage
+                .summary
+                .contains("(1 of them NEW, CHANGED, OR SIGNED THERE BY NO NAMED KEY)"),
+            "{}",
+            coverage.summary
+        );
 
         let req = Request::get(format!("/einmo/{session}/cases/a.foo/body/output"))
             .body(Body::empty())
@@ -2842,6 +2979,8 @@ mod tests {
         );
         let plan: PlanResponse = body_json(app.oneshot(plan_req()).await.unwrap()).await;
         assert!(plan.unopened.is_empty(), "{:?}", plan.unopened);
+        assert_eq!(plan.coverage[0].never_opened, 0);
+        assert!(plan.coverage[0].changed_never_opened.is_empty());
     }
 
     /// The plan names a pending promotion whose result records an

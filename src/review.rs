@@ -394,6 +394,139 @@ pub struct ReviewItem {
     pub flags: Vec<crate::RaisedFlag>,
 }
 
+/// (`EIMP-22` §S.3, prototype.) One case among the pending promotions to
+/// a stage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoveredCase {
+    /// The case.
+    pub id: EinmoId,
+    /// Whether promoting it changes what the destination holds: there is
+    /// nothing there yet, or something else — or the source cannot be
+    /// read, so nothing can be said for it.
+    pub changed: bool,
+    /// Where the destination already holds the same content: whether a
+    /// key this suite NAMES signed it there (the reviewer at verified; a
+    /// listed checker or the reviewer at checked). "The same as what is
+    /// there" means little when anybody could have put it there.
+    pub vouched: bool,
+    /// Whether this session served its source as it now stands
+    /// ([`EinmoReview::was_opened`]). Served is not read.
+    pub opened: bool,
+}
+
+impl CoveredCase {
+    /// Whether signing this without having looked would be signing for
+    /// something nobody the suite names has vouched for: it is new or
+    /// changed, or it matches a destination no named key signed.
+    #[must_use]
+    pub fn needs_a_look(&self) -> bool {
+        self.changed || !self.vouched
+    }
+}
+
+/// (`EIMP-22` §S.3, prototype.) What the pending promotions to one stage
+/// rest on. See [`EinmoReview::coverage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coverage {
+    /// The destination stage.
+    pub to: Stage,
+    /// Every case about to be promoted there, in id order.
+    pub cases: Vec<CoveredCase>,
+}
+
+impl Coverage {
+    fn count(&self, which: impl Fn(&CoveredCase) -> bool) -> (usize, usize) {
+        let of: Vec<&CoveredCase> = self.cases.iter().filter(|case| which(case)).collect();
+        (of.len(), of.iter().filter(|case| case.opened).count())
+    }
+
+    /// The cases never served that need a look
+    /// ([`CoveredCase::needs_a_look`]), in id order: what is about to be
+    /// signed for unseen *and* unvouched.
+    #[must_use]
+    pub fn changed_never_opened(&self) -> Vec<&EinmoId> {
+        self.cases
+            .iter()
+            .filter(|case| case.needs_a_look() && !case.opened)
+            .map(|case| &case.id)
+            .collect()
+    }
+
+    /// How many cases were never served, whatever their kind.
+    #[must_use]
+    pub fn never_opened(&self) -> usize {
+        self.cases.iter().filter(|case| !case.opened).count()
+    }
+
+    /// The view a reviewer is shown before signing, in words rather than
+    /// a percentage. "Served" is used, not "opened" or "seen": it is what
+    /// einmo can know.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let stage = self.to.dir_name();
+        let verb = if self.to == Stage::Verified {
+            "attesting"
+        } else {
+            "promoting"
+        };
+        let mut text = format!("{verb} {} case(s) to {stage}\n", self.cases.len());
+        let mut line = |label: String, (all, served): (usize, usize)| {
+            text.push_str(&format!(
+                "  {label:<52} {all:>5}    served to this session {served:>5}\n"
+            ));
+        };
+        line(
+            format!("new or changed against {stage}"),
+            self.count(|case| case.changed),
+        );
+        line(
+            format!("same as {stage} holds, signed there by a named key"),
+            self.count(|case| !case.changed && case.vouched),
+        );
+        let unvouched = self.count(|case| !case.changed && !case.vouched);
+        if unvouched.0 > 0 {
+            line(
+                format!("same as {stage} holds, which NO NAMED KEY signed"),
+                unvouched,
+            );
+        }
+        let never = self.never_opened();
+        let unseen = self.changed_never_opened();
+        let note = if never == 0 {
+            String::new()
+        } else if unseen.is_empty() {
+            "   (all already signed there by a named key)".to_string()
+        } else {
+            format!(
+                "   ({} of them NEW, CHANGED, OR SIGNED THERE BY NO NAMED KEY)",
+                unseen.len()
+            )
+        };
+        text.push_str(&format!(
+            "  {:<52} {never:>5}{note}\n",
+            "never served to this session"
+        ));
+        // Names are quoted and escaped: a name is data, and must not be
+        // able to pass for a line of this text.
+        // The first names only: the view is read before signing, and a
+        // screen of names is not read. `changed_never_opened` has all.
+        const NAMED: usize = 20;
+        if unseen.len() > NAMED {
+            text.push_str(&format!(
+                "    (the first {NAMED} of {} follow)\n",
+                unseen.len()
+            ));
+        }
+        for id in unseen.into_iter().take(NAMED) {
+            text.push_str(&format!(
+                "    not served, and needs a look: {:?}\n",
+                id.as_str()
+            ));
+        }
+        text
+    }
+}
+
 /// Key custody, held separately from [`EinmoReview`] (`EIMP-1` §S.4). A
 /// `checked`-stage promotion always uses `to_checked`; a `verified`-stage
 /// promotion always uses `to_verified` (absent means the promotion cannot
@@ -1082,6 +1215,79 @@ impl EinmoReview {
         effects
     }
 
+    /// (`EIMP-22` §S.3, prototype.) What the pending promotions rest on,
+    /// one entry per destination stage that has any, verified last: how
+    /// many cases are new or changed against what the destination holds,
+    /// how many of each were opened in this session, and which were never
+    /// opened.
+    ///
+    /// Advisory, like [`unopened_promotions`](Self::unopened_promotions):
+    /// `execute` does not consult it, and "opened" means served to the
+    /// session, not read by a person.
+    #[must_use]
+    pub fn coverage(&self) -> Vec<Coverage> {
+        let effects = self.promotion_effects();
+        let classifier = crate::census::SignerClassifier::new(&self.config);
+        let mut by_stage: Vec<Coverage> = Vec::new();
+        // From the plan's own actions, so that the view counts exactly
+        // what the plan would do: a source that cannot be read has no
+        // effect to report, and is counted as changed and not served.
+        for action in self.plan().actions {
+            let PlannedAction::Promote { id, to } = action else {
+                continue;
+            };
+            let effect = effects
+                .iter()
+                .find(|(other, stage, _)| *other == id && *stage == to)
+                .map(|(_, _, effect)| *effect);
+            let from = source_stage_for_promote(&self.config, &id, to);
+            let changed = effect != Some(crate::PromotionEffect::SameContent);
+            let vouched = !changed && self.destination_is_vouched(&id, to, &classifier);
+            let case = CoveredCase {
+                changed,
+                vouched,
+                opened: effect.is_some() && from.is_some_and(|from| self.was_opened(&id, from)),
+                id,
+            };
+            match by_stage.iter_mut().find(|coverage| coverage.to == to) {
+                Some(coverage) => coverage.cases.push(case),
+                None => by_stage.push(Coverage {
+                    to,
+                    cases: vec![case],
+                }),
+            }
+        }
+        for coverage in &mut by_stage {
+            coverage
+                .cases
+                .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        }
+        by_stage.sort_by_key(|coverage| coverage.to);
+        by_stage
+    }
+
+    /// Whether what `to` holds for `id` carries that stage's stamp from a
+    /// key this suite names: the reviewer, or at checked a listed checker.
+    fn destination_is_vouched(
+        &self,
+        id: &EinmoId,
+        to: Stage,
+        classifier: &crate::census::SignerClassifier,
+    ) -> bool {
+        use crate::census::SignerClass;
+        let Ok(file) = EinmoFile::from_file(&id.to_stage_path(self.config.work_dir(), to)) else {
+            return false;
+        };
+        file.stamps().entries().iter().any(|stamp| {
+            stamp.key() == to.stamp_key()
+                && match classifier.classify(stamp.pubkey_hex()) {
+                    SignerClass::Reviewer => true,
+                    SignerClass::Checker => to == Stage::Checked,
+                    _ => false,
+                }
+        })
+    }
+
     /// A digest of `plan`: every action, and for each the content its
     /// decision was made on. Two plans with the same digest would do the
     /// same things to the same bytes.
@@ -1762,6 +1968,144 @@ mod tests {
         assert!(!review.was_opened(&a, Stage::Output));
         review.decide(a.clone(), Decision::Promote { to: Stage::Checked });
         assert_eq!(review.unopened_promotions(), [a]);
+    }
+
+    /// (`EIMP-22` §S.3, prototype.) The coverage view separates what is new
+    /// or changed from what the destination already holds, and says in
+    /// words which unopened cases are which.
+    #[test]
+    fn coverage_tells_unopened_and_unchanged_from_unopened_and_changed() {
+        let tmp = seeded_suite();
+        // Checked is signed by a checker the suite names.
+        let checker = "the checker's own passphrase";
+        let config = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Output);
+        EinmoSuite::scan(EinmoDirectory::new(config), None)
+            .unwrap()
+            .promote(
+                Stage::Output,
+                Stage::Checked,
+                &KeySource::from_passphrase(checker),
+                None,
+                None,
+            )
+            .unwrap();
+        let named = format!(
+            "[signing]\nchecker_key_prefixes = [\"{}\"]\n",
+            crate::signature::StageKeypair::derive(checker).pubkey_hex()
+        );
+        std::fs::write(tmp.path().join("einmo.toml"), &named).unwrap();
+        // `a` changes after checked was signed; `b` stays as checked has it.
+        write_input(tmp.path(), "a.foo", "{9+9+9;}");
+        generate_and_accept(tmp.path());
+        let review = EinmoReview::open(tmp.path());
+        let (a, b) = (id_of("a.foo"), id_of("b.foo"));
+        assert!(review.coverage().is_empty(), "nothing is pending");
+        for id in [&a, &b] {
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        }
+
+        let [coverage] = &review.coverage()[..] else {
+            panic!("one destination stage: {:?}", review.coverage());
+        };
+        assert_eq!(coverage.to, Stage::Checked);
+        let case = |id: &EinmoId, changed, vouched, opened| CoveredCase {
+            id: id.clone(),
+            changed,
+            vouched,
+            opened,
+        };
+        assert_eq!(
+            coverage.cases,
+            [case(&a, true, false, false), case(&b, false, true, false)]
+        );
+        assert_eq!(coverage.changed_never_opened(), [&a]);
+        let summary = coverage.summary();
+        assert!(
+            summary.starts_with("promoting 2 case(s) to checked\n"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("(1 of them NEW, CHANGED, OR SIGNED THERE BY NO NAMED KEY)"),
+            "{summary}"
+        );
+        // The name is quoted: it is data, not a line of the view.
+        assert!(
+            summary.contains("not served, and needs a look: \"a.foo\"\n"),
+            "{summary}"
+        );
+        assert!(!summary.contains("NO NAMED KEY signed"), "{summary}");
+
+        // The changed case served: what is left is all vouched for.
+        review.body(&a, Stage::Output).unwrap();
+        let coverage = &review.coverage()[0];
+        assert_eq!(
+            coverage.cases,
+            [case(&a, true, false, true), case(&b, false, true, false)]
+        );
+        assert!(coverage.changed_never_opened().is_empty());
+        assert_eq!(coverage.never_opened(), 1);
+        let summary = coverage.summary();
+        assert!(
+            summary.contains("(all already signed there by a named key)"),
+            "{summary}"
+        );
+
+        // Found by review: "the same as what is there" was trusted whoever
+        // had put it there. With the checker no longer named, `b` matches
+        // a destination nobody the suite names signed, and needs a look.
+        std::fs::remove_file(tmp.path().join("einmo.toml")).unwrap();
+        let unnamed = EinmoReview::open(tmp.path());
+        unnamed.decide(b.clone(), Decision::Promote { to: Stage::Checked });
+        let coverage = &unnamed.coverage()[0];
+        assert_eq!(coverage.cases, [case(&b, false, false, false)]);
+        assert_eq!(coverage.changed_never_opened(), [&b]);
+        let summary = coverage.summary();
+        assert!(
+            summary.contains("same as checked holds, which NO NAMED KEY signed"),
+            "{summary}"
+        );
+        std::fs::write(tmp.path().join("einmo.toml"), &named).unwrap();
+
+        // Everything served: no parenthesis at all.
+        review.body(&b, Stage::Output).unwrap();
+        let summary = review.coverage()[0].summary();
+        assert!(!summary.contains("   ("), "{summary}");
+
+        // Found by review: a pending promotion whose source can no longer
+        // be read was left out, so the view counted fewer cases than the
+        // plan. It is counted, as changed and not served.
+        let source = b.to_stage_path(tmp.path(), Stage::Output);
+        let bytes = std::fs::read(&source).unwrap();
+        std::fs::write(&source, &bytes[..bytes.len() / 2]).unwrap();
+        let coverage = &review.coverage()[0];
+        assert_eq!(coverage.cases.len(), 2);
+        assert_eq!(coverage.cases[1], case(&b, true, false, false));
+        std::fs::write(&source, &bytes).unwrap();
+
+        // A name cannot pass for a line of the view.
+        let forged = Coverage {
+            to: Stage::Checked,
+            cases: vec![case(
+                &id_of("pad  same as checked holds   999\u{202e}"),
+                true,
+                false,
+                false,
+            )],
+        };
+        let summary = forged.summary();
+        assert!(
+            summary.contains("\"pad  same as checked holds   999\\u{202e}\""),
+            "{summary}"
+        );
+
+        // Retractions and flags are not promotions and are not counted.
+        review.decide(
+            a.clone(),
+            Decision::Retract {
+                from: Stage::Checked,
+            },
+        );
+        assert_eq!(review.coverage()[0].cases.len(), 1);
     }
 
     /// Retractions and flags sign for nothing; only promotions are listed.

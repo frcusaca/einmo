@@ -555,6 +555,10 @@ lowering `minimum_suite`.
 
 ## If this branch were merged: what changes, and for whom
 
+**Merged into `jia` on 2026-12-30, on the maintainer's word** ("Yes, merge
+it" for review coverage; "Accept post-quantum, merge it" for the stamp
+format). The list below is what that merge changed.
+
 Asked for by the maintainer on 2026-12-30 ("prepare a merge … do them all
 progressively"); the maintainer's standing word on this branch is "Keep on
 branch, I'll review". Merging, and moving `EIMP-91` out of `Draft`, are
@@ -604,6 +608,11 @@ the maintainer's.
   built on this one and cannot merge before it.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (merged)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Noted that the branch was merged into `jia` on the
+maintainer's word of 2026-12-30.
 
 **Date**: 2026-12-30 (3)
 **Updated By**: Claude Code (Fable 5.2)

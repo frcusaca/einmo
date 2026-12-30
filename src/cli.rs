@@ -54,7 +54,7 @@ enum Command {
     /// moment a behavior change is consciously accepted as the new baseline,
     /// and nothing more.
     Promote(PromoteArgs),
-    /// PROTOTYPE (`EIMP-91`, a draft the maintainer has not accepted): add a
+    /// (`EIMP-91`; format accepted 2026-12-30.) Add a
     /// post-quantum stamp beside each stamp your passphrase already made at
     /// a stage.
     ///
@@ -157,7 +157,7 @@ struct PromoteArgs {
     /// Force the interactive prompt (skips tiers 1–4).
     #[arg(long)]
     interactive: bool,
-    /// PROTOTYPE (`EIMP-91`, a draft): also add this key's post-quantum
+    /// (`EIMP-91`.) Also add this key's post-quantum
     /// stamp to each promoted artifact, as `einmo restamp` would — one
     /// passphrase entry for both stamps.
     #[arg(long)]

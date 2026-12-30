@@ -412,6 +412,30 @@ presented with, and approves or amends:
 
 No production format change begins before this decision.
 
+**Decision, 2026-12-30.** Asked "The post-quantum branch (eimp-91) and the
+agent-identity branch (eimp-12, built on it) each add a new kind of stamp
+line that older einmo versions do not know … How do you want to proceed?",
+the maintainer answered: **"Accept post-quantum, merge it"** — the claim
+stamp as the prototype built it. The branch
+`eimp-91-stamp-format-prototype` was merged into `jia` the same day. What
+that settles, and what it does not:
+
+| Item | State |
+|---|---|
+| 1. Identifier and signed message | As built: `mldsa65-ed25519-sha512-argon2id-v1`; the claim stamp, a new line inside `#einmo 1` (`EIMP-91.workfile.gate-evidence.md`, choices 1, 7, 8) |
+| 2. Parameter set | ML-DSA-65 |
+| 3. Composition | RFC 10073's `id-MLDSA65-Ed25519-SHA512`, checked against its published vector |
+| 4. Crate | `fips204` 0.5.2; it claims no independent audit |
+| 5. Key derivation | As built: einmo's own, one Argon2id run (choice 3) |
+| 6. Deprecation and disallowance dates | **Not decided.** The legacy suite is accepted indefinitely |
+| 7. Golden vectors | In the test suite, both suites |
+| 8. Independent cryptographic review | **Not done in the sense meant here.** Two reviews by agents attacked the branch; no cryptographer has read it |
+
+The agent-identity branch's statement record was not accepted by this
+answer and stays on its branch. This EIMP's `status` line is unchanged:
+the rest of it (the status schedule, a new envelope version, new stamps
+made under the new suite by default) is still a draft.
+
 ## Test Plan
 
 - **Golden vectors per suite** (the legacy suite's already exist — see Last
@@ -581,6 +605,12 @@ checked gate.
     8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-30 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.9: recorded the maintainer's decision of 2026-12-30 to
+accept the post-quantum stamp format as built and merge it, item by item,
+with what it leaves undecided.
 
 **Date**: 2026-12-30
 **Updated By**: Claude Code (Fable 5.2)
