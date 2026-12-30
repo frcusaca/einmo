@@ -2385,7 +2385,11 @@ fn a_what_if_run_shows_what_would_change_and_changes_nothing_in_the_suite() {
         "--out",
         out.to_str().unwrap(),
     ]);
-    assert!(ran.out.contains("0 same, 2 moved, 0 new"), "{}", ran.out);
+    assert!(
+        ran.out.contains("0 same, 2 moved, 0 new, 0 gone"),
+        "{}",
+        ran.out
+    );
 
     // The same evaluator: nothing moves.
     let out = elsewhere.path().join("same");
@@ -2397,7 +2401,11 @@ fn a_what_if_run_shows_what_would_change_and_changes_nothing_in_the_suite() {
         "--out",
         out.to_str().unwrap(),
     ]);
-    assert!(ran.out.contains("2 same, 0 moved, 0 new"), "{}", ran.out);
+    assert!(
+        ran.out.contains("2 same, 0 moved, 0 new, 0 gone"),
+        "{}",
+        ran.out
+    );
 
     assert!(
         tree(suite.path()) == before,
@@ -2492,4 +2500,142 @@ fn a_what_if_run_is_refused_inside_the_suite_or_half_named() {
     assert_ne!(unknown.code, 0);
     assert!(unknown.err.contains("nope.txt"), "{}", unknown.err);
     assert!(tree(suite.path()) == before);
+}
+
+/// Found by review: ways a what-if run could write into the suite, or
+/// delete from it, while saying it had only read it.
+#[test]
+fn a_what_if_run_cannot_be_pointed_into_the_suite_by_a_link_or_a_refusal() {
+    let suite = Suite::at_checked();
+    let elsewhere = tempfile::tempdir().unwrap();
+    // `verified/` is a link to a directory elsewhere (a stage directory
+    // may be one); that directory is the suite's verified stage.
+    let linked = elsewhere.path().join("the-verified-stage");
+    std::fs::create_dir(&linked).unwrap();
+    let _ = std::fs::remove_dir(suite.path().join("verified"));
+    std::os::unix::fs::symlink(&linked, suite.path().join("verified")).unwrap();
+    std::fs::create_dir(suite.path().join("notes")).unwrap();
+    let before = tree(suite.path());
+    let dirs = |root: &Path| {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    found.push(path.clone());
+                    pending.push(path);
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let dirs_before = dirs(suite.path());
+
+    for out in [
+        linked.to_str().unwrap(),
+        linked.join("deeper").to_str().unwrap(),
+        "notes",
+        "x/y/z",
+        "input/new",
+    ] {
+        let ran = suite.run(&["what-if", ".", "--command", "cat", "--out", out]);
+        assert_ne!(ran.code, 0, "--out {out}: {}", ran.out);
+        assert!(
+            ran.err.contains("Nothing was run"),
+            "--out {out}: {}",
+            ran.err
+        );
+    }
+    assert!(tree(suite.path()) == before);
+    assert_eq!(
+        dirs(suite.path()),
+        dirs_before,
+        "a refusal made or removed a directory"
+    );
+    assert!(std::fs::read_dir(&linked).unwrap().next().is_none());
+
+    // The evaluator runs in the copy, not where einmo was started: what it
+    // writes by a relative path does not land in the suite.
+    let out = elsewhere.path().join("cwd");
+    suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "echo planted > input/planted.txt; echo planted > planted-here.txt; cat",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(
+        tree(suite.path()) == before,
+        "the evaluator wrote into the suite"
+    );
+}
+
+/// Found by review: the report could be wrong or silent. A held file that
+/// cannot be read is said to be so; an evaluator that fails is not an
+/// ordinary "moved"; a case the suite holds and the run did not produce
+/// is reported; the work file is not something to compare with.
+#[test]
+fn a_what_if_report_says_what_it_could_not_compare_and_what_failed() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let out = |name: &str| elsewhere.path().join(name).to_str().unwrap().to_string();
+
+    // The evaluator fails on every case.
+    let suite = Suite::at_checked();
+    let failing = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "exit 3",
+        "--out",
+        &out("failing"),
+    ]);
+    assert_ne!(failing.code, 0, "{}", failing.out);
+    assert!(failing.out.contains("records an error"), "{}", failing.out);
+
+    // The work file is not a stage to compare with.
+    let work = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--against",
+        "generated",
+        "--out",
+        &out("work"),
+    ]);
+    assert_ne!(work.code, 0);
+    assert!(work.err.contains("Nothing was run"), "{}", work.err);
+
+    // A case the suite holds, whose input is gone.
+    std::fs::remove_file(suite.path().join("input/b.txt")).unwrap();
+    let gone = suite.ok(&["what-if", ".", "--command", "cat", "--out", &out("gone")]);
+    assert!(gone.out.contains("- b.txt: gone"), "{}", gone.out);
+    assert!(
+        gone.out.contains("1 same, 0 moved, 0 new, 1 gone"),
+        "{}",
+        gone.out
+    );
+
+    // What `checked` holds for a case has been altered.
+    let suite = Suite::at_checked();
+    let artifact = suite.path().join("checked/a.txt.einmo");
+    let text = std::fs::read_to_string(&artifact).unwrap();
+    std::fs::write(&artifact, text.replacen("one", "onX", 1)).unwrap();
+    let altered = suite.run(&["what-if", ".", "--command", "cat", "--out", &out("altered")]);
+    assert_ne!(altered.code, 0, "{}", altered.out);
+    assert!(
+        altered
+            .out
+            .contains("! a.txt: checked holds a file that cannot be read"),
+        "{}",
+        altered.out
+    );
+    assert!(
+        altered.out.contains("= b.txt: same as checked"),
+        "{}",
+        altered.out
+    );
 }

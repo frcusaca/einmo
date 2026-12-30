@@ -1330,44 +1330,117 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Where `path` will be once made, with every link in the part of it that
+/// exists followed: the deepest ancestor that exists, canonical, and the
+/// rest appended. Nothing is created.
+fn resolved_before_creation(path: &Path) -> Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| EinmoError::io(path, e))?
+            .join(path)
+    };
+    let mut rest = Vec::new();
+    let mut existing = absolute.as_path();
+    // `symlink_metadata`: a dangling link exists, and is not followed.
+    while existing.symlink_metadata().is_err() {
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        if let Some(name) = existing.file_name() {
+            rest.push(name.to_os_string());
+        }
+        existing = parent;
+    }
+    let mut resolved = existing
+        .canonicalize()
+        .map_err(|e| EinmoError::io(existing, e))?;
+    for name in rest.into_iter().rev() {
+        if name == ".." || name == "." {
+            return Err(EinmoError::Config(format!(
+                "`{}` names a directory by `..` through one that does not exist. Nothing was run",
+                path.display()
+            )));
+        }
+        resolved.push(name);
+    }
+    Ok(resolved)
+}
+
+/// Renames a what-if run's directories away from a suite's names when
+/// dropped, on every way out of the run that unwinds: what is left must
+/// not be laid out as a suite.
+struct NotASuite<'a>(&'a Path);
+
+impl Drop for NotASuite<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::rename(self.0.join("input"), self.0.join("inputs-used"));
+        let _ = std::fs::rename(self.0.join("generated"), self.0.join("results"));
+        // The stage directories the run made and left empty go
+        // (`remove_dir` removes nothing that holds anything).
+        for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
+            let _ = std::fs::remove_dir(self.0.join(stage.dir_name()));
+        }
+    }
+}
+
 /// (`EIMP-22` §S.10, prototype.) `einmo what-if`: run the evaluator in a
 /// copy of the suite's inputs made outside the suite, and say how the
-/// results differ from what the suite holds. The suite is only read.
+/// results differ from what the suite holds. einmo itself only reads the
+/// suite, and the evaluator is started in the copy.
 fn cmd_what_if(args: WhatIfArgs) -> Result<ExitCode> {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
     let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     config.ensure_readable()?;
-    let against = args.against.as_deref().map(Stage::parse).transpose()?;
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| EinmoError::Io { path, source }
-    };
     let refuse = |why: String| Err(EinmoError::Config(format!("{why}. Nothing was run")));
+    let against = args.against.as_deref().map(Stage::parse).transpose()?;
+    if against == Some(Stage::Generated) {
+        return refuse(
+            "`generated` is the work file, not something a result is held at: compare with \
+             output, checked or verified"
+                .to_string(),
+        );
+    }
 
-    // Where the run goes: outside the suite, and into nothing that exists.
+    // Everything is decided before anything is made, so that a refusal
+    // leaves no directory behind and removes none.
+    //
+    // Where the run goes: outside the suite, wherever the suite's
+    // directories really are (a stage directory may be a link).
     let out = args.out.clone().unwrap_or_else(|| {
         let moment = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
         std::env::temp_dir().join(format!("einmo-what-if-{}-{moment}", std::process::id()))
     });
-    if out.exists() && std::fs::read_dir(&out).map_err(io(&out))?.next().is_some() {
-        return refuse(format!("`{}` exists and is not empty", out.display()));
+    let shown_out = out.display().to_string();
+    let out = resolved_before_creation(&out)?;
+    let mut of_the_suite = vec![config.work_dir().to_path_buf(), config.input_path()];
+    of_the_suite.extend(Stage::ALL.iter().map(|&stage| config.stage_dir(stage)));
+    of_the_suite.push(config.stage_dir_for_notes());
+    for dir in of_the_suite {
+        // One that does not exist holds nothing a run could touch.
+        let Ok(dir) = dir.canonicalize() else {
+            continue;
+        };
+        if out.starts_with(&dir) || dir.starts_with(&out) {
+            return refuse(format!(
+                "`{shown_out}` is inside the suite, or holds part of it (`{}`): a what-if run \
+                 goes outside the suite",
+                dir.display()
+            ));
+        }
     }
-    std::fs::create_dir_all(&out).map_err(io(&out))?;
-    let out = out.canonicalize().map_err(io(&out))?;
-    let suite_root = config
-        .work_dir()
-        .canonicalize()
-        .map_err(io(config.work_dir()))?;
-    if out.starts_with(&suite_root) {
-        // Made a moment ago, and empty.
-        let _ = std::fs::remove_dir(&out);
-        return refuse(format!(
-            "`{}` is inside the suite: a what-if run goes outside the suite",
-            out.display()
-        ));
+    match std::fs::read_dir(&out) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
+                return refuse(format!("`{shown_out}` exists and is not empty"));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return refuse(format!("`{shown_out}` cannot be used: {e}")),
     }
 
     // The case asked about, and the input to run it on.
@@ -1375,103 +1448,149 @@ fn cmd_what_if(args: WhatIfArgs) -> Result<ExitCode> {
     let substituted = match (&args.case, &args.input) {
         (Some(case), Some(input)) => {
             let rel = crate::transitions::normalize_file_path(case, &config);
-            let rel = PathBuf::from(
-                rel.to_string_lossy()
-                    .strip_suffix(".einmo")
-                    .map_or_else(|| rel.to_string_lossy().into_owned(), str::to_string),
-            );
-            if !inputs.contains(&rel) {
-                let _ = std::fs::remove_dir(&out);
+            // The name as given first: an input may itself end in `.einmo`.
+            let without = rel
+                .to_string_lossy()
+                .strip_suffix(".einmo")
+                .map(PathBuf::from);
+            let rel = [Some(rel.clone()), without]
+                .into_iter()
+                .flatten()
+                .find(|candidate| inputs.contains(candidate));
+            let Some(rel) = rel else {
                 return refuse(format!(
                     "`{}` is not one of the suite's inputs",
-                    case.display()
+                    visible_text(&case.to_string_lossy())
                 ));
-            }
-            Some((rel, std::fs::read(input).map_err(io(input))?))
+            };
+            let bytes = std::fs::read(input).map_err(|e| EinmoError::io(input, e))?;
+            Some((rel, bytes))
         }
         _ => None,
     };
 
-    // A copy of the inputs, with the one substitution.
-    for rel in &inputs {
-        let to = out.join("input").join(rel);
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(io(parent))?;
-        }
-        match &substituted {
-            Some((case, bytes)) if case == rel => std::fs::write(&to, bytes).map_err(io(&to))?,
-            _ => {
-                std::fs::copy(config.input_path().join(rel), &to).map_err(io(&to))?;
+    // From here things are made, all of them under `out`.
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| EinmoError::Io { path, source }
+    };
+    std::fs::create_dir_all(&out).map_err(io(&out))?;
+    let all = {
+        let _not_a_suite = NotASuite(&out);
+        for rel in &inputs {
+            let to = out.join("input").join(rel);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(io(parent))?;
+            }
+            match &substituted {
+                Some((case, bytes)) if case == rel => {
+                    std::fs::write(&to, bytes).map_err(io(&to))?;
+                }
+                _ => {
+                    std::fs::copy(config.input_path().join(rel), &to).map_err(io(&to))?;
+                }
             }
         }
-    }
-
-    let scratch = TestConfig::new(&out, ValidationLevel::Output)
-        .with_walk_depth_limit(config.walk_depth_limit());
-    let runner = crate::einmo_suite::EinmoTestRunner::new(scratch);
-    let evaluator = CommandEvaluator {
-        command: args.command.clone(),
-        limit: config.duration_limit(),
+        let scratch = TestConfig::new(&out, ValidationLevel::Output)
+            .with_walk_depth_limit(config.walk_depth_limit())
+            // In every artifact the run writes: a suite that requires its
+            // own name refuses these.
+            .with_suite_name("what-if (not a suite)");
+        let runner = crate::einmo_suite::EinmoTestRunner::new(scratch);
+        // The evaluator is started in the copy: what it reads or writes by
+        // a relative path is the copy's, not the suite's.
+        let quoted = out.join("input").to_string_lossy().replace('\'', "'\\''");
+        let evaluator = CommandEvaluator {
+            command: format!("cd '{quoted}' || exit 125\n{}", args.command),
+            limit: config.duration_limit(),
+        };
+        runner.evaluate_all(&evaluator)?
     };
-    let all = runner.evaluate_all(&evaluator)?;
-
-    // What is left is not a suite: nothing can be promoted from it. The
-    // stage directories the run made and left empty go (`remove_dir`
-    // removes nothing that holds anything).
-    for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
-        let _ = std::fs::remove_dir(out.join(stage.dir_name()));
-    }
-    std::fs::rename(out.join("input"), out.join("inputs-used")).map_err(io(&out))?;
-    std::fs::rename(out.join("generated"), out.join("results")).map_err(io(&out))?;
 
     let mut report = String::new();
     let _ = writeln!(
         report,
-        "what-if: not part of the suite, and nothing here is attested. The suite was only read."
+        "what-if: not part of the suite, and nothing here is attested. einmo only read the \
+         suite; the evaluator was started in the copy."
     );
     if let Some((case, bytes)) = &substituted {
         let digest: String = Sha256::digest(bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let _ = writeln!(report, "  case {}", case.display());
+        let _ = writeln!(report, "  case {}", visible_text(&case.to_string_lossy()));
         let _ = writeln!(report, "  input sha256 {digest}");
     }
-    let _ = writeln!(report, "  command {}", args.command);
+    let _ = writeln!(report, "  command {}", visible_text(&args.command));
     let _ = writeln!(report, "  results in {}", out.join("results").display());
 
-    let (mut same, mut moved, mut new, mut failed) = (0usize, 0usize, 0usize, 0usize);
+    let stages: Vec<Stage> = [Stage::Verified, Stage::Checked, Stage::Output]
+        .into_iter()
+        .filter(|stage| against.is_none_or(|named| named == *stage))
+        .collect();
+    let (mut same, mut moved, mut new, mut gone) = (0usize, 0usize, 0usize, 0usize);
+    let (mut unreadable, mut errors) = (0usize, 0usize);
     for result in &all.files {
-        let input_rel = PathBuf::from(result.rel_path.to_string_lossy().trim_end_matches(".einmo"));
+        let artifact = result.rel_path.to_string_lossy();
+        let input_rel = PathBuf::from(artifact.strip_suffix(".einmo").unwrap_or(&artifact));
         if substituted
             .as_ref()
             .is_some_and(|(case, _)| *case != input_rel)
         {
             continue;
         }
-        let shown = input_rel.display();
+        let name = input_rel.to_string_lossy();
+        let shown = visible_text(&name);
         let Ok(now) = crate::EinmoFile::from_file(&out.join("results").join(&result.rel_path))
         else {
-            failed += 1;
+            errors += 1;
             let _ = writeln!(report, "✗ {shown}: the run produced no result");
             continue;
         };
         // The stage to compare with: the one named, or the furthest that
-        // holds this case.
-        let held = [Stage::Verified, Stage::Checked, Stage::Output]
-            .into_iter()
-            .filter(|stage| against.is_none_or(|named| named == *stage))
-            .find_map(|stage| {
-                crate::EinmoFile::from_file(&config.stage_dir(stage).join(&result.rel_path))
-                    .ok()
-                    .map(|file| (stage, file))
-            });
+        // holds this case. A file that is there and cannot be read is said
+        // to be so, never passed over for a stage below it.
+        let mut held = None;
+        let mut could_not_read = false;
+        for &stage in &stages {
+            let path = config.stage_dir(stage).join(&result.rel_path);
+            if path.symlink_metadata().is_err() {
+                continue;
+            }
+            match crate::EinmoFile::from_file(&path) {
+                Ok(file) => held = Some((stage, file)),
+                Err(error) => {
+                    could_not_read = true;
+                    unreadable += 1;
+                    let _ = writeln!(
+                        report,
+                        "! {shown}: {stage} holds a file that cannot be read, so nothing was \
+                         compared: {error}"
+                    );
+                }
+            }
+            break;
+        }
+        if could_not_read {
+            continue;
+        }
+        let errored = now.metadata().status != crate::format::Status::Normal;
+        let note = if errored {
+            format!(
+                " — the what-if result records an error ({})",
+                now.metadata().status
+            )
+        } else {
+            String::new()
+        };
         let Some((stage, before)) = held else {
             new += 1;
-            let _ = writeln!(
-                report,
-                "+ {shown}: new — the suite holds no result to compare with"
+            errors += usize::from(errored);
+            let nowhere = against.map_or_else(
+                || "the suite holds no result to compare with".to_string(),
+                |named| format!("not held at {named}"),
             );
+            let _ = writeln!(report, "+ {shown}: new — {nowhere}{note}");
             continue;
         };
         let body = |file: &crate::EinmoFile, name: &str| {
@@ -1483,23 +1602,33 @@ fn cmd_what_if(args: WhatIfArgs) -> Result<ExitCode> {
                 names.push(section.name());
             }
         }
-        let differing: Vec<&str> = names
+        let mut differing: Vec<&str> = names
             .into_iter()
             .filter(|name| body(&before, name) != body(&now, name))
             .collect();
-        if differing.is_empty() {
+        let status_moved = before.metadata().status != now.metadata().status;
+        // An error the baseline already records is the baseline; one it
+        // does not is the evaluator failing.
+        errors += usize::from(errored && status_moved);
+        if differing.is_empty() && !status_moved {
             same += 1;
-            let _ = writeln!(report, "= {shown}: same as {stage}");
+            let _ = writeln!(report, "= {shown}: same as {stage}{note}");
             continue;
         }
         moved += 1;
-        let _ = writeln!(
-            report,
-            "~ {shown}: moved against {stage} ({})",
-            differing.join(", ")
-        );
+        let mut what = differing.join(", ");
+        if status_moved {
+            let _ = write!(
+                what,
+                "{}status {} -> {}",
+                if what.is_empty() { "" } else { ", " },
+                before.metadata().status,
+                now.metadata().status
+            );
+        }
+        let _ = writeln!(report, "~ {shown}: moved against {stage} ({what}){note}");
         if args.diff || substituted.is_some() {
-            for name in differing {
+            for name in differing.drain(..) {
                 let _ = writeln!(report, "    --- {stage} {name}");
                 let _ = writeln!(report, "    +++ what-if {name}");
                 report.push_str(&section_line_diff(
@@ -1509,16 +1638,61 @@ fn cmd_what_if(args: WhatIfArgs) -> Result<ExitCode> {
             }
         }
     }
-    let _ = writeln!(report, "{same} same, {moved} moved, {new} new");
+    // What the suite holds that the run did not produce.
+    if substituted.is_none() {
+        let produced: Vec<&PathBuf> = all.files.iter().map(|result| &result.rel_path).collect();
+        let mut reported: Vec<PathBuf> = Vec::new();
+        for &stage in &stages {
+            let dir = config.stage_dir(stage);
+            let Ok((present, _)) =
+                crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())
+            else {
+                continue;
+            };
+            for rel in present {
+                if rel.starts_with(config.flagged_dir_name())
+                    || produced.contains(&&rel)
+                    || reported.contains(&rel)
+                {
+                    continue;
+                }
+                gone += 1;
+                let artifact = rel.to_string_lossy();
+                let name = artifact.strip_suffix(".einmo").unwrap_or(&artifact);
+                let _ = writeln!(
+                    report,
+                    "- {}: gone — held at {stage}, and the run produced nothing for it",
+                    visible_text(name)
+                );
+                reported.push(rel);
+            }
+        }
+    }
+    let _ = writeln!(report, "{same} same, {moved} moved, {new} new, {gone} gone");
+    if unreadable > 0 {
+        let _ = writeln!(
+            report,
+            "{unreadable} held file(s) could not be read and were not compared"
+        );
+    }
+    if errors > 0 {
+        let _ = writeln!(
+            report,
+            "{errors} what-if result(s) records an error the suite's result does not: the \
+             evaluator failed, or was stopped"
+        );
+    }
     print!("{report}");
     for problem in &all.correspondence_failures {
         eprintln!("einmo: the run is incomplete: {problem}");
     }
-    Ok(if failed == 0 && all.correspondence_failures.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(
+        if unreadable == 0 && errors == 0 && all.correspondence_failures.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 /// The line diff of every section `entry` says differs, stage `a` (`-`)
