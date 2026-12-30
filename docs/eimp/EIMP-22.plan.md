@@ -134,6 +134,53 @@ Implements `EIMP-22.md` §S.6 and §S.7.
       worded as "the tool showed" throughout, pinned by test
 - [ ] Phase 4 green: full gate clean; commit
 
+## Phase 5 — What-if runs
+
+Implements `EIMP-22.md` §S.10. Changes no signed byte. Does not depend on
+Phases 2 or 4.
+
+- [ ] (read `EIMP-22.md` §S.9 and §S.10, and `AGENTS.md` §Clarifications on
+      `generated/`)
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: in `tests/cli.rs` `generate_promote_list_and_the_gates_from_an_empty_suite`, `a_path_that_is_not_a_suite_is_refused`, `a_run_cut_short_by_the_suite_time_limit_is_a_failure`; `cli::tests::readme_cli_examples_parse`. Add each new test here as it is written.
+- [ ] Write the tests first (`EIMP-22.md` §Test Plan, "What-if"): the suite
+      tree is byte-identical after a run; a what-if result cannot be
+      promoted; the same input and command print the same digest
+- [ ] `einmo what-if` for one case with a substituted input
+- [ ] `einmo what-if` for a whole suite with another evaluator
+- [ ] README: what a what-if is and is not
+- [ ] Phase 5 green: full gate clean; commit
+
+## Phase 6 — Summary statistics
+
+Implements `EIMP-22.md` §S.11. Changes no signed byte.
+
+- [ ] (read `EIMP-22.md` §S.11 and §S.5)
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: `render::tests::tab_and_comma_separated_lines_are_tables`, `render::tests::what_is_not_plainly_a_table_has_no_rendering`, in `tests/cli.rs` `seal_and_census_report_the_seal_and_who_signed`, plus the Phase 5 tests. Add each new test here as it is written.
+- [ ] Write the tests first (§Test Plan, "Statistics")
+- [ ] Suite statistics; table-column statistics; `einmo stats` (`--json`)
+- [ ] Statistics of a what-if run
+- [ ] Phase 6 green: full gate clean; commit
+
+## Phase 7 — Statements over many cases
+
+Implements `EIMP-22.md` §S.12, the part that signs nothing, and §S.13.
+
+- [ ] (read `EIMP-22.md` §S.12 and §S.13)
+- [ ] STOP! ASK HUMAN: which checks ship first (`EIMP-22.md` §Open
+      Questions), and does a suite name its evaluator in `einmo.toml`?
+      Above message comes from EIMP-22; changes are on `jia`. PTAL
+- [ ] Establish relevant tests for this phase. Use [these instructions](../../README.md#running-specific-tests) to run: the Phase 5 and Phase 6 tests, `review::tests::coverage_tells_unopened_and_unchanged_from_unopened_and_changed`, `review_server::tests::plan_names_promotions_whose_case_was_never_opened`. Add each new test here as it is written.
+- [ ] Write the tests first (§Test Plan, "Statements" and "The server")
+- [ ] The statement file, the approved checks, `einmo state`
+- [ ] Statements in the coverage view and beside cases in the page
+- [ ] The what-if pane and its server route, bounded as §S.13 lists
+- [ ] Worked example: a statement that needs real computation, as a case
+      with its own evaluator (`zweimomo`)
+- [ ] Phase 7 green: full gate clean; commit
+
+Attesting a statement is a format change: it waits for the protocol
+decision gate above and is not in this phase.
+
 ## Comprehensive test and completion
 
 - [ ] Write and verify the EIMP-22 comprehensive test (`EIMP-22.md` §Test
@@ -151,6 +198,12 @@ Implements `EIMP-22.md` §S.6 and §S.7.
 - [ ] Update `docs/eimp/INDEX.md`
 
 ## Last Updated
+
+**Date**: 2026-12-30 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added Phases 5–7 (what-if runs, summary statistics, statements
+over many cases) for the sections added to the specification after the
+maintainer's wider reading of the goal. Not begun.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)
