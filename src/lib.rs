@@ -45,6 +45,7 @@ mod journal;
 mod review;
 mod review_server;
 mod signature;
+pub mod sshsig;
 mod stage;
 mod storage;
 mod suite;
