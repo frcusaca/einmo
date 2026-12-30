@@ -75,6 +75,16 @@ enum Command {
     Retract(RetractArgs),
     /// Compare two stages over the mirrored tree.
     Compare(CompareArgs),
+    /// PROTOTYPE (`EIMP-22` §S.10, a draft): what would the results become?
+    /// Run the evaluator on one case with another input (`--case`,
+    /// `--input`), or on every case with another evaluator, and compare
+    /// with what the suite holds.
+    ///
+    /// Nothing in the suite is touched — not its inputs, not `generated/`,
+    /// not anything signed. The run goes to a directory outside the suite.
+    /// What it leaves there is not part of the suite and cannot be
+    /// promoted.
+    WhatIf(WhatIfArgs),
     /// Verify signatures across a stage (or all stages).
     Verify(VerifyArgs),
     /// Verify signatures on a path (legacy-compatible subcommand name).
@@ -443,6 +453,34 @@ struct SelfCheckArgs {
 }
 
 #[derive(Args, Debug)]
+struct WhatIfArgs {
+    /// The suite work directory. It is only read.
+    work_dir: PathBuf,
+    /// The evaluator command. Receives source on stdin, outputs to stdout.
+    #[arg(long)]
+    command: String,
+    /// Ask about this one case; needs `--input`.
+    #[arg(long, requires = "input")]
+    case: Option<PathBuf>,
+    /// The file to run `--case` on in place of its input.
+    #[arg(long, requires = "case")]
+    input: Option<PathBuf>,
+    /// The stage to compare with. Default: for each case, the furthest
+    /// stage that holds it.
+    #[arg(long)]
+    against: Option<String>,
+    /// Where the run goes: a directory outside the suite that does not
+    /// exist yet, or is empty. Default: a new one under the system's
+    /// temporary directory.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Show the line diff of every case that moved (always shown with
+    /// `--case`).
+    #[arg(long)]
+    diff: bool,
+}
+
+#[derive(Args, Debug)]
 struct EvaluateArgs {
     /// The suite work directory.
     work_dir: PathBuf,
@@ -493,6 +531,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         Command::Flag(a) => cmd_flag(a),
         Command::Retract(a) => cmd_retract(a),
         Command::Compare(a) => cmd_compare(a),
+        Command::WhatIf(a) => cmd_what_if(a),
         Command::Verify(a) | Command::VerifySignatures(a) => cmd_verify(a),
         Command::ConfirmSignatures(a) => cmd_confirm(a),
         Command::Show(a) => cmd_show(a),
@@ -1289,6 +1328,197 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// (`EIMP-22` §S.10, prototype.) `einmo what-if`: run the evaluator in a
+/// copy of the suite's inputs made outside the suite, and say how the
+/// results differ from what the suite holds. The suite is only read.
+fn cmd_what_if(args: WhatIfArgs) -> Result<ExitCode> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    config.ensure_readable()?;
+    let against = args.against.as_deref().map(Stage::parse).transpose()?;
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| EinmoError::Io { path, source }
+    };
+    let refuse = |why: String| Err(EinmoError::Config(format!("{why}. Nothing was run")));
+
+    // Where the run goes: outside the suite, and into nothing that exists.
+    let out = args.out.clone().unwrap_or_else(|| {
+        let moment = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        std::env::temp_dir().join(format!("einmo-what-if-{}-{moment}", std::process::id()))
+    });
+    if out.exists() && std::fs::read_dir(&out).map_err(io(&out))?.next().is_some() {
+        return refuse(format!("`{}` exists and is not empty", out.display()));
+    }
+    std::fs::create_dir_all(&out).map_err(io(&out))?;
+    let out = out.canonicalize().map_err(io(&out))?;
+    let suite_root = config
+        .work_dir()
+        .canonicalize()
+        .map_err(io(config.work_dir()))?;
+    if out.starts_with(&suite_root) {
+        // Made a moment ago, and empty.
+        let _ = std::fs::remove_dir(&out);
+        return refuse(format!(
+            "`{}` is inside the suite: a what-if run goes outside the suite",
+            out.display()
+        ));
+    }
+
+    // The case asked about, and the input to run it on.
+    let inputs = crate::stage::walk_input_tree(&config.input_path(), config.walk_depth_limit())?;
+    let substituted = match (&args.case, &args.input) {
+        (Some(case), Some(input)) => {
+            let rel = crate::transitions::normalize_file_path(case, &config);
+            let rel = PathBuf::from(
+                rel.to_string_lossy()
+                    .strip_suffix(".einmo")
+                    .map_or_else(|| rel.to_string_lossy().into_owned(), str::to_string),
+            );
+            if !inputs.contains(&rel) {
+                let _ = std::fs::remove_dir(&out);
+                return refuse(format!(
+                    "`{}` is not one of the suite's inputs",
+                    case.display()
+                ));
+            }
+            Some((rel, std::fs::read(input).map_err(io(input))?))
+        }
+        _ => None,
+    };
+
+    // A copy of the inputs, with the one substitution.
+    for rel in &inputs {
+        let to = out.join("input").join(rel);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(io(parent))?;
+        }
+        match &substituted {
+            Some((case, bytes)) if case == rel => std::fs::write(&to, bytes).map_err(io(&to))?,
+            _ => {
+                std::fs::copy(config.input_path().join(rel), &to).map_err(io(&to))?;
+            }
+        }
+    }
+
+    let scratch = TestConfig::new(&out, ValidationLevel::Output)
+        .with_walk_depth_limit(config.walk_depth_limit());
+    let runner = crate::einmo_suite::EinmoTestRunner::new(scratch);
+    let evaluator = CommandEvaluator {
+        command: args.command.clone(),
+        limit: config.duration_limit(),
+    };
+    let all = runner.evaluate_all(&evaluator)?;
+
+    // What is left is not a suite: nothing can be promoted from it. The
+    // stage directories the run made and left empty go (`remove_dir`
+    // removes nothing that holds anything).
+    for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
+        let _ = std::fs::remove_dir(out.join(stage.dir_name()));
+    }
+    std::fs::rename(out.join("input"), out.join("inputs-used")).map_err(io(&out))?;
+    std::fs::rename(out.join("generated"), out.join("results")).map_err(io(&out))?;
+
+    let mut report = String::new();
+    let _ = writeln!(
+        report,
+        "what-if: not part of the suite, and nothing here is attested. The suite was only read."
+    );
+    if let Some((case, bytes)) = &substituted {
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let _ = writeln!(report, "  case {}", case.display());
+        let _ = writeln!(report, "  input sha256 {digest}");
+    }
+    let _ = writeln!(report, "  command {}", args.command);
+    let _ = writeln!(report, "  results in {}", out.join("results").display());
+
+    let (mut same, mut moved, mut new, mut failed) = (0usize, 0usize, 0usize, 0usize);
+    for result in &all.files {
+        let input_rel = PathBuf::from(result.rel_path.to_string_lossy().trim_end_matches(".einmo"));
+        if substituted
+            .as_ref()
+            .is_some_and(|(case, _)| *case != input_rel)
+        {
+            continue;
+        }
+        let shown = input_rel.display();
+        let Ok(now) = crate::EinmoFile::from_file(&out.join("results").join(&result.rel_path))
+        else {
+            failed += 1;
+            let _ = writeln!(report, "✗ {shown}: the run produced no result");
+            continue;
+        };
+        // The stage to compare with: the one named, or the furthest that
+        // holds this case.
+        let held = [Stage::Verified, Stage::Checked, Stage::Output]
+            .into_iter()
+            .filter(|stage| against.is_none_or(|named| named == *stage))
+            .find_map(|stage| {
+                crate::EinmoFile::from_file(&config.stage_dir(stage).join(&result.rel_path))
+                    .ok()
+                    .map(|file| (stage, file))
+            });
+        let Some((stage, before)) = held else {
+            new += 1;
+            let _ = writeln!(
+                report,
+                "+ {shown}: new — the suite holds no result to compare with"
+            );
+            continue;
+        };
+        let body = |file: &crate::EinmoFile, name: &str| {
+            file.section(name).map(|section| section.body().to_string())
+        };
+        let mut names: Vec<&str> = before.sections().iter().map(|s| s.name()).collect();
+        for section in now.sections() {
+            if !names.contains(&section.name()) {
+                names.push(section.name());
+            }
+        }
+        let differing: Vec<&str> = names
+            .into_iter()
+            .filter(|name| body(&before, name) != body(&now, name))
+            .collect();
+        if differing.is_empty() {
+            same += 1;
+            let _ = writeln!(report, "= {shown}: same as {stage}");
+            continue;
+        }
+        moved += 1;
+        let _ = writeln!(
+            report,
+            "~ {shown}: moved against {stage} ({})",
+            differing.join(", ")
+        );
+        if args.diff || substituted.is_some() {
+            for name in differing {
+                let _ = writeln!(report, "    --- {stage} {name}");
+                let _ = writeln!(report, "    +++ what-if {name}");
+                report.push_str(&section_line_diff(
+                    &body(&before, name).unwrap_or_default(),
+                    &body(&now, name).unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    let _ = writeln!(report, "{same} same, {moved} moved, {new} new");
+    print!("{report}");
+    for problem in &all.correspondence_failures {
+        eprintln!("einmo: the run is incomplete: {problem}");
+    }
+    Ok(if failed == 0 && all.correspondence_failures.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// The line diff of every section `entry` says differs, stage `a` (`-`)

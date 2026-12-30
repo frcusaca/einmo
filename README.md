@@ -1365,6 +1365,7 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | `einmo retract <work_dir> <stage>` | Withdraw artifacts from `output`, `checked`, or `verified`, cascading forward through everything promoted from them. `generated` is refused — it is rebuilt every run. |
 | `einmo flag <work_dir> <stage>` | Move matching files into that stage's own nested `flagged/` sink with an unsigned advisory line. No stamp. |
 | `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. `--diff` shows what differs: a line diff of each differing section, stage A (`-`) against stage B (`+`), so `einmo compare output generated <suite> --diff` reads old-to-new. A difference only in trailing whitespace or line endings is announced, since the lines alone cannot show it. |
+| `einmo what-if <work_dir> --command <evaluator> [--case <case> --input <file>]` | PROTOTYPE (`EIMP-22` §S.10, on the `eimp-22-whatif-prototype` branch). What would the results become? Runs one case on another input, or every case under another evaluator, in a directory outside the suite, and reports each case as same, moved or new against the furthest stage that holds it (`--against <stage>` to choose; `--diff` for the lines). The suite is only read: not its inputs, not `generated/`, not anything signed changes. What the run leaves (`results/`, `inputs-used/`) is not a suite and cannot be promoted. |
 | `einmo seal <work_dir> <stage>` | Sign the whole stage, as it stands, with a post-quantum SLH-DSA (FIPS 205) key, writing `<stage>/.section.sig`. Any later change to the stage breaks the seal. The key comes through the same passphrase cascade as a promotion. See [Sealing the verified stage](#sealing-the-verified-stage-post-quantum). |
 | `einmo census <work_dir>` | Read-only count of who signed each stage and under which signature suite: per stage, each signing key with a class — `anonymous` (a publicly known key, or one whose passphrase is stored in `einmo.toml`), `reviewer` (matches `reviewer_key_prefix`), or `unknown` (any other key; not evidence of a person). It reports and judges nothing; `--json` for tools. Use it before configuring a reviewer or tightening a gate. |
 | `einmo list <work_dir>` | One line per case: `same` (present in every stage, identical), `incomplete` (the stages holding it agree, but some stage does not hold it yet — the normal state of a suite awaiting its next promotion), or `differ` (two stages hold different results). `--differing` shows everything that is not `same`; `--json` carries both `differing` and `state`. |
@@ -2673,6 +2674,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: CLI table: `einmo what-if` — on the `eimp-22-whatif-prototype`
+branch only.
 
 **Date**: 2026-12-30 (merged)
 **Updated By**: Claude Code (Fable 5.2)

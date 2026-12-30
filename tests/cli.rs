@@ -2320,3 +2320,176 @@ fn minimum_suite_is_met_stage_by_stage_by_each_signer_restamping() {
     // verified: already restamped by the reviewer above.
     suite.ok(&["verify", ".", "--level", "verified"]);
 }
+
+/// Every file under `root`, by path, with its bytes.
+fn tree(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+/// (`EIMP-22` §S.10, prototype.) A what-if run answers "what would the
+/// results become" — for one case on another input, or for every case
+/// under another evaluator — and leaves every file of the suite as it was:
+/// inputs, the work file, and everything signed.
+#[test]
+fn a_what_if_run_shows_what_would_change_and_changes_nothing_in_the_suite() {
+    let suite = Suite::at_checked();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let variant = elsewhere.path().join("variant.txt");
+    std::fs::write(&variant, "uno\n").unwrap();
+    let before = tree(suite.path());
+
+    // One case, on another input.
+    let out = elsewhere.path().join("one");
+    let ran = suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--case",
+        "a.txt",
+        "--input",
+        variant.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ran.out.contains("against checked"), "{}", ran.out);
+    assert!(
+        ran.out.contains("-one") && ran.out.contains("+uno"),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains("1 moved"), "{}", ran.out);
+    assert!(ran.out.contains("not part of the suite"), "{}", ran.out);
+    // Only the case asked about is reported.
+    assert!(!ran.out.contains("b.txt"), "{}", ran.out);
+
+    // Every case, under another evaluator.
+    let out = elsewhere.path().join("all");
+    let ran = suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "tr a-z A-Z",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ran.out.contains("0 same, 2 moved, 0 new"), "{}", ran.out);
+
+    // The same evaluator: nothing moves.
+    let out = elsewhere.path().join("same");
+    let ran = suite.ok(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ran.out.contains("2 same, 0 moved, 0 new"), "{}", ran.out);
+
+    assert!(
+        tree(suite.path()) == before,
+        "a what-if run changed the suite"
+    );
+}
+
+/// What a what-if run leaves behind is not a suite: nothing can be
+/// promoted from it. And it says what it ran on, the same way each time.
+#[test]
+fn a_what_if_result_cannot_be_promoted_and_names_what_it_ran_on() {
+    let suite = Suite::at_output();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let variant = elsewhere.path().join("variant.txt");
+    std::fs::write(&variant, "uno\n").unwrap();
+    let run = |out: &str| {
+        let out = elsewhere.path().join(out);
+        let ran = suite.ok(&[
+            "what-if",
+            ".",
+            "--command",
+            "cat",
+            "--case",
+            "a.txt",
+            "--input",
+            variant.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        let named: Vec<String> = ran
+            .out
+            .lines()
+            .filter(|line| line.starts_with("  input sha256 ") || line.starts_with("  command "))
+            .map(str::to_string)
+            .collect();
+        (out, named)
+    };
+    let (first, named) = run("first");
+    let (_, again) = run("again");
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert_eq!(named, again);
+
+    let promoted = suite.run(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        first.to_str().unwrap(),
+        "--passphrase",
+        "",
+    ]);
+    assert_ne!(promoted.code, 0, "{}", promoted.out);
+    assert!(first.join("results/a.txt.einmo").exists());
+}
+
+/// A what-if run is refused where it could touch the suite or would be
+/// ambiguous, before anything is run.
+#[test]
+fn a_what_if_run_is_refused_inside_the_suite_or_half_named() {
+    let suite = Suite::at_output();
+    let before = tree(suite.path());
+    let inside = suite.run(&["what-if", ".", "--command", "cat", "--out", "scratch"]);
+    assert_ne!(inside.code, 0);
+    assert!(inside.err.contains("outside the suite"), "{}", inside.err);
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let out = elsewhere.path().join("o");
+    let half = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--case",
+        "a.txt",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_ne!(half.code, 0);
+
+    let unknown = suite.run(&[
+        "what-if",
+        ".",
+        "--command",
+        "cat",
+        "--case",
+        "nope.txt",
+        "--input",
+        "input/a.txt",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_ne!(unknown.code, 0);
+    assert!(unknown.err.contains("nope.txt"), "{}", unknown.err);
+    assert!(tree(suite.path()) == before);
+}
