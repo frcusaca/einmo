@@ -242,6 +242,8 @@ async function refreshCases() {
   renderCaseList();
   document.getElementById('stats').textContent = `${cases.length} case(s)`;
   if (currentIdx < 0 || currentIdx >= cases.length) return;
+  // (A row carries `content`, a mark of the bytes of the case's
+  // artifacts, so "changed" includes a file rewritten under the case.)
   // The open case is fetched again only if it changed, and never while
   // the plan lies over it: a fetch is what the session counts as the case
   // having been served, and nobody is looking at the panes then. (It is
