@@ -450,7 +450,24 @@ registry (`EIMP-91` §S.6) — `minimum_suite` is the repository's own
 switch, not the dated schedule. The vector
 was not compared with the RFC's own appendix.
 
+## A defect found after merging `jia` (2026-12-29)
+
+`jia` gained the rule that a file no stage stamp vouches for is unsigned
+(ledger D105, `docs/eimp/EIMP-41.workfile.evidence-ledger.md`). Merged here,
+that rule counted only version-1 stage stamps, so a file whose only stage
+stamp was a post-quantum claim stamp was refused as unsigned. No test built
+such a file; the `EIMP-12` prototype's first delegation did. Fixed:
+`Stamp::signs_content` (`src/signature.rs`) counts either kind, and
+`verify_bytes` (`src/verify.rs`) and `EinmoFile::chain_valid`
+(`src/format.rs`) use it. Test:
+`an_envelope_signed_only_by_a_claim_stamp_verifies`.
+
 ## Last Updated
+
+**Date**: 2026-12-29 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "A defect found after merging `jia`": a file signed only
+by a claim stamp was read as unsigned; fixed and tested.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

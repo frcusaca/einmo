@@ -540,7 +540,10 @@ impl EinmoFile {
     /// For bytes from disk use [`verify_bytes`](crate::verify_bytes).
     #[must_use]
     pub fn chain_valid(&self) -> bool {
-        self.stamps.highest_stage_stamp().is_some()
+        self.stamps
+            .entries()
+            .iter()
+            .any(crate::signature::Stamp::signs_content)
             && self.stamps.chain_valid(&self.signed_prefix())
     }
 

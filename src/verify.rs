@@ -572,6 +572,37 @@ mod tests {
         assert!(error.contains("no stamp signs"), "{error}");
     }
 
+    /// (`EIMP-91` prototype.) A claim stamp signs the content as surely as
+    /// a version-1 stage stamp does: a file whose only stage stamp is one
+    /// is a signed file.
+    #[test]
+    fn an_envelope_signed_only_by_a_claim_stamp_verifies() {
+        let file = build_valid_file();
+        let text = String::from_utf8(file.serialize().unwrap()).unwrap();
+        let stamps_at = text.rfind(DEFAULT_SEPARATOR).unwrap() + DEFAULT_SEPARATOR.len();
+        let mut unsigned = crate::format::EinmoFile::new(
+            "utf-8",
+            DEFAULT_SEPARATOR,
+            file.metadata().clone(),
+            file.sections().to_vec(),
+            crate::signature::Stamps::new(),
+        );
+        assert_eq!(unsigned.serialize().unwrap(), &text.as_bytes()[..stamps_at]);
+        let key = crate::composite::CompositeKeypair::derive("a reviewer's passphrase");
+        unsigned
+            .append_stage_claim_with("stage:verified", &key)
+            .unwrap();
+        let bytes = unsigned.serialize().unwrap();
+        let read = verify_bytes(&bytes).expect("a claim stamp signs the content");
+        assert!(read.chain_valid());
+        // And altered, it does not.
+        let altered =
+            String::from_utf8(bytes)
+                .unwrap()
+                .replacen("stage:verified", "stage:checked", 1);
+        assert!(verify_bytes(altered.as_bytes()).is_err());
+    }
+
     /// The known gap, pinned so it cannot be forgotten or quietly widened:
     /// the last stamp's stage name, time and producer can be rewritten and
     /// the file still verifies. A `checked` stamp relabelled `verified`
