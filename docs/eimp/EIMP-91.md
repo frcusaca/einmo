@@ -380,6 +380,20 @@ configured reviewer key *for that suite*. `EIMP-81` §S.5 owns reviewer
 authorization; this EIMP contributes the requirement that its policy input
 be keyed by suite, so the two do not have to be reconciled afterwards.
 
+Two rules the prototype's second review added
+(`EIMP-91.workfile.gate-evidence.md` §"A second independent review"):
+
+- **A key is never named by its leading bytes.** An ML-DSA public key
+  begins with a seed (`rho`) and an SLH-DSA key with `PK.seed`; whoever
+  makes the key chooses them, so a prefix of such a key can be made to
+  match anyone's. A key outside the version-1 suite is named by a hash of
+  the whole key. The reviewer forged a passing verified gate against a
+  suite that named only a version-1 key before this rule.
+- **The reviewer is named by a list** (the maintainer's decision of
+  2026-12-30): the same person's name under each suite, in one setting, so
+  one `einmo.toml` serves through a migration. The acceptable-suite rule,
+  not the list, decides which stamps count.
+
 ### S.9 — Protocol decision gate (@human)
 
 Shared with `EIMP-81` §S.8. Before any wire change, the maintainer is
@@ -567,6 +581,12 @@ checked gate.
     8547 attributes to an OMB memorandum and an executive order.
 
 ## Last Updated
+
+**Date**: 2026-12-30
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §S.8: two rules from the prototype's second independent review
+— a key outside the version-1 suite is named by a hash of the whole key,
+never its leading bytes; the reviewer is named by a list of their names.
 
 **Date**: 2026-12-28 (9)
 **Updated By**: Claude Code (Fable 5.2)
