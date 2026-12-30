@@ -1064,7 +1064,7 @@ impl EinmoReview {
                     } else {
                         match EinmoFile::from_file(&destination) {
                             Ok(existing)
-                                if crate::case::same_promoted_content(&existing, &source) =>
+                                if crate::case::same_promoted_content(&existing, &source, to) =>
                             {
                                 crate::PromotionEffect::SameContent
                             }

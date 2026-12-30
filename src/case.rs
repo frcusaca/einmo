@@ -403,13 +403,23 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
         };
 
         if let Some(existing) = existing
-            && same_promoted_content(&existing, &src_file)
+            && same_promoted_content(&existing, &src_file, to)
         {
             let my_pubkey = key.pubkey_hex();
             if existing
                 .stamps()
                 .has_stage_stamp_from(to.stamp_key(), &my_pubkey)
             {
+                // A claim cannot be added to a signature already made:
+                // saying "promoted" while writing nothing would leave the
+                // gate asking for a claim the caller believes it gave.
+                if statement.is_some() {
+                    return Err(EinmoError::Verification(format!(
+                        "{}: this key has already signed it at {to}, without this claim; \
+                         retract it from {to} (`einmo retract`) and promote again with the claim",
+                        self.id
+                    )));
+                }
                 // True no-op: destination already reflects this exact
                 // content, already signed by this exact key.
                 return Ok(PromoteOutcome::AlreadySigned {
@@ -675,7 +685,33 @@ impl<'s, S: EinmoStorage> EinmoCase<'s, S> {
 /// Whether promoting `source` onto `existing` keeps `existing` (adding a
 /// signature to it, or doing nothing) rather than replacing it. The one
 /// rule, used by the promotion and by the preview shown before it.
-pub(crate) fn same_promoted_content(existing: &EinmoFile, source: &EinmoFile) -> bool {
+pub(crate) fn same_promoted_content(existing: &EinmoFile, source: &EinmoFile, to: Stage) -> bool {
+    // (`EIMP-12` prototype.) Co-signing signs the destination's CHAIN too,
+    // and the statements in it are what the new signer is taken to have
+    // read. So the destination must carry exactly the source's statements,
+    // then only statements made at this promotion's own stage. A
+    // destination somebody placed there with another claim, or with none,
+    // is replaced from the source instead.
+    fn statements(file: &EinmoFile) -> Vec<(Option<&str>, &str, Option<&str>)> {
+        file.stamps()
+            .statements()
+            .map(|record| {
+                (
+                    record.statement_stage(),
+                    record.pubkey_hex(),
+                    record.statement(),
+                )
+            })
+            .collect()
+    }
+    let (theirs, ours) = (statements(existing), statements(source));
+    let statements_same = theirs.starts_with(&ours)
+        && theirs[ours.len()..]
+            .iter()
+            .all(|(stage, _, _)| *stage == Some(to.dir_name()));
+    if !statements_same {
+        return false;
+    }
     let sections_same = crate::einmo_suite::body_sections(existing, None)
         == crate::einmo_suite::body_sections(source, None);
     // Co-signing signs the DESTINATION's bytes. Its sections are the ones
@@ -1199,6 +1235,106 @@ mod tests {
                 "{from} -> {to} must preserve signature-invalid destination bytes"
             );
         }
+    }
+
+    /// Found by review: co-signing signs the destination's chain, so a
+    /// destination placed there beforehand with another claim (or none)
+    /// put the reviewer's signature over a claim the source never carried.
+    #[test]
+    fn promote_does_not_cosign_a_destination_whose_statements_are_not_the_sources() {
+        let agent = derive("an agent's own key");
+        let reviewer = derive("the reviewer");
+        let statements = |case: &EinmoCase<'_, InMemoryStorage>, stage| -> Vec<String> {
+            let file = case.read(ArtifactLocation::Stage(stage)).unwrap().unwrap();
+            file.stamps()
+                .statements()
+                .map(|record| record.statement().unwrap().to_string())
+                .collect()
+        };
+        for planted in [Some("verdict = \"not checked at all\""), None] {
+            let storage = InMemoryStorage::new();
+            let case_id = id("a.foo");
+            storage
+                .write(
+                    &case_id,
+                    ArtifactLocation::Stage(Stage::Output),
+                    &signed_bytes("a.foo", "5", ""),
+                )
+                .unwrap();
+            let case = EinmoCase::new(case_id.clone(), &storage);
+            // What somebody places at verified beforehand: the same
+            // content, under a chain of their own making (made here in a
+            // storage of its own).
+            let elsewhere = InMemoryStorage::new();
+            elsewhere
+                .write(
+                    &case_id,
+                    ArtifactLocation::Stage(Stage::Output),
+                    &storage
+                        .read(&case_id, ArtifactLocation::Stage(Stage::Output))
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap();
+            EinmoCase::new(case_id.clone(), &elsewhere)
+                .promote_claiming(Stage::Output, Stage::Checked, &agent, None, planted)
+                .unwrap();
+            let planted_bytes = elsewhere
+                .read(&case_id, ArtifactLocation::Stage(Stage::Checked))
+                .unwrap()
+                .unwrap();
+            storage
+                .write(
+                    &case_id,
+                    ArtifactLocation::Stage(Stage::Verified),
+                    &planted_bytes,
+                )
+                .unwrap();
+            case.promote_claiming(
+                Stage::Output,
+                Stage::Checked,
+                &agent,
+                None,
+                Some("verdict = \"correct\""),
+            )
+            .unwrap();
+
+            let outcome = case
+                .promote(Stage::Checked, Stage::Verified, &reviewer)
+                .unwrap();
+            assert!(
+                !matches!(outcome, PromoteOutcome::CoSigned { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                statements(&case, Stage::Verified),
+                ["verdict = \"correct\""],
+                "what the reviewer signed over is what checked carries"
+            );
+        }
+    }
+
+    /// Found by review: `--claim` was dropped without a word when the key
+    /// had already signed.
+    #[test]
+    fn promote_with_a_claim_is_refused_where_the_key_already_signed_without_it() {
+        let storage = InMemoryStorage::new();
+        let case_id = id("a.foo");
+        storage
+            .write(
+                &case_id,
+                ArtifactLocation::Stage(Stage::Output),
+                &signed_bytes("a.foo", "5", ""),
+            )
+            .unwrap();
+        let case = EinmoCase::new(case_id, &storage);
+        let agent = derive("an agent's own key");
+        case.promote(Stage::Output, Stage::Checked, &agent).unwrap();
+        let error = case
+            .promote_claiming(Stage::Output, Stage::Checked, &agent, None, Some("x = 1"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("already signed"), "{error}");
     }
 
     #[test]

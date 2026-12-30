@@ -186,6 +186,51 @@ and statement records are signed with Ed25519 only. Moving the branch onto
 `jia` alone would mean re-applying `src/signature.rs`'s changes without the
 suite field; the rest does not depend on it.
 
+## Independent review, 2026-12-29: what was fixed and what is open
+
+A second agent, given the code and the specification but not the reasoning
+behind them, attacked this branch and reproduced each finding with the
+built binary. **Several statements in the choices above were wrong as first
+written**; they are corrected here rather than silently edited.
+
+Fixed on the branch, each with a test named after the fault:
+
+| # | What was wrong | Fix | Where |
+|---|---|---|---|
+| R1 | A delegation copied into another suite the same reviewer owns counted there | A record counts only in the suite named in its signed metadata | `src/delegation.rs` `read_record` |
+| R3 | A file placed at `verified/` beforehand, with another claim or none, was co-signed: the reviewer attested over a claim `checked/` never carried (**choice 14 was false for this**) | A destination is co-signed only if it carries exactly the source's statements; otherwise it is replaced from the source | `src/case.rs` `same_promoted_content` |
+| R4 | Anyone could append a statement record to a finished artifact and it verified (**choices 12 and 14 were false for this**) | A statement record is valid only directly before the stage stamp of the same stage by the same key; elsewhere the chain is invalid. `show` marks a computer-key statement | `src/signature.rs` `verify_chain`, `src/cli.rs` |
+| R6b | An unreadable revocation file switched the delegation off without a word, and the "agent does not attest" rule with it (**"reported, not ignored" was true only under the setting**) | Files that do not count are reported by both gates whatever the setting | `src/einmo_suite.rs` `agent_problems` |
+| R7 | The gate held a hand-signed claim to weaker rules than the CLI; `missing.md#://` passed as an address | One rule of form for both; a scheme is looked for only before `#` | `src/claim.rs` |
+| R8 | `--claim` was dropped silently where the key had already signed | Refused, saying to retract and promote again | `src/case.rs` `promote_claiming` |
+| R10 | `2027-40-05` was accepted as a date | Dates must be real moments | `src/delegation.rs` `normalize_time` |
+
+**Open — these need a design decision, not a patch:**
+
+- **R2. A revocation is undone by removing its file, and a removed
+  delegation by restoring it** (**choice 7 overstated this**). Nothing the
+  reviewer signed says a revocation exists. Git history shows the removal;
+  the gate cannot. A fix needs state a writer cannot subtract from: a
+  reviewer-signed, numbered list of live delegations, or revocations kept
+  outside the working tree.
+- **R5. An expired or revoked key passes by dating its claim in the past**
+  (choice 6 says so). Together with R2: **revocation does not protect
+  against someone who still holds the key.** A real bound needs a time the
+  agent does not choose, such as a reviewer counter-signature.
+- **R1, remainder.** The suite *name* is what binds a delegation. Two
+  repositories with the same suite name and reviewer share delegations.
+- **R6a.** A stale revocation of `ci` revokes a later delegation named `ci`
+  to the same key: the revocation names the key and name, not the
+  delegation it ends.
+- **R9.** Under `require_identified`, the reviewer's own post-quantum stamp
+  (`restamp`) fails the verified gate, as an agent's does (choice 3).
+- **Same-second times.** Times are whole seconds and a claim dated in the
+  second of a revocation counts as after it.
+- The same reviewer found that a reviewer-signed record relabelled
+  `stage:verified` can stand as an attested artifact on the human-presence
+  branch. A delegation here is signed the same way, so the same holds
+  here; the fix made there (reserved names) is not on this branch yet.
+
 ## Not built
 
 - The review page and `einmo-review-server` do not show the claim or the
@@ -218,6 +263,12 @@ file to `einmo.agents/`; only the reviewer can make one that counts.
   that branch.
 
 ## Last Updated
+
+**Date**: 2026-12-29 (2)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: Added "Independent review": seven faults found by a second
+agent and fixed (R1, R3, R4, R6b, R7, R8, R10), seven left open with why,
+and which earlier statements in this file were wrong.
 
 **Date**: 2026-12-29
 **Updated By**: Claude Code (Fable 5.2)

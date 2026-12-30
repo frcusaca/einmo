@@ -220,7 +220,10 @@ pub fn normalize_time(text: &str) -> Result<String> {
         20 => format!("{}.000000000Z", text.trim_end_matches('Z')),
         _ => text.to_string(),
     };
-    if is_timestamp(&full) {
+    // The shape, and a real moment: `2027-40-05` has the shape.
+    let real =
+        time::OffsetDateTime::parse(&full, &time::format_description::well_known::Rfc3339).is_ok();
+    if is_timestamp(&full) && real {
         Ok(full)
     } else {
         Err(EinmoError::Config(format!(
@@ -404,6 +407,7 @@ fn refuse_public_principal(principal: &StageKeypair) -> Result<()> {
 /// body and the signer's key.
 fn read_record(
     path: &Path,
+    suite: &str,
     test: &str,
     section: &str,
     stamp_key: &str,
@@ -415,6 +419,14 @@ fn read_record(
         return Err(refuse(format!(
             "signed as {:?}, not as {test:?}",
             file.metadata().test
+        )));
+    }
+    // A record is the reviewer's decision for ONE suite: a copy placed in
+    // another suite the same reviewer owns decides nothing there.
+    if file.metadata().suite != suite {
+        return Err(refuse(format!(
+            "signed for the suite {:?}, not for {suite:?}",
+            file.metadata().suite
         )));
     }
     let [only] = file.sections() else {
@@ -436,14 +448,20 @@ fn read_record(
 
 fn read_one(config: &TestConfig, name: &str) -> Result<Delegation> {
     let path = delegation_path(config.work_dir(), name);
-    let (body, principal_key) =
-        read_record(&path, &format!("{AGENTS_DIR}/{name}"), SECTION, STAMP_KEY)?;
+    let (body, principal_key) = read_record(
+        &path,
+        config.suite_name(),
+        &format!("{AGENTS_DIR}/{name}"),
+        SECTION,
+        STAMP_KEY,
+    )?;
     let terms = DelegationTerms::from_body(&body)
         .map_err(|e| EinmoError::Verification(format!("{}: {e}", path.display())))?;
     let revocation = revocation_path(config.work_dir(), name);
     let revoked_at = if revocation.exists() {
         let (body, revoker) = read_record(
             &revocation,
+            config.suite_name(),
             &format!("{AGENTS_DIR}/{name}.revoked"),
             REVOCATION_SECTION,
             REVOCATION_STAMP_KEY,
@@ -727,6 +745,39 @@ mod tests {
         assert!(delegate(&config, "x", &good, &nobody).is_err());
         assert!(delegate(&config, "../x", &good, &principal).is_err());
         assert!(!config.work_dir().join(AGENTS_DIR).join("x.einmo").exists());
+    }
+
+    /// Found by review: a delegation copied into another suite the same
+    /// reviewer owns counted there.
+    #[test]
+    fn a_delegation_counts_only_in_the_suite_it_was_signed_for() {
+        let principal = KeySource::from_passphrase("the maintainer's passphrase");
+        let (_low, low) = suite_for(&principal);
+        let low = low.with_suite_name("lowstakes");
+        let (_pay, payments) = suite_for(&principal);
+        let payments = payments.with_suite_name("payments");
+        let agent = agent_key();
+        let signed = delegate(&low, "ci", &terms(&agent), &principal).unwrap();
+        assert_eq!(Delegations::load(&low).unwrap().valid().len(), 1);
+
+        let copied = delegation_path(payments.work_dir(), "ci");
+        std::fs::create_dir_all(copied.parent().unwrap()).unwrap();
+        std::fs::copy(&signed, &copied).unwrap();
+        let loaded = Delegations::load(&payments).unwrap();
+        assert!(loaded.valid().is_empty());
+        assert!(!loaded.names_agent(&agent));
+        assert!(
+            loaded.refused()[0].contains("signed for the suite \"lowstakes\""),
+            "{:?}",
+            loaded.refused()
+        );
+    }
+
+    #[test]
+    fn a_time_must_be_a_real_moment_not_only_have_the_shape() {
+        for text in ["2027-40-05", "2027-02-30", "2027-01-05T25:00:00Z"] {
+            assert!(normalize_time(text).is_err(), "{text}");
+        }
     }
 
     #[test]

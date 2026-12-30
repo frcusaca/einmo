@@ -246,10 +246,11 @@ impl ReviewClaim {
             }),
         );
         for (what, reference) in named {
-            if reference.contains("://") {
+            let file = reference.split('#').next().unwrap_or_default();
+            // An address is not looked up; a scheme is one only before `#`.
+            if file.contains("://") {
                 continue;
             }
-            let file = reference.split('#').next().unwrap_or_default();
             let path = Path::new(file);
             let inside = !file.is_empty()
                 && path
@@ -306,12 +307,19 @@ impl ArtifactClaim {
         let specification = text_of(&table, "specification", "the statement")?
             .ok_or_else(|| bad("the statement names no specification".to_string()))?;
         let not_checked = text_of(&table, "not_checked", "the statement")?
-            .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| bad("the statement does not say what was not checked".to_string()))?;
+        let unsure = text_of(&table, "unsure", "the statement")?;
+        // The same rules of form as the claim file a statement is made
+        // from: a hand-signed statement is held to what einmo writes.
+        readable("the statement's `specification`", &specification)?;
+        readable("the statement's `not_checked`", &not_checked)?;
+        if let Some(unsure) = &unsure {
+            readable("the statement's `unsure`", unsure)?;
+        }
         Ok(ArtifactClaim {
             specification,
             not_checked,
-            unsure: text_of(&table, "unsure", "the statement")?,
+            unsure,
             case: CaseClaim::from_table(&table, "the statement")?,
         })
     }
@@ -434,6 +442,33 @@ statement = "Two lines\nof statement."
         assert!(missing.contains("no entry for c.js"), "{missing}");
         let extra = claim.check_covers(["a.js"]).unwrap_err().to_string();
         assert!(extra.contains("an entry for b.js"), "{extra}");
+    }
+
+    /// Found by review: a hand-signed statement passed the gate with an
+    /// empty specification and control characters, and `#://` after a
+    /// missing file's name passed it off as an address.
+    #[test]
+    fn a_statement_is_held_to_the_form_of_the_claim_it_is_made_from() {
+        let good = "specification = \"docs/spec.md\"\nnot_checked = \"nothing\"\nverdict = \"correct\"\nbasis = \"spec\"\nstatement = \"ok\"\n";
+        ArtifactClaim::from_statement(good).unwrap();
+        for (from, to) in [
+            ("\"docs/spec.md\"", "\"\""),
+            ("\"nothing\"", "\"\\u001b[2J\""),
+            ("not_checked", "unsure = \"\"\nnot_checked"),
+        ] {
+            let bad = good.replacen(from, to, 1);
+            assert_ne!(bad, good);
+            assert!(ArtifactClaim::from_statement(&bad).is_err(), "{bad}");
+        }
+        let root = tempfile::tempdir().unwrap();
+        let disguised = GOOD.replacen("\"docs/spec.md\"", "\"no/such/spec.md#://\"", 1);
+        assert_ne!(disguised, GOOD);
+        let error = ReviewClaim::from_toml(&disguised)
+            .unwrap()
+            .check_references(root.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no/such/spec.md"), "{error}");
     }
 
     #[test]

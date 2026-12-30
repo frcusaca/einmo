@@ -2171,9 +2171,14 @@ fn cmd_show(args: ShowArgs) -> Result<ExitCode> {
         for record in file.stamps().statements() {
             let key = record.pubkey_hex();
             println!(
-                "statement for {} by {}… (signed by that key; its truth is the reviewer's to judge):",
+                "statement for {} by {}…{} (signed by that key; its truth is the reviewer's to judge):",
                 record.statement_stage().unwrap_or_default(),
-                &key[..key.len().min(8)]
+                &key[..key.len().min(8)],
+                if crate::signature::is_computer_key(key) {
+                    " — THE COMPUTER KEY: anyone can have written this"
+                } else {
+                    ""
+                }
             );
             for line in record.statement().unwrap_or_default().lines() {
                 println!("  | {}", visible_text(line));

@@ -152,7 +152,9 @@ impl<S: EinmoStorage> EinmoSuite<S> {
                 Ok(None) => PromotionEffect::New,
                 // The promotion's own rule, so the preview cannot call
                 // "same content" what the promotion then replaces.
-                Ok(Some(existing)) if crate::case::same_promoted_content(&existing, &source) => {
+                Ok(Some(existing))
+                    if crate::case::same_promoted_content(&existing, &source, to) =>
+                {
                     PromotionEffect::SameContent
                 }
                 // Different, or present but unreadable: either way what

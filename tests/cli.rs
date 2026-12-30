@@ -2385,6 +2385,9 @@ fn an_agent_promotes_under_a_delegation_with_a_claim_the_reviewer_signs_over() {
         "someone else's phrase",
     ]);
     assert_ne!(stranger.code, 0);
+    // Times are whole seconds, and a claim dated in the very second of the
+    // revocation is counted as after it: let that second pass.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     suite.ok(&["undelegate", ".", "--name", "ci", "--passphrase", REVIEWER]);
     suite.ok(&["verify", ".", "--level", "checked"]);
     assert!(suite.ok(&["delegations", "."]).out.contains("REVOKED at"));

@@ -1227,14 +1227,26 @@ impl Stamps {
         // Running reconstruction of "all bytes before the current stamp line".
         let mut prior = Vec::from(body_with_separator);
 
-        for stamp in &self.entries {
+        for (index, stamp) in self.entries.iter().enumerate() {
             let ok = match &stamp.signs {
                 StampRole::Certifies(role) => self.verify_certification(stamp, role),
                 StampRole::PriorBytes => {
                     verify_one(&stamp.pubkey_hex, &prior, &stamp.signature_b64)
                 }
                 StampRole::Claim => verify_claim(stamp, &prior),
-                StampRole::Statement => verify_statement(stamp, &prior),
+                // A statement record stands only directly before the
+                // stage stamp it accompanies — same stage, same key —
+                // whose signature then covers it. Anywhere else nothing
+                // but its own author vouches for its being there, and
+                // anyone could add one to a finished artifact.
+                StampRole::Statement => {
+                    let accompanied = self.entries.get(index + 1).is_some_and(|next| {
+                        next.signs == StampRole::PriorBytes
+                            && next.pubkey_hex == stamp.pubkey_hex
+                            && next.key.strip_prefix("stage:") == stamp.statement_stage()
+                    });
+                    accompanied && verify_statement(stamp, &prior)
+                }
             };
             checks.push(StampCheck {
                 key: stamp.key.clone(),
@@ -1458,6 +1470,61 @@ mod tests {
 
     /// A statement record is covered by its own signature and by every
     /// stamp after it: its text, its name, and the artifact it is about.
+    /// Found by review: a statement record appended to a finished
+    /// artifact verified on its own, so anyone could add or supersede a
+    /// claim under a reviewer's attestation. It stands only directly
+    /// before the stage stamp of the same stage by the same key.
+    #[test]
+    fn a_statement_record_stands_only_directly_before_its_own_stage_stamp() {
+        let body = sample_body();
+        let (configured, _) = derive_keypair("cfg");
+        let (computer, _) = derive_keypair("");
+        let (agent, _) = derive_keypair("an agent's own key");
+        let (other, _) = derive_keypair("somebody else");
+        let state = |stamps: &mut Stamps, signer: &SigningKey, stage: &str| {
+            let before = stamps.prefix_for_next_stamp(&body);
+            stamps
+                .append_statement(stage, "verdict = \"correct\"", signer, &before)
+                .unwrap();
+        };
+        let sign = |stamps: &mut Stamps, signer: &SigningKey, key: &str| {
+            let before = stamps.prefix_for_next_stamp(&body);
+            stamps.append_stage(key, signer, &before);
+        };
+        let fresh = || Stamps::generate(&body, &configured, &computer);
+
+        // Last in the chain: nothing covers it.
+        let mut stamps = fresh();
+        state(&mut stamps, &agent, "checked");
+        assert!(!stamps.chain_valid(&body));
+        // After the stamp it would accompany.
+        let mut stamps = fresh();
+        sign(&mut stamps, &agent, "stage:checked");
+        state(&mut stamps, &agent, "checked");
+        assert!(!stamps.chain_valid(&body));
+        // Before another key's stamp, or its own key's stamp of another stage.
+        let mut stamps = fresh();
+        state(&mut stamps, &agent, "checked");
+        sign(&mut stamps, &other, "stage:checked");
+        assert!(!stamps.chain_valid(&body));
+        let mut stamps = fresh();
+        state(&mut stamps, &agent, "checked");
+        sign(&mut stamps, &agent, "stage:verified");
+        assert!(!stamps.chain_valid(&body));
+        // Two in a row: only the one beside the stamp is accompanied.
+        let mut stamps = fresh();
+        state(&mut stamps, &agent, "checked");
+        state(&mut stamps, &agent, "checked");
+        sign(&mut stamps, &agent, "stage:checked");
+        assert!(!stamps.chain_valid(&body));
+        // Where einmo writes it.
+        let mut stamps = fresh();
+        state(&mut stamps, &agent, "checked");
+        sign(&mut stamps, &agent, "stage:checked");
+        sign(&mut stamps, &other, "stage:verified");
+        assert!(stamps.chain_valid(&body));
+    }
+
     #[test]
     fn a_statement_record_is_signed_and_bound_to_what_precedes_it() {
         let body = sample_body();

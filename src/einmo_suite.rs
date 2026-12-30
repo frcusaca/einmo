@@ -1731,7 +1731,7 @@ impl EinmoTestRunner {
     fn agent_problems(&self, stage: Stage) -> Result<Vec<Problem>> {
         let delegations = crate::delegation::Delegations::load(&self.config)?;
         let required = self.config.requires_identified_signers();
-        if !required && delegations.valid().is_empty() {
+        if !required && delegations.valid().is_empty() && delegations.refused().is_empty() {
             return Ok(Vec::new());
         }
         let classifier = crate::census::SignerClassifier::new(&self.config);
@@ -1741,7 +1741,10 @@ impl EinmoTestRunner {
         let mut out = Vec::new();
         // A file in `einmo.agents/` that does not count is not silently
         // nothing: somebody meant it to delegate.
-        if required && stage == Stage::Checked {
+        // Reported whatever the setting, and at both levels: a delegation
+        // that stopped counting (an unreadable revocation beside it is
+        // enough) also stops naming its key as an agent's.
+        {
             for refused in delegations.refused() {
                 out.push(Problem::AgentIdentity {
                     stage,
