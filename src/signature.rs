@@ -392,6 +392,16 @@ impl Stamp {
         matches!(self.signs, StampRole::PriorBytes) && self.key.starts_with("stage:")
     }
 
+    /// `true` if this stamp's signature covers the file's content: a
+    /// `stage:<name>` stamp of either kind — version 1's, over the prior
+    /// bytes, or a claim stamp, over their digest. Certification stamps
+    /// sign keys and statement records are not attestations of a stage.
+    #[must_use]
+    pub fn signs_content(&self) -> bool {
+        self.key.starts_with("stage:")
+            && matches!(self.signs, StampRole::PriorBytes | StampRole::Claim)
+    }
+
     /// The stage name for a `stage:<name>` stamp, if this is one.
     #[must_use]
     pub fn stage_name(&self) -> Option<&str> {

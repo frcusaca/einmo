@@ -88,7 +88,7 @@ pub fn verify_bytes(bytes: &[u8]) -> Result<EinmoFile> {
         .stamps()
         .entries()
         .iter()
-        .any(crate::signature::Stamp::is_stage)
+        .any(crate::signature::Stamp::signs_content)
     {
         return Err(EinmoError::Verification(
             "no stamp signs this file's content: it is unsigned".into(),

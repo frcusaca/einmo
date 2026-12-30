@@ -39,6 +39,7 @@ mod compare;
 pub mod composite;
 mod config;
 mod corpus_signer;
+pub mod delegation;
 mod einmo_suite;
 mod error;
 mod format;
