@@ -287,6 +287,15 @@ pub enum StampRole {
     ///
     /// Serialized as `"claim"`.
     Claim,
+    /// (`EIMP-12` prototype.) Not a stage stamp: a **statement** its signer
+    /// attaches to the artifact — an agent's review claim — signing the
+    /// statement's text, the record's own name, time, producer and key,
+    /// and a digest of all file bytes before its line
+    /// (`statement_message`). Every later stamp covers it as it covers any
+    /// earlier line.
+    ///
+    /// Serialized as `"statement"`.
+    Statement,
 }
 
 impl StampRole {
@@ -295,6 +304,7 @@ impl StampRole {
             StampRole::Certifies(role) => format!("pubkey:{role}"),
             StampRole::PriorBytes => "prior-bytes".to_string(),
             StampRole::Claim => "claim".to_string(),
+            StampRole::Statement => "statement".to_string(),
         }
     }
 
@@ -303,6 +313,8 @@ impl StampRole {
             Ok(StampRole::PriorBytes)
         } else if field == "claim" {
             Ok(StampRole::Claim)
+        } else if field == "statement" {
+            Ok(StampRole::Statement)
         } else if let Some(role) = field.strip_prefix("pubkey:") {
             Ok(StampRole::Certifies(role.to_string()))
         } else {
@@ -325,6 +337,9 @@ pub struct Stamp {
     produced_by: String,
     timestamp: String,
     suite: crate::SignatureSuite,
+    /// (`EIMP-12` prototype.) The text of a [`StampRole::Statement`]
+    /// record; `None` on every stamp.
+    statement: Option<String>,
 }
 
 /// The wire form of a [`Stamp`] — one JSON object per line.
@@ -341,6 +356,9 @@ struct StampWire {
     /// existing stamp lines keep their exact bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     suite: Option<String>,
+    /// (`EIMP-12` prototype.) Present only on a statement record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    statement: Option<String>,
 }
 
 impl Stamp {
@@ -387,6 +405,23 @@ impl Stamp {
         self.suite
     }
 
+    /// (`EIMP-12` prototype.) The text of a statement record, and `None`
+    /// for a stamp.
+    #[must_use]
+    pub fn statement(&self) -> Option<&str> {
+        self.statement.as_deref()
+    }
+
+    /// (`EIMP-12` prototype.) The stage a statement record was made for
+    /// (`statement:checked` → `checked`), and `None` for a stamp.
+    #[must_use]
+    pub fn statement_stage(&self) -> Option<&str> {
+        match self.signs {
+            StampRole::Statement => self.key.strip_prefix("statement:"),
+            _ => None,
+        }
+    }
+
     /// Serialize to the canonical one-line JSON wire form (no trailing LF).
     fn to_json_line(&self) -> String {
         let wire = StampWire {
@@ -400,6 +435,7 @@ impl Stamp {
                 crate::SignatureSuite::Ed25519Argon2idV1 => None,
                 other => Some(other.identifier().to_string()),
             },
+            statement: self.statement.clone(),
         };
         // serde_json with a fixed struct field order is byte-stable.
         serde_json::to_string(&wire).expect("stamp serialization cannot fail")
@@ -436,6 +472,23 @@ impl Stamp {
                 suite
             }
         };
+        // A statement record: named `statement:<stage>`, signing
+        // "statement", carrying the text, under the legacy suite. Each of
+        // the three implies the other two; nothing else carries text.
+        let states = matches!(signs, StampRole::Statement);
+        if states != wire.key.starts_with("statement:")
+            || states != wire.statement.is_some()
+            || (states && suite != crate::SignatureSuite::Ed25519Argon2idV1)
+        {
+            return Err(EinmoError::Stamp(format!(
+                "stamp {:?} signing {:?}: only a record named `statement:<stage>` signs \
+                 \"statement\", and it alone carries a statement",
+                wire.key, wire.signs
+            )));
+        }
+        if let Some(text) = &wire.statement {
+            validate_statement_text(&wire.key, text)?;
+        }
         let claims = matches!(signs, StampRole::Claim);
         if claims != (suite != crate::SignatureSuite::Ed25519Argon2idV1) || (claims && !stage_key) {
             return Err(EinmoError::Stamp(format!(
@@ -444,7 +497,7 @@ impl Stamp {
                 wire.key, wire.signs
             )));
         }
-        if !claims && stage_key != matches!(signs, StampRole::PriorBytes) {
+        if !claims && !states && stage_key != matches!(signs, StampRole::PriorBytes) {
             return Err(EinmoError::Stamp(format!(
                 "stamp {:?} cannot sign {:?}: a stage stamp signs \"prior-bytes\", and only \
                  `compiled` and `configured` sign a public key",
@@ -459,8 +512,32 @@ impl Stamp {
             produced_by: wire.produced_by,
             timestamp: wire.timestamp,
             suite,
+            statement: wire.statement,
         })
     }
+}
+
+/// The most text a statement record may carry.
+pub(crate) const MAX_STATEMENT_BYTES: usize = 64 * 1024;
+
+/// A statement is text a reviewer reads: non-empty, bounded, and free of
+/// control characters other than newline (it is still shown through the
+/// same neutralising display as every other signed text).
+fn validate_statement_text(key: &str, text: &str) -> Result<()> {
+    if text.trim().is_empty() {
+        return Err(EinmoError::Stamp(format!("the {key} record is empty")));
+    }
+    if text.len() > MAX_STATEMENT_BYTES {
+        return Err(EinmoError::Stamp(format!(
+            "the {key} record is longer than {MAX_STATEMENT_BYTES} bytes"
+        )));
+    }
+    if text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(EinmoError::Stamp(format!(
+            "the {key} record holds a control character"
+        )));
+    }
+    Ok(())
 }
 
 /// Validate what a stamp says about itself: its `timestamp` and
@@ -509,7 +586,9 @@ fn validate_stamp_key(key: &str) -> Result<()> {
     if key == "compiled" || key == "configured" {
         return Ok(());
     }
-    if let Some(stage) = key.strip_prefix("stage:")
+    if let Some(stage) = key
+        .strip_prefix("stage:")
+        .or_else(|| key.strip_prefix("statement:"))
         && !stage.is_empty()
         && stage
             .chars()
@@ -772,6 +851,68 @@ impl Stamps {
         self.entries.push(stamp);
     }
 
+    /// (`EIMP-12` prototype.) Append a statement record for `stage`
+    /// (`statement:<stage>`), signed by `signing` over its text, its own
+    /// name, time and producer, and `file_before_new_stamp`. The signer's
+    /// stage stamp is appended after it, and covers it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the text is empty, too long, or holds a control
+    /// character.
+    pub fn append_statement(
+        &mut self,
+        stage: &str,
+        text: &str,
+        signing: &SigningKey,
+        file_before_new_stamp: &[u8],
+    ) -> Result<()> {
+        let key = format!("statement:{stage}");
+        validate_stamp_key(&key)?;
+        validate_statement_text(&key, text)?;
+        let (produced_by, timestamp) = (produced_by(), now_iso8601());
+        let public_key = signing.verifying_key().to_bytes();
+        let message = statement_message(
+            &key,
+            &timestamp,
+            produced_by,
+            &public_key,
+            text,
+            file_before_new_stamp,
+        );
+        let signature: Signature = signing.sign(&message);
+        self.entries.push(Stamp {
+            key,
+            pubkey_hex: hex::encode(public_key),
+            signs: StampRole::Statement,
+            signature_b64: B64.encode(signature.to_bytes()),
+            produced_by: produced_by.to_string(),
+            timestamp,
+            suite: crate::SignatureSuite::Ed25519Argon2idV1,
+            statement: Some(text.to_string()),
+        });
+        Ok(())
+    }
+
+    /// (`EIMP-12` prototype.) The statement record for `stage` made by
+    /// `pubkey_hex`, if the chain holds one (the last, should a key have
+    /// made several).
+    #[must_use]
+    pub fn statement_from(&self, stage: &str, pubkey_hex: &str) -> Option<&Stamp> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.statement_stage() == Some(stage) && entry.pubkey_hex == pubkey_hex)
+    }
+
+    /// (`EIMP-12` prototype.) Every statement record in the chain, in
+    /// order.
+    pub fn statements(&self) -> impl Iterator<Item = &Stamp> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.statement_stage().is_some())
+    }
+
     /// (`EIMP-91` prototype.) Append a stage stamp under the composite
     /// post-quantum suite, signing its own claim over
     /// `file_before_new_stamp`. This is what re-attestation appends to an
@@ -834,6 +975,7 @@ fn certification_stamp(
         produced_by: produced_by.to_string(),
         timestamp: timestamp.to_string(),
         suite: crate::SignatureSuite::Ed25519Argon2idV1,
+        statement: None,
     }
 }
 
@@ -854,6 +996,7 @@ fn stage_stamp(
         produced_by: produced_by.to_string(),
         timestamp: timestamp.to_string(),
         suite: crate::SignatureSuite::Ed25519Argon2idV1,
+        statement: None,
     }
 }
 
@@ -922,7 +1065,70 @@ fn claim_stamp(
         produced_by: produced_by.to_string(),
         timestamp: timestamp.to_string(),
         suite,
+        statement: None,
     })
+}
+
+/// The domain under which a statement record is signed.
+const STATEMENT_CONTEXT: &[u8] = b"einmo:statement:v1";
+
+/// The message a [`StampRole::Statement`] record signs (`EIMP-12`
+/// prototype):
+///
+/// ```text
+/// "einmo:statement:v1" 0x00
+///   field(record name) field(timestamp) field(produced_by)
+///   field(public key) field(statement text) field(SHA-512(bytes before the record))
+/// ```
+///
+/// with `field(x)` the length of `x` as eight big-endian bytes, then `x`
+/// (the encoding of `claim_message`). The record's own name, time and
+/// producer are signed, so a statement made for `checked` is not one made
+/// for another stage or at another time; and the digest ties it to the
+/// artifact it was made about. A version-1 stage stamp signs a file's raw
+/// bytes, which begin `#einmo`, so a signature over this message is never
+/// one of those.
+fn statement_message(
+    key: &str,
+    timestamp: &str,
+    produced_by: &str,
+    public_key: &[u8],
+    statement: &str,
+    prior_bytes: &[u8],
+) -> Vec<u8> {
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(prior_bytes);
+    let fields: [&[u8]; 6] = [
+        key.as_bytes(),
+        timestamp.as_bytes(),
+        produced_by.as_bytes(),
+        public_key,
+        statement.as_bytes(),
+        &digest,
+    ];
+    let mut message = Vec::from(STATEMENT_CONTEXT);
+    message.push(0);
+    for field in fields {
+        message.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        message.extend_from_slice(field);
+    }
+    message
+}
+
+/// Verify a statement record against the file bytes before its line.
+fn verify_statement(stamp: &Stamp, prior_bytes: &[u8]) -> bool {
+    let (Some(text), Ok(key)) = (&stamp.statement, decode_pubkey(&stamp.pubkey_hex)) else {
+        return false;
+    };
+    let message = statement_message(
+        &stamp.key,
+        &stamp.timestamp,
+        &stamp.produced_by,
+        &key.to_bytes(),
+        text,
+        prior_bytes,
+    );
+    verify_one(&stamp.pubkey_hex, &message, &stamp.signature_b64)
 }
 
 /// Verify a claim stamp against the file bytes before its line.
@@ -1018,6 +1224,7 @@ impl Stamps {
                     verify_one(&stamp.pubkey_hex, &prior, &stamp.signature_b64)
                 }
                 StampRole::Claim => verify_claim(stamp, &prior),
+                StampRole::Statement => verify_statement(stamp, &prior),
             };
             checks.push(StampCheck {
                 key: stamp.key.clone(),
@@ -1237,6 +1444,121 @@ mod tests {
     }
 
     // A trivial "body" standing in for the pre-STAMPS bytes of a file.
+    // ---- EIMP-12 prototype: the statement record ----
+
+    /// A statement record is covered by its own signature and by every
+    /// stamp after it: its text, its name, and the artifact it is about.
+    #[test]
+    fn a_statement_record_is_signed_and_bound_to_what_precedes_it() {
+        let body = sample_body();
+        let (configured, _) = derive_keypair("cfg");
+        let (computer, _) = derive_keypair("");
+        let (agent, agent_vk) = derive_keypair("an agent's own key");
+        let agent_hex = hex::encode(agent_vk.to_bytes());
+        let mut stamps = Stamps::generate(&body, &configured, &computer);
+        let before = stamps.prefix_for_next_stamp(&body);
+        stamps
+            .append_statement(
+                "checked",
+                "verdict = \"correct\"\nline two",
+                &agent,
+                &before,
+            )
+            .unwrap();
+        let after = stamps.prefix_for_next_stamp(&body);
+        stamps.append_stage("stage:checked", &agent, &after);
+        assert!(stamps.chain_valid(&body));
+
+        let record = stamps.statement_from("checked", &agent_hex).unwrap();
+        assert_eq!(record.statement(), Some("verdict = \"correct\"\nline two"));
+        assert_eq!(record.statement_stage(), Some("checked"));
+        assert!(!record.is_stage(), "a statement is not a stage stamp");
+        assert_eq!(stamps.statements().count(), 1);
+        assert!(stamps.statement_from("verified", &agent_hex).is_none());
+
+        // Written and read back, it is the same chain.
+        let text = stamps.serialize();
+        let parsed = Stamps::parse(&text).unwrap();
+        assert_eq!(parsed, stamps);
+        let line = text
+            .lines()
+            .find(|l| l.contains("\"statement:checked\""))
+            .unwrap();
+
+        // Its text, its name, or its time changed: the record fails, and so
+        // does the stamp after it.
+        for (from, to) in [
+            ("correct", "CORRECT"),
+            ("\"statement:checked\"", "\"statement:output\""),
+            (":00.000000000Z", ":01.000000000Z"),
+        ] {
+            let changed = line.replacen(from, to, 1);
+            if changed == *line {
+                continue; // (a time not ending in :00)
+            }
+            let chain = Stamps::parse(&text.replacen(line, &changed, 1)).unwrap();
+            let checks = chain.verify_chain(&body);
+            let failed: Vec<&str> = checks
+                .iter()
+                .filter(|c| !c.ok)
+                .map(|c| c.key.as_str())
+                .collect();
+            assert!(
+                failed.iter().any(|k| k.starts_with("statement:")),
+                "{from}: {failed:?}"
+            );
+            assert!(failed.contains(&"stage:checked"), "{from}: {failed:?}");
+        }
+        // Removed: the stamp after it no longer verifies.
+        let without = Stamps::parse(&text.replacen(&format!("{line}\n"), "", 1)).unwrap();
+        assert!(!without.chain_valid(&body));
+        // Over another artifact: the record does not verify.
+        assert!(!stamps.chain_valid(b"another body\n"));
+    }
+
+    /// The three marks of a statement record go together, and its text is
+    /// bounded printable text.
+    #[test]
+    fn a_statement_record_is_refused_unless_it_is_one_in_every_respect() {
+        let body = sample_body();
+        let (configured, _) = derive_keypair("cfg");
+        let (agent, _) = derive_keypair("an agent's own key");
+        let mut stamps = Stamps::generate(&body, &configured, &agent);
+        let before = stamps.prefix_for_next_stamp(&body);
+        for bad in [
+            "",
+            "  \n",
+            "a\u{1b}[2Jb",
+            &"x".repeat(MAX_STATEMENT_BYTES + 1),
+        ] {
+            assert!(
+                stamps
+                    .append_statement("checked", bad, &agent, &before)
+                    .is_err()
+            );
+        }
+        stamps
+            .append_statement("checked", "ok", &agent, &before)
+            .unwrap();
+        let text = stamps.serialize();
+        let line = text.lines().last().unwrap();
+        for (from, to) in [
+            // a stage stamp carrying a statement
+            ("\"statement:checked\"", "\"stage:checked\""),
+            // a statement record that signs prior bytes
+            ("\"signs\":\"statement\"", "\"signs\":\"prior-bytes\""),
+            // a statement record with no text
+            (",\"statement\":\"ok\"", ""),
+        ] {
+            let changed = line.replacen(from, to, 1);
+            assert_ne!(changed, *line, "{from}");
+            assert!(
+                Stamps::parse(&text.replacen(line, &changed, 1)).is_err(),
+                "{from} -> {to}"
+            );
+        }
+    }
+
     // ---- EIMP-91 prototype: the claim stamp ----
 
     /// The empty passphrase is everyone's under every suite. A gate that
