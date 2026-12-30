@@ -1099,6 +1099,30 @@ impl EinmoReview {
         self.config.verified_passphrase_interactive_only()
     }
 
+    /// A mark that changes whenever the bytes of any of `id`'s artifacts
+    /// at `output`, `checked` or `verified` change, or one appears or goes.
+    /// For a front end to know that what it has drawn is no longer what is
+    /// on disk; it says nothing about what the content is.
+    #[must_use]
+    pub fn content_mark(&self, id: &EinmoId) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
+            let path = id.to_stage_path(self.config.work_dir(), stage);
+            match Fingerprint::of(&path) {
+                Ok(fingerprint) => {
+                    hasher.update([1]);
+                    hasher.update(fingerprint.sha256);
+                }
+                Err(_) => hasher.update([0]),
+            }
+        }
+        hasher.finalize()[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     /// Whether this session has served the body of `id` at `stage` **as the
     /// file stands now** — through [`body`](Self::body) or
     /// [`diff`](Self::diff). A file that changed since it was served counts

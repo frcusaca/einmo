@@ -117,6 +117,13 @@ all reproduced by it; what was done with each:
 
 Left open by the fixes themselves:
 
+- **A stale pane — fixed later the same day, on `jia`.** Each row of the
+  case list now carries a mark of the bytes of the case's artifacts
+  (`EinmoReview::content_mark`, `content` in the row), so the page redraws
+  the open case at the next session event after its file changes. Test:
+  `a_case_row_says_when_the_content_under_it_changed`. A change on disk
+  raises no event by itself; the redraw waits for the next one. As first
+  written:
 - **A stale pane.** The page no longer re-fetches the open case on every
   event, and a row in the case list does not say what a case's content is.
   A result that changes on disk under an open case, keeping its status, is
@@ -168,6 +175,11 @@ the signed review record (§S.6, a format change), and the optional gate
 policy (§S.7).
 
 ## Last Updated
+
+**Date**: 2026-12-30 (4)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The stale-pane limit left by the review fixes is fixed on
+`jia`: a content mark in each case row.
 
 **Date**: 2026-12-30 (merged)
 **Updated By**: Claude Code (Fable 5.2)
