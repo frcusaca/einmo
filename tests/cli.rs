@@ -2737,3 +2737,105 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
     std::fs::remove_file(suite.path().join("statements/typo.toml")).unwrap();
     suite.ok(&["verify", ".", "--level", "checked"]);
 }
+
+/// (`EIMP-22` §S.11, prototype.) `einmo stats` counts a stage's results —
+/// each number out of something — summarizes the columns of results that
+/// are tables by their own cells, and compares with another stage. It
+/// changes nothing.
+#[test]
+fn stats_count_a_stage_and_summarize_table_columns_by_their_own_cells() {
+    let suite = Suite::new();
+    suite.write_input("t.csv", "apples,10\npears,9\nplums,1.50\n");
+    suite.generate();
+    suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    // `a.txt` moves on at output only.
+    suite.write_input("a.txt", "uno\n");
+    suite.generate();
+    suite.ok(&[
+        "promote",
+        "generated",
+        "to",
+        "output",
+        ".",
+        "--passphrase",
+        "",
+    ]);
+    let before = tree(suite.path());
+
+    let ran = suite.ok(&["stats", ".", "output", "--against", "checked", "--tables"]);
+    assert!(ran.out.contains("output: 3 case(s)"), "{}", ran.out);
+    assert!(ran.out.contains("normal 3 of 3"), "{}", ran.out);
+    assert!(ran.out.contains("could not read  0 of 3"), "{}", ran.out);
+    assert!(
+        ran.out
+            .contains("tables          1 of 3 have a table in OUTPUT"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("t.csv: 3 row(s), 2 column(s)"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out
+            .contains("column 2: 3 distinct of 3, 0 empty; least 1.50, greatest 10, middle 9"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out
+            .contains("column 1: 3 distinct of 3, 0 empty; not all plain numbers"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out
+            .contains("against checked: 2 the same, 1 differ, 0 only at output, 0 only at checked"),
+        "{}",
+        ran.out
+    );
+
+    let json: serde_json::Value =
+        serde_json::from_str(suite.ok(&["stats", ".", "checked", "--json"]).out.trim()).unwrap();
+    assert_eq!(json["stage"], "checked");
+    assert_eq!(json["cases"], 3);
+    assert_eq!(json["tables"][0]["columns"][1]["numeric"]["greatest"], "10");
+    assert_eq!(json["against"], serde_json::Value::Null);
+
+    // A file that cannot be read is counted as that, by name.
+    let artifact = suite.path().join("checked/b.txt.einmo");
+    let text = std::fs::read_to_string(&artifact).unwrap();
+    std::fs::write(&artifact, text.replacen("two", "twX", 1)).unwrap();
+    let ran = suite.ok(&["stats", ".", "checked"]);
+    assert!(
+        ran.out.contains("could not read  1 of 3: b.txt"),
+        "{}",
+        ran.out
+    );
+    std::fs::write(&artifact, text).unwrap();
+
+    let work = suite.run(&["stats", ".", "generated"]);
+    assert_ne!(work.code, 0);
+    assert!(
+        tree(suite.path()) == before,
+        "`einmo stats` changed the suite"
+    );
+}

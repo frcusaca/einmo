@@ -93,6 +93,14 @@ enum Command {
     /// check passed for the cases it names, as they stand; it says nothing
     /// about inputs that are not cases.
     State(StateArgs),
+    /// PROTOTYPE (`EIMP-22` §S.11, a draft): numbers about a stage's
+    /// results, to choose where to look by — how many cases, how many
+    /// record an error, how large, how many are tables and what their
+    /// columns hold, and how the stage compares with another.
+    ///
+    /// Read-only. Every number says what it is out of. A column's least,
+    /// greatest and middle are cells as written; no mean is computed.
+    Stats(StatsArgs),
     /// Verify signatures across a stage (or all stages).
     Verify(VerifyArgs),
     /// Verify signatures on a path (legacy-compatible subcommand name).
@@ -461,6 +469,23 @@ struct SelfCheckArgs {
 }
 
 #[derive(Args, Debug)]
+struct StatsArgs {
+    /// The suite work directory.
+    work_dir: PathBuf,
+    /// The stage to count: output (default), checked or verified.
+    stage: Option<String>,
+    /// Also say how the stage compares with this one.
+    #[arg(long)]
+    against: Option<String>,
+    /// List every column of every result that is a table.
+    #[arg(long)]
+    tables: bool,
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
 struct StateArgs {
     /// The suite work directory.
     work_dir: PathBuf,
@@ -550,6 +575,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         Command::Compare(a) => cmd_compare(a),
         Command::WhatIf(a) => cmd_what_if(a),
         Command::State(a) => cmd_state(a),
+        Command::Stats(a) => cmd_stats(a),
         Command::Verify(a) | Command::VerifySignatures(a) => cmd_verify(a),
         Command::ConfirmSignatures(a) => cmd_confirm(a),
         Command::Show(a) => cmd_show(a),
@@ -1345,6 +1371,217 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
         eprintln!("  burden: the producer of the divergent output must repair or escalate.");
         return Ok(ExitCode::FAILURE);
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// (`EIMP-22` §S.11, prototype.) `einmo stats`: numbers about one stage's
+/// results. Read-only; every number names what it is out of.
+fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
+    use std::fmt::Write as _;
+    let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
+    config.ensure_readable()?;
+    let held = |name: Option<&str>| -> Result<Option<Stage>> {
+        let Some(name) = name else { return Ok(None) };
+        let stage = Stage::parse(name)?;
+        if stage == Stage::Generated {
+            return Err(EinmoError::Config(
+                "`generated` is the work file: give output, checked or verified. Nothing was \
+                 counted"
+                    .to_string(),
+            ));
+        }
+        Ok(Some(stage))
+    };
+    let stage = held(args.stage.as_deref())?.unwrap_or(Stage::Output);
+    let against = held(args.against.as_deref())?;
+
+    let dir = config.stage_dir(stage);
+    let present = match crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit()) {
+        Ok((present, _)) => present,
+        Err(_) if !dir.exists() => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let mut cases = 0usize;
+    let mut unreadable: Vec<String> = Vec::new();
+    let mut statuses: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let (mut bytes, mut lines) = (0usize, 0usize);
+    let mut largest: Option<(String, usize)> = None;
+    let mut tables: Vec<(String, Vec<crate::stats::ColumnSummary>)> = Vec::new();
+    for rel in present {
+        if rel.starts_with(config.flagged_dir_name()) {
+            continue;
+        }
+        cases += 1;
+        let artifact = rel.to_string_lossy();
+        let name = artifact
+            .strip_suffix(".einmo")
+            .unwrap_or(&artifact)
+            .to_string();
+        let Ok(file) = crate::EinmoFile::from_file(&dir.join(&rel)) else {
+            unreadable.push(name);
+            continue;
+        };
+        *statuses
+            .entry(file.metadata().status.to_string())
+            .or_default() += 1;
+        let output = file
+            .section("OUTPUT")
+            .map_or("", crate::format::Section::body);
+        bytes += output.len();
+        lines += output.lines().count();
+        if largest
+            .as_ref()
+            .is_none_or(|(_, most)| output.len() > *most)
+        {
+            largest = Some((name.clone(), output.len()));
+        }
+        if let Some(columns) = crate::stats::table_summary(output) {
+            tables.push((name, columns));
+        }
+    }
+    let comparison = against
+        .map(|other| {
+            crate::compare(&config, stage, other, MatchSections::InputOutput, None)
+                .map(|result| (other, result))
+        })
+        .transpose()?;
+
+    if args.json {
+        let column = |c: &crate::stats::ColumnSummary| {
+            serde_json::json!({
+                "values": c.values, "distinct": c.distinct, "empty": c.empty,
+                "numeric": c.numeric.as_ref().map(|n| {
+                    let middle: Vec<&String> =
+                        std::iter::once(&n.middle.0).chain(n.middle.1.as_ref()).collect();
+                    serde_json::json!({
+                        "least": n.least, "greatest": n.greatest, "middle": middle,
+                    })
+                }),
+            })
+        };
+        println!(
+            "{}",
+            serde_json::json!({
+                "stage": stage.dir_name(),
+                "cases": cases,
+                "unreadable": unreadable,
+                "status": statuses,
+                "output_bytes": bytes,
+                "output_lines": lines,
+                "largest": largest.as_ref().map(|(name, size)| serde_json::json!({"case": name, "bytes": size})),
+                "tables": tables.iter().map(|(name, columns)| serde_json::json!({
+                    "case": name, "columns": columns.iter().map(column).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "against": comparison.as_ref().map(|(other, result)| serde_json::json!({
+                    "stage": other.dir_name(),
+                    "matching": result.matching.len(),
+                    "differing": result.differing.len(),
+                    "only_here": result.only_in_a.len(),
+                    "only_there": result.only_in_b.len(),
+                    "tampered": result.tampered.len(),
+                })),
+            })
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut report = String::new();
+    let _ = writeln!(report, "{stage}: {cases} case(s)");
+    let status: Vec<String> = statuses
+        .iter()
+        .map(|(status, count)| format!("{status} {count} of {cases}"))
+        .collect();
+    if !status.is_empty() {
+        let _ = writeln!(report, "  status          {}", status.join(", "));
+    }
+    let _ = writeln!(
+        report,
+        "  could not read  {} of {cases}{}",
+        unreadable.len(),
+        if unreadable.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ": {}",
+                unreadable
+                    .iter()
+                    .map(|name| visible_text(name).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+    );
+    let read = cases - unreadable.len();
+    if let Some((name, size)) = &largest {
+        let _ = writeln!(
+            report,
+            "  OUTPUT          {bytes} byte(s) and {lines} line(s) in the {read} read; the \
+             largest is {} ({size} byte(s))",
+            visible_text(name)
+        );
+    }
+    let _ = writeln!(
+        report,
+        "  tables          {} of {read} have a table in OUTPUT{}",
+        tables.len(),
+        if tables.is_empty() || args.tables {
+            ""
+        } else {
+            " (--tables lists their columns)"
+        }
+    );
+    if args.tables {
+        for (name, columns) in &tables {
+            let _ = writeln!(
+                report,
+                "    {}: {} row(s), {} column(s)",
+                visible_text(name),
+                columns.first().map_or(0, |c| c.values),
+                columns.len()
+            );
+            for (index, column) in columns.iter().enumerate() {
+                let numbers = column.numeric.as_ref().map_or_else(
+                    || "not all plain numbers".to_string(),
+                    |n| {
+                        let middle = match &n.middle {
+                            (one, None) => format!("middle {}", visible_text(one)),
+                            (low, Some(high)) => format!(
+                                "middle between {} and {}",
+                                visible_text(low),
+                                visible_text(high)
+                            ),
+                        };
+                        format!(
+                            "least {}, greatest {}, {middle}",
+                            visible_text(&n.least),
+                            visible_text(&n.greatest)
+                        )
+                    },
+                );
+                let _ = writeln!(
+                    report,
+                    "      column {}: {} distinct of {}, {} empty; {numbers}",
+                    index + 1,
+                    column.distinct,
+                    column.values,
+                    column.empty
+                );
+            }
+        }
+    }
+    if let Some((other, result)) = &comparison {
+        let _ = writeln!(
+            report,
+            "against {other}: {} the same, {} differ, {} only at {stage}, {} only at {other}, \
+             {} could not be compared",
+            result.matching.len(),
+            result.differing.len(),
+            result.only_in_a.len(),
+            result.only_in_b.len(),
+            result.tampered.len()
+        );
+    }
+    print!("{report}");
     Ok(ExitCode::SUCCESS)
 }
 

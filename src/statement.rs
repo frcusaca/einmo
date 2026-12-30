@@ -119,14 +119,14 @@ pub fn matches(pattern: &str, name: &str) -> bool {
 /// optional `.` with digits. Kept as text so that comparing never
 /// re-spells or rounds it.
 #[derive(Debug, PartialEq, Eq)]
-struct Decimal<'a> {
+pub(crate) struct Decimal<'a> {
     negative: bool,
     whole: &'a str,
     fraction: &'a str,
 }
 
 impl<'a> Decimal<'a> {
-    fn parse(text: &'a str) -> Option<Self> {
+    pub(crate) fn parse(text: &'a str) -> Option<Self> {
         let (negative, rest) = match text.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, text),

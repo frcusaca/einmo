@@ -50,6 +50,7 @@ mod signature;
 mod signature_suite;
 mod stage;
 pub mod statement;
+pub mod stats;
 mod storage;
 mod suite;
 mod suite_lock;
