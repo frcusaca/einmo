@@ -402,6 +402,14 @@ impl Stamp {
             && matches!(self.signs, StampRole::PriorBytes | StampRole::Claim)
     }
 
+    /// `true` if this stamp's signature covers its own stage name, so that
+    /// it cannot be re-labelled as a stamp of another stage: a claim stamp.
+    /// A version-1 stage stamp signs only the bytes before it.
+    #[must_use]
+    pub fn signs_its_stage_name(&self) -> bool {
+        matches!(self.signs, StampRole::Claim)
+    }
+
     /// The stage name for a `stage:<name>` stamp, if this is one.
     #[must_use]
     pub fn stage_name(&self) -> Option<&str> {

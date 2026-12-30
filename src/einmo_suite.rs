@@ -1711,7 +1711,10 @@ impl EinmoTestRunner {
             };
             for stamp in file.stamps().entries() {
                 let name = crate::signature::signer_identity(stamp.pubkey_hex());
+                // The danger is re-labelling; a stamp that signs its own
+                // stage name cannot be re-labelled and is not reported.
                 if stamp.key() != Stage::Verified.stamp_key()
+                    && !stamp.signs_its_stage_name()
                     && names.iter().any(|reviewer| name.starts_with(reviewer))
                 {
                     out.push(Problem::ReviewerKeyBelowVerified {
