@@ -209,6 +209,9 @@ pub struct TestConfig {
     validation_level: crate::einmo_suite::ValidationLevel,
     /// Hex prefix of the human reviewer's key, for the Verified level (V6).
     reviewer_key_prefix: Option<String>,
+    /// (`EIMP-91` prototype.) Further names of the same reviewer: their key
+    /// under another signature suite.
+    reviewer_key_also: Vec<String>,
     /// Accept the verified stage's passphrase only from the interactive
     /// prompt (`EIMP-02` §S.3). A guard rail, not evidence of presence.
     verified_interactive_only: bool,
@@ -336,6 +339,7 @@ impl TestConfig {
             collation: toml.signing.collation.clone(),
             validation_level: level,
             reviewer_key_prefix: toml.signing.reviewer_key_prefix.clone(),
+            reviewer_key_also: toml.signing.reviewer_key_also.clone(),
             verified_interactive_only: toml.signing.verified_interactive_only.unwrap_or(false),
             walk_depth_limit: toml
                 .suite
@@ -507,6 +511,35 @@ impl TestConfig {
         self.reviewer_key_prefix.as_deref()
     }
 
+    /// (`EIMP-91` prototype.) Every name the reviewer is configured under:
+    /// `reviewer_key_prefix` may be a list, so that one `einmo.toml` names
+    /// the reviewer's key under the version-1 suite and under a
+    /// post-quantum suite, before, during and after migration. Which
+    /// stamps count is `[crypto] minimum_suite`'s to say. Empty names are
+    /// left out: an empty prefix names nobody.
+    #[must_use]
+    pub fn reviewer_key_names(&self) -> Vec<&str> {
+        self.reviewer_key_prefix
+            .iter()
+            .chain(&self.reviewer_key_also)
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+            .collect()
+    }
+
+    /// Set every name of the reviewer ([`Self::reviewer_key_names`]).
+    #[must_use]
+    pub fn with_reviewer_key_names<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut names = names.into_iter().map(Into::into);
+        self.reviewer_key_prefix = names.next();
+        self.reviewer_key_also = names.collect();
+        self
+    }
+
     /// Select which link this suite validates.
     ///
     /// The *initial* level is required at construction — this only changes an
@@ -522,6 +555,7 @@ impl TestConfig {
     #[must_use]
     pub fn with_reviewer_key_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.reviewer_key_prefix = Some(prefix.into());
+        self.reviewer_key_also.clear();
         self
     }
 
@@ -921,10 +955,8 @@ impl TestConfig {
     /// Returns [`EinmoError::Config`] if `passphrase` derives a key matching
     /// the configured `reviewer_key_prefix`.
     pub fn refuse_reviewer_key_below_verified(&self, stage: Stage, passphrase: &str) -> Result<()> {
-        let Some(prefix) = self.reviewer_key_prefix().filter(|p| !p.is_empty()) else {
-            return Ok(());
-        };
-        if stage == Stage::Verified {
+        let names = self.reviewer_key_names();
+        if names.is_empty() || stage == Stage::Verified {
             return Ok(());
         }
         let pubkey = crate::signature::StageKeypair::derive(passphrase).pubkey_hex();
@@ -932,8 +964,11 @@ impl TestConfig {
         // as well, and a prefix does not say which kind it is of.
         let composite =
             crate::signature::signer_identity(&crate::signature::composite_pubkey_hex(passphrase))
-                .starts_with(prefix);
-        if pubkey.starts_with(prefix) || composite {
+                .into_owned();
+        if names
+            .iter()
+            .any(|name| pubkey.starts_with(name) || composite.starts_with(name))
+        {
             return Err(EinmoError::Config(format!(
                 "this is the reviewer's key, and it may only sign at the verified stage. A \
                  signature it makes at {stage} does not cover the stage name, so it could be \
@@ -1203,6 +1238,10 @@ pub struct SigningConfig {
     pub verified: Option<String>,
     /// Hex prefix of the human reviewer's key (Verified level, V6).
     pub reviewer_key_prefix: Option<String>,
+    /// (`EIMP-91` prototype.) The rest of the list, where
+    /// `reviewer_key_prefix` is written as one: the same reviewer's key
+    /// under another signature suite.
+    pub reviewer_key_also: Vec<String>,
     /// Hex prefix of the SLH-DSA key that must have sealed `verified/`.
     pub section_signer_prefix: Option<String>,
     /// Identifier of a second suite every promotion also stamps under.
@@ -1345,6 +1384,48 @@ fn toml_chain_from(work_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
     }
     Vec::new() // no repository above: nothing above the suite applies
 }
+/// The reviewer's names — one, or a list of the same person's key under
+/// each signature suite — from the file above and the nearer file. The
+/// rule of [`stricter_prefix`], name by name: a nearer file may lengthen a
+/// name set above, or leave one out; it may not name a key the file above
+/// does not. Where it tries, the names above stand and the conflict is
+/// recorded.
+fn stricter_names(
+    key: &str,
+    above: Vec<String>,
+    near: Vec<String>,
+    near_path: &Path,
+    conflicts: &mut Vec<String>,
+) -> Vec<String> {
+    if above.is_empty() || near.is_empty() {
+        return if near.is_empty() { above } else { near };
+    }
+    let related = |near: &String| {
+        above
+            .iter()
+            .any(|a| near.starts_with(a) || a.starts_with(near))
+    };
+    if !near.iter().all(related) {
+        conflicts.push(format!(
+            "{}: `{key}` names a different key than the einmo.toml above it does. A \
+             nearer file can lengthen that prefix, not replace it; change it where it \
+             was set",
+            near_path.display()
+        ));
+        return above;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for name in &above {
+        let longer: Vec<&String> = near.iter().filter(|n| n.starts_with(name)).collect();
+        if !longer.is_empty() {
+            out.extend(longer.into_iter().cloned());
+        } else if near.iter().any(|n| name.starts_with(n)) {
+            out.push(name.clone());
+        }
+    }
+    out.dedup();
+    out
+}
 
 /// The stricter of two key prefixes, or a conflict.
 ///
@@ -1405,16 +1486,26 @@ fn merge_toml_checked(
     let minimum_suite = suite_of(&crate_wide.minimum_suite)
         .max(suite_of(&per_suite.minimum_suite))
         .map(|suite| suite.identifier().to_string());
+    let names_of = |signing: &SigningConfig| -> Vec<String> {
+        signing
+            .reviewer_key_prefix
+            .iter()
+            .chain(&signing.reviewer_key_also)
+            .cloned()
+            .collect()
+    };
+    let reviewer_names = stricter_names(
+        "reviewer_key_prefix",
+        names_of(&crate_wide.signing),
+        names_of(&per_suite.signing),
+        near_path,
+        conflicts,
+    );
     EinmoTomlConfig {
         minimum_suite,
         signing: SigningConfig {
-            reviewer_key_prefix: stricter_prefix(
-                "reviewer_key_prefix",
-                crate_wide.signing.reviewer_key_prefix,
-                per_suite.signing.reviewer_key_prefix.clone(),
-                near_path,
-                conflicts,
-            ),
+            reviewer_key_prefix: reviewer_names.first().cloned(),
+            reviewer_key_also: reviewer_names.iter().skip(1).cloned().collect(),
             collation: per_suite
                 .signing
                 .collation
@@ -1647,7 +1738,29 @@ fn parse_toml_content(content: &str) -> Result<EinmoTomlConfig> {
                 }),
             }
         };
-        config.signing.reviewer_key_prefix = text("reviewer_key_prefix")?;
+        // One name, or a list of names of the same reviewer (their key
+        // under each signature suite). Anything else is an error.
+        match signing.get("reviewer_key_prefix") {
+            Some(toml::Value::Array(names)) => {
+                let names: Option<Vec<String>> = names
+                    .iter()
+                    .map(|name| name.as_str().map(str::to_string))
+                    .collect();
+                let mut names = names
+                    .filter(|names| !names.is_empty())
+                    .ok_or_else(|| {
+                        EinmoError::Config(
+                            "[signing] reviewer_key_prefix, as a list, must hold one or more \
+                             strings in double quotes"
+                                .to_string(),
+                        )
+                    })?
+                    .into_iter();
+                config.signing.reviewer_key_prefix = names.next();
+                config.signing.reviewer_key_also = names.collect();
+            }
+            _ => config.signing.reviewer_key_prefix = text("reviewer_key_prefix")?,
+        }
         config.signing.generated = text("generated")?;
         config.signing.output = text("output")?;
         config.signing.checked = text("checked")?;
@@ -2051,7 +2164,8 @@ mod tests {
     #[test]
     fn a_signing_setting_of_the_wrong_type_is_an_error_not_unset() {
         for toml in [
-            "[signing]\nreviewer_key_prefix = [\"abab\"]\n",
+            "[signing]\nreviewer_key_prefix = [\"abab\", 7]\n",
+            "[signing]\nreviewer_key_prefix = []\n",
             "[signing]\nsection_signer_prefix = 7\n",
             "[signing]\nverified = true\n",
             "signing = \"reviewer_key_prefix\"\n",
@@ -2188,6 +2302,67 @@ mod tests {
     /// A file placed between a suite and the repository's einmo.toml — or
     /// in the suite itself — cannot lift what the repository's file sets:
     /// not the interactive-only rule, and not who must sign.
+    /// (`EIMP-91` prototype; the maintainer's decision of 2026-12-30.)
+    /// `reviewer_key_prefix` may be a list: the same reviewer's key under
+    /// each signature suite.
+    #[test]
+    fn the_reviewer_may_be_named_by_a_list_of_their_keys() {
+        let (old, new) = ("a".repeat(40), "b".repeat(40));
+        let (_tmp, c) = suite_with_toml(&format!(
+            "[signing]\nreviewer_key_prefix = [\"{old}\", \"{new}\"]\n"
+        ));
+        assert!(c.ensure_readable().is_ok());
+        assert_eq!(c.reviewer_key_names(), [old.as_str(), new.as_str()]);
+        assert_eq!(c.reviewer_key_prefix(), Some(old.as_str()));
+        // One name, written as before, is a list of one.
+        let (_tmp, c) = suite_with_toml(&format!("[signing]\nreviewer_key_prefix = \"{old}\"\n"));
+        assert_eq!(c.reviewer_key_names(), [old.as_str()]);
+        // An empty name names nobody.
+        let (_tmp, c) = suite_with_toml("[signing]\nreviewer_key_prefix = \"\"\n");
+        assert!(c.reviewer_key_names().is_empty());
+    }
+
+    /// The list under the chain's rule: a nearer file may lengthen a name
+    /// or leave one out; it may not add a key the file above does not name.
+    #[test]
+    fn a_nearer_file_narrows_the_reviewers_names_and_cannot_add_one() {
+        let names =
+            |text: &[&str]| -> Vec<String> { text.iter().map(|t| (*t).to_string()).collect() };
+        let path = Path::new("near/einmo.toml");
+        let merged = |above: &[&str], near: &[&str]| {
+            let mut conflicts = Vec::new();
+            let out = stricter_names(
+                "reviewer_key_prefix",
+                names(above),
+                names(near),
+                path,
+                &mut conflicts,
+            );
+            (out, conflicts.len())
+        };
+        assert_eq!(merged(&["aa", "bb"], &[]), (names(&["aa", "bb"]), 0));
+        assert_eq!(merged(&[], &["aa", "bb"]), (names(&["aa", "bb"]), 0));
+        assert_eq!(
+            merged(&["aa", "bb"], &["bb"]),
+            (names(&["bb"]), 0),
+            "leaves one out"
+        );
+        assert_eq!(
+            merged(&["aa", "bb"], &["aa11", "bb"]),
+            (names(&["aa11", "bb"]), 0)
+        );
+        assert_eq!(
+            merged(&["aa11"], &["aa"]),
+            (names(&["aa11"]), 0),
+            "the longer stands"
+        );
+        assert_eq!(
+            merged(&["aa", "bb"], &["aa", "cc"]),
+            (names(&["aa", "bb"]), 1)
+        );
+        assert_eq!(merged(&["aa"], &["cc"]), (names(&["aa"]), 1));
+    }
+
     #[test]
     fn a_nearer_file_cannot_lift_a_restriction_set_above_it() {
         let reviewer = "a".repeat(40);

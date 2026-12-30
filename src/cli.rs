@@ -2173,6 +2173,7 @@ fn census_json(census: &crate::StampCensus, config: &TestConfig) -> serde_json::
     };
     serde_json::json!({
         "reviewer_key_prefix": config.reviewer_key_prefix(),
+        "reviewer_key_names": config.reviewer_key_names(),
         "stamps_by_suite": census.stamps_by_suite(),
         "post_quantum_stamps": 0,
         "required_section_signer": config.required_section_signer(),
@@ -2228,18 +2229,16 @@ fn census_text(census: &crate::StampCensus, config: &TestConfig) -> String {
         }
         None => out.push_str("no sealer required: the verified gate ignores seals\n"),
     }
-    match config.reviewer_key_prefix() {
-        Some(prefix) => {
+    match config.reviewer_key_names().join(" or ") {
+        prefix if !prefix.is_empty() => {
             let _ = writeln!(out, "reviewer key prefix configured: {prefix}");
         }
-        None => {
-            out.push_str("no reviewer key configured: no key can be reported as a reviewer's\n")
-        }
+        _ => out.push_str("no reviewer key configured: no key can be reported as a reviewer's\n"),
     }
     let configured_prefixes = config
-        .reviewer_key_prefix()
-        .map(|prefix| ("reviewer_key_prefix", prefix))
+        .reviewer_key_names()
         .into_iter()
+        .map(|prefix| ("reviewer_key_prefix", prefix))
         .chain(
             config
                 .required_section_signer()
