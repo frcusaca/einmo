@@ -205,6 +205,14 @@ Fixed on the branch, each with a test named after the fault:
 | R8 | `--claim` was dropped silently where the key had already signed | Refused, saying to retract and promote again | `src/case.rs` `promote_claiming` |
 | R10 | `2027-40-05` was accepted as a date | Dates must be real moments | `src/delegation.rs` `normalize_time` |
 
+Also fixed, 2026-12-29, after the review of the `EIMP-91` branch this one
+is built on: the delegation's signer was matched against
+`reviewer_key_prefix` by the leading bytes of its key, and a post-quantum
+key can be made to begin with any bytes. It is now matched by the signer's
+name (`signature::signer_identity`). No test of its own: making such a key
+needs an ML-DSA key generator with a chosen seed, which the reviewer wrote
+and the test suite does not have.
+
 **Open — these need a design decision, not a patch:**
 
 - **R2. A revocation is undone by removing its file, and a removed
@@ -268,6 +276,11 @@ file to `einmo.agents/`; only the reviewer can make one that counts.
   that branch.
 
 ## Last Updated
+
+**Date**: 2026-12-29 (3)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: A delegation's signer is matched by name, not key prefix
+(from the `EIMP-91` branch's review); test count.
 
 **Date**: 2026-12-29 (2)
 **Updated By**: Claude Code (Fable 5.2)

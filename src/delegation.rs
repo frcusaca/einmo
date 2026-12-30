@@ -530,7 +530,11 @@ impl Delegations {
             match read {
                 Ok(delegation) => match config.reviewer_key_prefix() {
                     Some(prefix)
-                        if !prefix.is_empty() && delegation.principal_key.starts_with(prefix) =>
+                        if !prefix.is_empty()
+                            // By the signer's NAME: a key of another suite
+                            // can be made to begin with any bytes.
+                            && crate::signature::signer_identity(&delegation.principal_key)
+                                .starts_with(prefix) =>
                     {
                         loaded.valid.push(delegation);
                     }
