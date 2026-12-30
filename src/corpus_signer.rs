@@ -42,6 +42,11 @@ use crate::stage::{EinmoId, MAX_WALK_DEPTH, Stage, walk_input_tree};
 /// size and speed do not matter — the biggest security margin does.
 const PARAM_SET_ID: &str = "slh_dsa_sha2_256s";
 
+/// The length, in hex characters, of a seal's public key. A seal's signer
+/// is named by all of it: the first half is a seed whoever makes a key
+/// chooses, so a shorter prefix names a key anyone can make.
+pub const SEAL_KEY_HEX: usize = 2 * PK_LEN;
+
 /// Domain-separated salt for the section SLH-DSA key, distinct from the
 /// Ed25519 stamp key's salt (`signature.rs`'s `SALT`) so the two keys never
 /// collide even when derived from the same passphrase.
@@ -866,6 +871,32 @@ mod tests {
     /// Unlike the Ed25519 vectors in `signature.rs`, this value has NOT been
     /// reproduced with a second SLH-DSA implementation: it pins this crate's
     /// behavior, and says nothing about FIPS 205 conformance.
+    /// Why a seal's signer is named by its WHOLE key (D108): the first
+    /// half of an SLH-DSA public key is `PK.seed`, an input to key
+    /// generation. Anyone can make a working key that begins with another
+    /// key's first half; only the second half, `PK.root`, is theirs alone.
+    #[test]
+    fn a_seal_key_can_be_made_to_begin_with_another_keys_first_half() {
+        let (_, victim) = derive_slh_keypair("the sealer's passphrase");
+        let victim = victim.into_bytes();
+        let stolen_seed: [u8; 32] = victim[..32].try_into().unwrap();
+        let (forged, forged_sk) =
+            slh_dsa_sha2_256s::KG::keygen_with_seeds(&[7; 32], &[9; 32], &stolen_seed);
+        let forged_bytes = forged.clone().into_bytes();
+        assert_eq!(
+            forged_bytes[..32],
+            victim[..32],
+            "the same first 64 hex characters"
+        );
+        assert_ne!(forged_bytes[32..], victim[32..]);
+        // And it is a working key.
+        let signature = forged_sk
+            .try_sign_with_rng(&mut OsRng, b"m", b"", false)
+            .unwrap();
+        assert!(forged.verify(b"m", &signature, b""));
+        assert_eq!(SEAL_KEY_HEX, 2 * PK_LEN);
+    }
+
     #[test]
     fn golden_vector_passphrase_to_slh_dsa_public_key() {
         let (_, pk) = derive_slh_keypair("einmo golden vector passphrase");
