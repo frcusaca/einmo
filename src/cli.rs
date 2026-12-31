@@ -2303,6 +2303,12 @@ fn cmd_verify(args: VerifyArgs) -> Result<ExitCode> {
         if level.generates() {
             json["not_regenerated"] = serde_json::json!(not_regenerated);
         }
+        // With `--stage`, the one stage whose signatures were read:
+        // `level` is the gate's, and without this the output for
+        // `--stage output` named only `checked`.
+        if let Some(stage) = stage {
+            json["stage"] = serde_json::json!(stage.dir_name());
+        }
         println!("{json}");
     } else {
         println!("{}", signature_line(report.files.len(), report.failures()));
