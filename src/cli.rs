@@ -1075,6 +1075,9 @@ fn resolve_promotion_key(
         config.refuse_reviewer_key_below_verified(to, key.passphrase())?;
     }
     warn_if_guessable(to, &key);
+    if let Some(warning) = config.unnamed_reviewer_warning(to, key.passphrase()) {
+        eprintln!("einmo: warning: {warning}");
+    }
     if let Some(source) = untyped_verified_source(to, &inputs, config) {
         eprintln!(
             "einmo: note: signing for verified with the passphrase from {source} — nobody \
