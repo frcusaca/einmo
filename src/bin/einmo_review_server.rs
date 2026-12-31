@@ -593,6 +593,34 @@ fn decision_tag(d: &Decision) -> String {
 }
 
 /// A short human-readable line for a [`PlannedAction`] (`plan`'s text mode).
+fn planned_id(action: &PlannedAction) -> &EinmoId {
+    match action {
+        PlannedAction::Promote { id, .. }
+        | PlannedAction::Retract { id, .. }
+        | PlannedAction::Flag { id, .. } => id,
+    }
+}
+
+fn effect_word(effect: einmo::PromotionEffect) -> &'static str {
+    match effect {
+        einmo::PromotionEffect::New => "new",
+        einmo::PromotionEffect::Replaces => "replaces",
+        einmo::PromotionEffect::SameContent => "same",
+    }
+}
+
+fn effect_line(effect: einmo::PromotionEffect, to: Stage) -> String {
+    match effect {
+        einmo::PromotionEffect::New => format!("new: nothing is at {to} yet"),
+        einmo::PromotionEffect::Replaces => {
+            format!("REPLACES a different result that is at {to} now")
+        }
+        einmo::PromotionEffect::SameContent => {
+            format!("the same content is already at {to}: adds a signature")
+        }
+    }
+}
+
 fn action_line(action: &PlannedAction) -> String {
     match action {
         PlannedAction::Promote { id, to } => format!("promote {id} to {to}"),
@@ -625,6 +653,7 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
     announce_session(&review);
     let plan = review.plan();
     let changed = review.changed_since_decided();
+    let effects = review.promotion_effects();
     if args.json {
         let actions: Vec<serde_json::Value> = plan.actions.iter().map(action_json).collect();
         let claims: Vec<serde_json::Value> = plan
@@ -639,6 +668,20 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
                 "actions": actions,
                 "claims": claims,
                 "digest": review.plan_digest(&plan),
+                "effects": effects
+                    .iter()
+                    .map(|(id, to, effect)| serde_json::json!({
+                        "id": id.as_str(), "to": to.dir_name(), "effect": effect_word(*effect),
+                    }))
+                    .collect::<Vec<_>>(),
+                "decided_on": plan
+                    .actions
+                    .iter()
+                    .filter_map(|action| {
+                        let id = planned_id(action);
+                        Some(serde_json::json!({"id": id.as_str(), "sha256": review.decided_on(id)?}))
+                    })
+                    .collect::<Vec<_>>(),
                 "changed_since_decided": changed.iter().map(EinmoId::as_str).collect::<Vec<_>>(),
             })
         );
@@ -648,6 +691,17 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
         }
         for action in &plan.actions {
             println!("{}", action_line(action));
+            let id = planned_id(action);
+            // What this would do to what stands there, and which bytes it
+            // was decided on: the digest below names both, and a person
+            // cannot read a digest.
+            if let Some((_, to, effect)) = effects.iter().find(|(effect_id, _, _)| effect_id == id)
+            {
+                println!("    {}", effect_line(*effect, *to));
+            }
+            if let Some(sha256) = review.decided_on(id) {
+                println!("    decided on the artifact with sha256 {sha256}");
+            }
         }
         for id in &changed {
             println!(
@@ -1038,7 +1092,7 @@ fn cmd_execute(args: ExecuteArgs) -> Result<ExitCode> {
         to_checked: KeySource::from_passphrase(""),
         to_verified,
     };
-    let report = review.execute(&plan, &keys)?;
+    let report = review.execute_shown(&plan, &keys, args.plan.as_deref())?;
     print_execute_report(review.session_id(), &report, args.json);
     Ok(ExitCode::SUCCESS)
 }

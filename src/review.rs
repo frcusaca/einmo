@@ -686,6 +686,17 @@ impl EinmoReview {
         opts: ReviewOpts,
     ) -> Result<Self> {
         let session_id = session_id.into();
+        // The id becomes a file name: `../elsewhere/x` wrote a journal
+        // outside the journal directory.
+        if session_id.is_empty()
+            || !session_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(EinmoError::Config(format!(
+                "{session_id:?} is not a session id: one is letters, digits, `-` and `_` only"
+            )));
+        }
         let path = crate::journal::journal_path(&session_id);
         let entries = crate::journal::Journal::replay(&path);
         let review = Self::open_internal(suite, opts, session_id);
@@ -940,6 +951,44 @@ impl EinmoReview {
         self.record_on(id, decision, basis)
     }
 
+    /// [`decide`](Self::decide), for a front end that knows which bytes it
+    /// has drawn: `seen` is the [`content_mark`](Self::content_mark) it was
+    /// given for them. If the case's artifacts are no longer those, nothing
+    /// is decided.
+    ///
+    /// Without it a decision is tied to whatever is on disk when it
+    /// arrives, which need not be what the person deciding is looking at.
+    ///
+    /// # Errors
+    ///
+    /// [`EinmoError::Verification`] when the mark is no longer `id`'s.
+    pub fn decide_seen(
+        &self,
+        id: EinmoId,
+        decision: Decision,
+        seen: &str,
+    ) -> Result<Option<Decision>> {
+        // The basis is read first and the mark after it: a change before
+        // either shows in the mark, and one after the basis is read is
+        // execute's to catch.
+        let basis = decision_basis_path(&self.config, &id, &decision)
+            .and_then(|p| Fingerprint::of(&p).ok());
+        if self.content_mark(&id) != seen {
+            return Err(EinmoError::Verification(format!(
+                "{id} has changed since it was shown. Nothing was decided; look at it again"
+            )));
+        }
+        self.journal.log_at(
+            crate::journal::JournalLevel::Normal,
+            crate::journal::JournalEvent::Decide {
+                id: id.as_str().to_string(),
+                decision: crate::journal::JournalDecision::from(&decision),
+                basis: basis.as_ref().map(|basis| hex::encode(basis.sha256)),
+            },
+        );
+        Ok(self.record_on(id, decision, basis))
+    }
+
     /// [`decide`](Self::decide) without the journal entry, on what is on
     /// disk now: for a decision from a journal that does not say what it
     /// was made on.
@@ -1022,10 +1071,9 @@ impl EinmoReview {
             ));
         }
         case.flag(stage, reason)?;
-        self.decisions
-            .write()
-            .expect("decisions lock poisoned")
-            .undecide(id);
+        // Through `undecide`, so the journal holds the withdrawal: left
+        // out of it, the decision was pending again after a resume.
+        self.undecide(id);
         Ok(())
     }
 
@@ -1064,10 +1112,9 @@ impl EinmoReview {
                 ),
             ));
         }
-        self.decisions
-            .write()
-            .expect("decisions lock poisoned")
-            .undecide(id);
+        // Through `undecide`, so the journal holds the withdrawal: left
+        // out of it, the decision was pending again after a resume.
+        self.undecide(id);
         Ok(())
     }
 
@@ -1264,6 +1311,19 @@ impl EinmoReview {
         errors
     }
 
+    /// SHA-256, in hex, of the artifact `id`'s pending decision was made
+    /// on — what `einmo show` and `sha256sum` give for the file a reviewer
+    /// can look at. `None` when there is no decision or it records none.
+    #[must_use]
+    pub fn decided_on(&self, id: &EinmoId) -> Option<String> {
+        self.decisions
+            .read()
+            .expect("decisions lock poisoned")
+            .get_entry(id)
+            .and_then(|entry| entry.basis.as_ref())
+            .map(|basis| hex::encode(basis.sha256))
+    }
+
     /// The pending actions [`execute`](Self::execute) would skip because
     /// what they were decided on has changed since: the artifact is no
     /// longer the bytes the decision was made about. Sorted by id.
@@ -1278,10 +1338,12 @@ impl EinmoReview {
             .actions
             .iter()
             .filter(|action| {
+                // No record of what it was decided on counts as changed:
+                // execute skips it for the same reason.
                 decisions
                     .get_entry(action_id(action))
                     .and_then(|entry| entry.basis.as_ref())
-                    .is_some_and(|basis| {
+                    .is_none_or(|basis| {
                         action_basis_path(&self.config, action)
                             .and_then(|path| Fingerprint::of(&path).ok())
                             .as_ref()
@@ -1420,15 +1482,22 @@ impl EinmoReview {
     /// decision added in between is not carried out under it.
     #[must_use]
     pub fn plan_digest(&self, plan: &ExecutionPlan) -> String {
-        use sha2::{Digest, Sha256};
         let decisions = self.decisions.read().expect("decisions lock poisoned");
+        self.digest_over(&plan.actions, &decisions)
+    }
+
+    /// [`plan_digest`](Self::plan_digest) over `actions`, reading what each
+    /// was decided on from `decisions` — so a caller holding the book can
+    /// digest and act on one and the same reading of it.
+    fn digest_over(&self, actions: &[PlannedAction], decisions: &DecisionBook) -> String {
+        use sha2::{Digest, Sha256};
         let mut hasher = Sha256::new();
-        hasher.update(b"einmo:review-plan:v1\0");
+        hasher.update(b"einmo:review-plan:v2\0");
         let mut field = |bytes: &[u8]| {
             hasher.update((bytes.len() as u64).to_be_bytes());
             hasher.update(bytes);
         };
-        for action in &plan.actions {
+        for action in actions {
             let (kind, id, stage, reason) = match action {
                 PlannedAction::Promote { id, to } => ("promote", id, *to, ""),
                 PlannedAction::Retract { id, from } => ("retract", id, *from, ""),
@@ -1442,6 +1511,15 @@ impl EinmoReview {
                 .get_entry(id)
                 .and_then(|entry| entry.basis.as_ref());
             field(basis.map_or(&[][..], |basis| &basis.sha256[..]));
+            // What a promotion would replace: a plan shown as adding a
+            // result is not the plan that replaces someone's.
+            let replaced = match action {
+                PlannedAction::Promote { id, to } => {
+                    Fingerprint::of(&id.to_stage_path(self.config.work_dir(), *to)).ok()
+                }
+                PlannedAction::Retract { .. } | PlannedAction::Flag { .. } => None,
+            };
+            field(replaced.as_ref().map_or(&[][..], |there| &there.sha256[..]));
         }
         hex::encode(hasher.finalize())
     }
@@ -1509,19 +1587,41 @@ impl EinmoReview {
     /// fails for a reason other than the source having drifted (a drifted
     /// source is reported in [`ExecutionReport::skipped`], not an error).
     pub fn execute(&self, plan: &ExecutionPlan, keys: &SignerSet) -> Result<ExecutionReport> {
+        self.execute_shown(plan, keys, None)
+    }
+
+    /// [`execute`](Self::execute), for the plan a person was shown: when
+    /// `shown` is given it must be [`plan_digest`](Self::plan_digest) of
+    /// `plan` as the decisions stand at the moment of execution, or nothing
+    /// is done.
+    ///
+    /// The comparison is made here, under the lock that serializes
+    /// executions and on the one reading of the decisions that the
+    /// execution then uses. Compared by the caller beforehand, a decision
+    /// changed or withdrawn in between was carried out all the same.
+    ///
+    /// # Errors
+    ///
+    /// As [`execute`](Self::execute); and [`EinmoError::Config`] when the
+    /// plan is not the one `shown` names.
+    pub fn execute_shown(
+        &self,
+        plan: &ExecutionPlan,
+        keys: &SignerSet,
+        shown: Option<&str>,
+    ) -> Result<ExecutionReport> {
         // Never sign under settings that could not be read: a guard written
         // in a broken einmo.toml would otherwise silently not apply here.
         self.config.ensure_readable()?;
         let _guard = self.exec.lock().expect("exec lock poisoned");
         let mut report = ExecutionReport::default();
 
-        // Content-fingerprint re-check (EIMP-1 S.2/S.5): an action whose
-        // decision basis has changed on disk since decide() must never be
-        // silently applied against content the reviewer never actually
-        // looked at -- skip and report, exactly like the presence-based
-        // drift below. Checked against the LIVE DecisionBook (not `plan`
-        // itself, which carries no fingerprint) so a decision changed or
-        // cleared between plan() and execute() is caught the same way.
+        // An action is carried out only if, right now, the decision it
+        // came from still stands, records what it was made on, and that is
+        // still what is on disk (EIMP-1 S.2/S.5). Anything else is skipped
+        // and reported: a decision with no recorded content cannot be
+        // tied to what anyone looked at.
+        //
         // For each promotion, the hash of the source the decision was made
         // on. The check just below can be raced (the file changed back and
         // forth around it); the promotion itself is given this hash and
@@ -1529,23 +1629,33 @@ impl EinmoReview {
         let mut decided_on: HashMap<EinmoId, [u8; 32]> = HashMap::new();
         let actions: Vec<PlannedAction> = {
             let decisions = self.decisions.read().expect("decisions lock poisoned");
+            if let Some(shown) = shown
+                && shown != self.digest_over(&plan.actions, &decisions)
+            {
+                return Err(EinmoError::Config(PLAN_NOT_THE_ONE_SHOWN.to_string()));
+            }
             plan.actions
                 .iter()
                 .filter(|action| {
                     let id = action_id(action);
-                    let Some(basis) = decisions.get_entry(id).and_then(|e| e.basis.as_ref()) else {
-                        return true; // no recorded basis: nothing to compare, proceed
-                    };
+                    let stands = decisions.get_entry(id).and_then(|entry| {
+                        decision_is(&entry.decision, action)
+                            .then_some(entry.basis.as_ref())
+                            .flatten()
+                    });
                     let current = action_basis_path(&self.config, action)
                         .and_then(|p| Fingerprint::of(&p).ok());
-                    if current.as_ref() == Some(basis) {
-                        if matches!(action, PlannedAction::Promote { .. }) {
-                            decided_on.insert(id.clone(), basis.sha256);
+                    match stands {
+                        Some(basis) if current.as_ref() == Some(basis) => {
+                            if matches!(action, PlannedAction::Promote { .. }) {
+                                decided_on.insert(id.clone(), basis.sha256);
+                            }
+                            true
                         }
-                        true
-                    } else {
-                        report.skipped.push(id.clone());
-                        false
+                        _ => {
+                            report.skipped.push(id.clone());
+                            false
+                        }
                     }
                 })
                 .cloned()
@@ -1822,6 +1932,30 @@ impl Drop for EinmoReview {
                 session: self.journal.session_id().to_string(),
             },
         );
+    }
+}
+
+/// What an execution answers when the plan is not the one named to it.
+pub const PLAN_NOT_THE_ONE_SHOWN: &str = "the plan is not the one that was shown: a decision, an \
+     artifact a decision was made on, or what a promotion would replace has changed since. \
+     Nothing was done; look at the plan again";
+
+/// Whether `action` is what `decision` plans.
+fn decision_is(decision: &Decision, action: &PlannedAction) -> bool {
+    match (decision, action) {
+        (Decision::Promote { to }, PlannedAction::Promote { to: planned, .. }) => to == planned,
+        (Decision::Retract { from }, PlannedAction::Retract { from: planned, .. }) => {
+            from == planned
+        }
+        (
+            Decision::Flag { stage, reason },
+            PlannedAction::Flag {
+                stage: planned,
+                reason: planned_reason,
+                ..
+            },
+        ) => stage == planned && reason == planned_reason,
+        _ => false,
     }
 }
 
@@ -3175,6 +3309,160 @@ mod tests {
         assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
     }
 
+    fn computer_keys() -> SignerSet {
+        SignerSet {
+            to_checked: KeySource::from_passphrase(""),
+            to_verified: None,
+        }
+    }
+
+    /// A plan is a list; the decisions are what is carried out. A decision
+    /// withdrawn after the plan was made is not carried out from the list.
+    #[test]
+    fn execute_does_not_carry_out_a_decision_withdrawn_since_the_plan() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        let plan = review.plan();
+        review.undecide(&id);
+        let report = review.execute(&plan, &computer_keys()).unwrap();
+        assert_eq!(report.skipped, vec![id.clone()]);
+        assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
+
+        // Nor is one changed into another decision since.
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        let plan = review.plan();
+        review.decide(id.clone(), Decision::Skip);
+        let report = review.execute(&plan, &computer_keys()).unwrap();
+        assert_eq!(report.skipped, vec![id]);
+        assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
+    }
+
+    /// The plan named to `execute_shown` is compared with the decisions as
+    /// they stand when it executes. Decided again on other bytes after the
+    /// plan was shown, nothing is done.
+    #[test]
+    fn execute_shown_refuses_a_plan_decided_again_since_it_was_shown() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        let plan = review.plan();
+        let shown = review.plan_digest(&plan);
+
+        write_input(tmp.path(), "a.foo", "{9+9;}");
+        generate_and_accept(tmp.path());
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+
+        let error = review
+            .execute_shown(&plan, &computer_keys(), Some(&shown))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not the one that was shown"), "{error}");
+        assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
+        // Named as it is now, it runs.
+        let now = review.plan_digest(&review.plan());
+        let report = review
+            .execute_shown(&review.plan(), &computer_keys(), Some(&now))
+            .unwrap();
+        assert_eq!(report.executed.len(), 1);
+    }
+
+    /// What a promotion would replace is part of the plan that was shown.
+    #[test]
+    fn the_plan_digest_covers_what_a_promotion_would_replace() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        let plan = review.plan();
+        let shown_as_new = review.plan_digest(&plan);
+        // Something appears at the destination after the plan was shown.
+        std::fs::create_dir_all(tmp.path().join("checked")).unwrap();
+        std::fs::copy(
+            tmp.path().join("output").join("a.foo.einmo"),
+            tmp.path().join("checked").join("a.foo.einmo"),
+        )
+        .unwrap();
+        assert_ne!(review.plan_digest(&plan), shown_as_new);
+        assert!(
+            review
+                .execute_shown(&plan, &computer_keys(), Some(&shown_as_new))
+                .is_err()
+        );
+    }
+
+    /// A decision whose journal entry does not say what it was made on,
+    /// and whose artifact was not there when the session was resumed, is
+    /// tied to no content at all. It is named as stale and never carried
+    /// out, whatever appears at its source afterwards.
+    #[test]
+    fn a_decision_tied_to_no_content_is_never_carried_out() {
+        let tmp = seeded_suite(); // a.foo at output; nothing at checked
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let session_id = {
+            let review = EinmoReview::open(tmp.path());
+            review.session_id().to_string()
+        };
+        crate::journal::Journal::open(&session_id, crate::journal::JournalLevel::Normal).log_at(
+            crate::journal::JournalLevel::Normal,
+            crate::journal::JournalEvent::Decide {
+                id: id.as_str().to_string(),
+                decision: crate::journal::JournalDecision::from(&Decision::Promote {
+                    to: Stage::Verified,
+                }),
+                basis: None,
+            },
+        );
+        let resumed = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
+        // The source appears only now.
+        std::fs::create_dir_all(tmp.path().join("checked")).unwrap();
+        std::fs::copy(
+            tmp.path().join("output").join("a.foo.einmo"),
+            tmp.path().join("checked").join("a.foo.einmo"),
+        )
+        .unwrap();
+        let plan = resumed.plan();
+        assert_eq!(plan.actions.len(), 1);
+        assert_eq!(resumed.changed_since_decided(), vec![id.clone()]);
+        let report = resumed
+            .execute(
+                &plan,
+                &SignerSet {
+                    to_checked: KeySource::from_passphrase(""),
+                    to_verified: Some(KeySource::from_passphrase("a reviewer's own passphrase")),
+                },
+            )
+            .unwrap();
+        assert_eq!(report.skipped, vec![id]);
+        assert!(!tmp.path().join("verified").join("a.foo.einmo").exists());
+    }
+
+    /// Retracting a case at once withdraws its pending decision, and the
+    /// journal says so: resumed, the decision is not pending again.
+    #[test]
+    fn a_decision_withdrawn_by_retract_now_stays_withdrawn_after_resume() {
+        let tmp = seeded_suite();
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let session_id = {
+            let review = EinmoReview::open(tmp.path());
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+            review.execute(&review.plan(), &computer_keys()).unwrap();
+            review.decide(
+                id.clone(),
+                Decision::Retract {
+                    from: Stage::Checked,
+                },
+            );
+            review.retract_now(&id, Stage::Checked).unwrap();
+            assert_eq!(review.decision(&id), None);
+            review.session_id().to_string()
+        };
+        let resumed = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
+        assert_eq!(resumed.decision(&id), None);
+    }
+
     #[test]
     fn resume_replays_undecide_so_a_cleared_decision_stays_cleared() {
         let tmp = seeded_suite();
@@ -3188,6 +3476,40 @@ mod tests {
 
         let resumed = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
         assert_eq!(resumed.decision(&id), None);
+    }
+
+    /// A front end says which bytes it drew; a decision about others is
+    /// not recorded.
+    #[test]
+    fn decide_seen_refuses_when_the_case_is_no_longer_what_was_shown() {
+        let tmp = seeded_suite();
+        let review = EinmoReview::open(tmp.path());
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let seen = review.content_mark(&id);
+        write_input(tmp.path(), "a.foo", "{9+9;}");
+        generate_and_accept(tmp.path());
+        let error = review
+            .decide_seen(id.clone(), Decision::Promote { to: Stage::Checked }, &seen)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("changed since it was shown"), "{error}");
+        assert_eq!(review.decision(&id), None);
+        let now = review.content_mark(&id);
+        review
+            .decide_seen(id.clone(), Decision::Promote { to: Stage::Checked }, &now)
+            .unwrap();
+        assert!(review.decision(&id).is_some());
+    }
+
+    #[test]
+    fn resume_refuses_a_session_id_that_is_a_path() {
+        let tmp = seeded_suite();
+        for id in ["../elsewhere/x", "a/b", "", "x.jsonl"] {
+            let Err(error) = EinmoReview::resume(tmp.path(), id, ReviewOpts::default()) else {
+                panic!("{id:?} was taken as a session id");
+            };
+            assert!(error.to_string().contains("not a session id"), "{error}");
+        }
     }
 
     #[test]

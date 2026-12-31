@@ -432,13 +432,17 @@ async function selectCase(idx) {
 async function decide(kind, to) {
   if (currentIdx < 0) return;
   const c = cases[currentIdx];
-  const body = { kind, to };
+  // `seen`: which bytes this is a decision about. The server refuses if
+  // the case is no longer those, and the list is then read again.
+  const body = { kind, to, seen: c.content };
   try {
     await api('PUT', `/einmo/${sessionId}/cases/${caseSeg(c)}/decision`, body);
     toast(`decided: ${kind} ${c.id} → ${to}`);
     await refreshCases();
   } catch (e) {
     toast(`error: ${e.message}`);
+    // Refused because the case changed: draw what is there now.
+    try { await refreshCases(); } catch (_) { /* said above */ }
   }
 }
 
