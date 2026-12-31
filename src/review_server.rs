@@ -954,6 +954,11 @@ pub struct PlanResponse {
     /// ([`EinmoReview::promotion_effects`]). Advisory.
     #[serde(default)]
     pub effects: Vec<PromotionEffectResponse>,
+    /// Ids of pending actions whose artifact has changed since the
+    /// decision ([`EinmoReview::changed_since_decided`]): an execute skips
+    /// them.
+    #[serde(default)]
+    pub changed_since_decided: Vec<String>,
     /// (`EIMP-22` §S.3, prototype.) What the pending promotions rest on,
     /// per destination stage ([`EinmoReview::coverage`]). Advisory.
     #[serde(default)]
@@ -1026,6 +1031,11 @@ async fn get_plan(
         unopened,
         evaluator_errors,
         effects,
+        changed_since_decided: review
+            .changed_since_decided()
+            .iter()
+            .map(|id| id.as_str().to_string())
+            .collect(),
         actions: plan.actions.into_iter().map(Into::into).collect(),
         claims: plan.claims.into_iter().map(Into::into).collect(),
     }))
