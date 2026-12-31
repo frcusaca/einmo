@@ -2642,7 +2642,8 @@ fn a_what_if_report_says_what_it_could_not_compare_and_what_failed() {
 
 /// (`EIMP-22` §S.12, prototype.) A statement says one thing about many
 /// cases; `einmo state` says at each stage whether it holds and for which
-/// cases it does not. It reads the suite and changes nothing in it.
+/// cases it does not, and puts the check in its own words. It reads the
+/// suite and changes nothing in it.
 #[test]
 fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
     let suite = Suite::at_checked();
@@ -2656,7 +2657,7 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
     };
     write(
         "lowercase.toml",
-        "about = \"*.txt\"\nsays = \"no result has a capital letter O\"\n\
+        "about = \"**/*.txt\"\nsays = \"no result has a capital letter O\"\n\
          holds = { section = \"OUTPUT\", lacks = \"O\" }\n",
     );
     let before = tree(suite.path());
@@ -2669,12 +2670,24 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
         holds.out
     );
     assert!(
-        holds.out.contains("output    holds over 2 case(s)"),
+        holds
+            .out
+            .contains("einmo checks: OUTPUT does not contain \"O\""),
+        "{}",
+        holds.out
+    );
+    // `**/` takes in the cases at the top: both are counted.
+    assert!(
+        holds
+            .out
+            .contains("output    holds over 2 of the 2 case(s) there"),
         "{}",
         holds.out
     );
     assert!(
-        holds.out.contains("checked   holds over 2 case(s)"),
+        holds
+            .out
+            .contains("checked   holds over 2 of the 2 case(s) there"),
         "{}",
         holds.out
     );
@@ -2682,6 +2695,10 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
         tree(suite.path()) == before,
         "`einmo state` changed the suite"
     );
+    // One stage, when one is named.
+    let one = suite.ok(&["state", ".", "checked"]);
+    assert!(!one.out.contains("output "), "{}", one.out);
+    assert_ne!(suite.run(&["state", ".", "generated"]).code, 0);
 
     // One that fails for one case, at both stages, and says which and why.
     write(
@@ -2692,7 +2709,9 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
     let fails = suite.run(&["state", "."]);
     assert_eq!(fails.code, 1, "{}", fails.out);
     assert!(
-        fails.out.contains("checked   FAILS for 1 of 2 case(s)"),
+        fails
+            .out
+            .contains("checked   FAILS for 1 of the 2 case(s) it is about (2 there)"),
         "{}",
         fails.out
     );
@@ -2710,8 +2729,14 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(json[0]["statement"], "has-an-e");
+    assert_eq!(
+        json[0]["einmo_checks"],
+        "every line of OUTPUT contains \"e\""
+    );
+    assert_eq!(json[0]["stages"][0]["state"], "fails");
     assert_eq!(json[0]["stages"][0]["fails"][0]["case"], "b.txt");
-    assert_eq!(json[1]["stages"][1]["holds"], true);
+    assert_eq!(json[1]["stages"][1]["state"], "holds");
+    assert_eq!(json[1]["stages"][1]["of"], 2);
 
     // About nothing: not a truth.
     std::fs::remove_file(suite.path().join("statements/has-an-e.toml")).unwrap();
@@ -2722,6 +2747,11 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
     let nothing = suite.run(&["state", "."]);
     assert_eq!(nothing.code, 1, "{}", nothing.out);
     assert!(nothing.out.contains("ABOUT NO CASE"), "{}", nothing.out);
+    assert!(
+        nothing.out.contains("about none of the 2 case(s) there"),
+        "{}",
+        nothing.out
+    );
 
     // A file that is not a statement stops the command: none is left out
     // in silence.
@@ -2736,4 +2766,99 @@ fn statements_are_checked_at_every_stage_and_name_their_counterexamples() {
     // The gates are not affected by the directory.
     std::fs::remove_file(suite.path().join("statements/typo.toml")).unwrap();
     suite.ok(&["verify", ".", "--level", "checked"]);
+}
+
+/// (`EIMP-22` §S.12, prototype.) "Holds" is read as a reason to sign for
+/// cases not opened, so nothing that could hide a counterexample is passed
+/// over in silence: a stage that cannot be read, a signed file copied over
+/// another case, a flagged case, a file that is not a case.
+#[test]
+fn a_statement_does_not_hold_by_leaving_something_out() {
+    let suite = Suite::at_checked();
+    std::fs::create_dir(suite.path().join("statements")).unwrap();
+    // `a.txt` is "one", `b.txt` is "two": this holds for `a.txt` alone.
+    std::fs::write(
+        suite.path().join("statements/has-an-e.toml"),
+        "about = \"**\"\nsays = \"every line has an e\"\n\
+         holds = { section = \"OUTPUT\", every_line_contains = \"e\" }\n",
+    )
+    .unwrap();
+    assert_eq!(suite.run(&["state", ".", "checked"]).code, 1);
+
+    // The passing case's file, with every signature genuine, copied over
+    // the failing case.
+    let checked = suite.path().join("checked");
+    let b = std::fs::read(checked.join("b.txt.einmo")).unwrap();
+    std::fs::copy(checked.join("a.txt.einmo"), checked.join("b.txt.einmo")).unwrap();
+    let copied = suite.run(&["state", ".", "checked"]);
+    assert_eq!(copied.code, 1, "{}", copied.out);
+    assert!(
+        copied
+            .out
+            .contains("b.txt: it cannot be read: this file was signed as the case `a.txt`"),
+        "{}",
+        copied.out
+    );
+    std::fs::write(checked.join("b.txt.einmo"), &b).unwrap();
+
+    // The failing case hidden behind a dot: said, and not a pass.
+    std::fs::rename(checked.join("b.txt.einmo"), checked.join(".b.txt.einmo")).unwrap();
+    let hidden = suite.run(&["state", ".", "checked"]);
+    assert_eq!(hidden.code, 1, "{}", hidden.out);
+    assert!(
+        hidden
+            .out
+            .contains("checked   holds over 1 of the 1 case(s) there"),
+        "{}",
+        hidden.out
+    );
+    assert!(
+        hidden.out.contains(
+            "checked holds 1 entr(ies) that are not cases and were not looked at: .b.txt.einmo"
+        ),
+        "{}",
+        hidden.out
+    );
+    std::fs::rename(checked.join(".b.txt.einmo"), checked.join("b.txt.einmo")).unwrap();
+
+    // A stage that is there and cannot be walked. (Whoever may read
+    // any directory — root — cannot be shown this.)
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let verified = suite.path().join("verified");
+        let mode =
+            |mode| std::fs::set_permissions(&verified, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        if std::fs::read_dir(&verified).is_err() {
+            let unreadable = suite.run(&["state", "."]);
+            assert_eq!(unreadable.code, 1, "{}", unreadable.out);
+            assert!(
+                unreadable.out.contains("verified  CANNOT BE READ"),
+                "{}",
+                unreadable.out
+            );
+        }
+        mode(0o755).unwrap();
+    }
+
+    // The failing case flagged out of the stage: the statement holds over
+    // what is left, and the line says what was not looked at.
+    suite.ok(&["flag", ".", "checked", "b.txt", "--reason", "looks odd"]);
+    let flagged = suite.ok(&["state", ".", "checked"]);
+    assert!(
+        flagged.out.contains(
+            "checked   holds over 1 of the 1 case(s) there; 1 flagged case(s) it is about were \
+             not looked at"
+        ),
+        "{}",
+        flagged.out
+    );
+    // Fewer cases at one stage than another is said.
+    let both = suite.run(&["state", "."]);
+    assert!(
+        both.out
+            .contains("about a different number of cases at each stage: 2 at output, 1 at checked"),
+        "{}",
+        both.out
+    );
 }
