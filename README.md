@@ -1651,15 +1651,30 @@ einmo-review-server serve /path/to/suite
 A reviewer's key signs what the reviewer decided on, and only that:
 
 - **The content.** A decision is tied to the SHA-256 of the artifact as it
-  stood when the decision was made. At execution an artifact whose bytes
-  differ is skipped, and the promotion itself signs only bytes with that
-  hash: there is no moment between the check and the signature in which
-  the file can be exchanged. A file swapped for another of the same length
-  with its modified time restored is caught the same way.
-- **The plan.** `GET …/plan` returns a `digest` naming the plan's actions
-  and the content each was decided on. An execute request sends it back as
-  `plan`; if the plan has changed since (a decision was added, an artifact
-  changed) nothing is done and the plan must be looked at again. A request
+  stood when the decision was made, and the session's journal records that
+  hash, so a resumed session holds the decision to the same bytes. At
+  execution an artifact whose bytes differ is skipped, and so is a decision
+  that records no hash, or that has been withdrawn or changed since the
+  plan was made. A promotion that writes or replaces the destination signs
+  only bytes with that hash: there is no moment between the check and the
+  signature in which the file can be exchanged. A file swapped for another
+  of the same length with its modified time restored is caught the same
+  way. (One case signs other bytes: when the destination already holds the
+  same result — the same input, output and status — the reviewer's stamp is
+  added to the file that is there, whose earlier stamps can differ from
+  the source's.)
+- **What was on screen.** The review page sends, with each decision, the
+  `content` mark of the case as it drew it (`"seen"` in the request). If
+  the case's artifacts have changed since, the decision is refused and the
+  page reads the case again. A client that sends no `seen` decides about
+  whatever is on disk when the request arrives.
+- **The plan.** `GET …/plan` returns a `digest` naming the plan's actions,
+  the content each was decided on, and what each promotion would replace.
+  An execute request sends it back as `plan`; if the plan has changed since
+  (a decision was added, withdrawn or made again; an artifact changed;
+  something appeared at a destination) nothing is done and the plan must be
+  looked at again. The comparison is made at the moment of execution, on
+  the same reading of the decisions that is then carried out. A request
   that promotes to `verified` must name the plan. The review page and the
   TUI client do this themselves.
 - **The same from the command line.** `einmo promote … to verified` lists
@@ -1669,6 +1684,10 @@ A reviewer's key signs what the reviewer decided on, and only that:
   `verified` must be given it as `--plan <digest>`. The pending decisions
   of a session are rebuilt from its journal, a file that anything running
   as you can append to, so the passphrase has to name the plan it is for.
+  A digest cannot be read, so `plan` also prints, under each action, what
+  it would do to the destination (new, REPLACES, or the same content) and
+  the SHA-256 of the artifact the decision was made on — compare it with
+  `sha256sum` of the file you looked at.
 - **The socket.** The server's unix socket is created readable and writable
   by its owner only. The TUI client sends the passphrase to the server on
   standard input of the programs it runs, never as a command-line argument
@@ -2788,6 +2807,15 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"What a review session signs" rewritten after an independent
+review of it: the plan digest is compared at execution and covers the
+destination; decisions with no recorded hash, or withdrawn or changed, are
+skipped; the page's decisions name what was on screen; the terminal plan
+prints effect and hash; and the one case that signs other bytes (adding a
+stamp to an existing same-content destination) is stated.
 
 **Date**: 2026-12-31
 **Updated By**: Claude Code (Fable 5.2)
