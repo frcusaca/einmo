@@ -344,6 +344,21 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
         }
     };
 
+    // Another server — of another suite, since the lock above is this
+    // suite's — may already be listening at this path: the default path
+    // is relative to the directory the server is started in. Refuse
+    // before anything of its is touched: its session file sits beside
+    // its socket, under the same names this server would use.
+    if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+        eprintln!(
+            "einmo-review-server: a server is already listening at {}; give this one its \
+             own path with --socket. Nothing of the other server's was changed",
+            socket_path.display()
+        );
+        drop(suite_lock);
+        return ExitCode::FAILURE;
+    }
+
     let state = std::sync::Arc::new(einmo::AppState::default());
     let session = state.create_session(&args.suite);
     let uds_app = einmo::router(state.clone());
@@ -415,7 +430,20 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
 
     let ctrl_c_tx = shutdown_tx.clone();
     let ctrl_c_task = tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        // Ctrl-C, or the plain `kill` a script or service manager sends:
+        // either way the socket, session file and suite lock are removed.
+        let terminate = async {
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(mut stream) => {
+                    stream.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            () = terminate => {}
+        }
         eprintln!("einmo-review-server: shutting down");
         let _ = ctrl_c_tx.send(());
     });
@@ -435,8 +463,16 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
         let _ = handle.await;
     }
 
-    let _ = std::fs::remove_file(&session_file);
-    let _ = std::fs::remove_file(&socket_path);
+    // If another server took the path between the check above and the
+    // bind, the socket there is its own, and by now so is the session
+    // file: leave both.
+    let lost_the_path = uds_result
+        .as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse);
+    if !lost_the_path {
+        let _ = std::fs::remove_file(&session_file);
+        let _ = std::fs::remove_file(&socket_path);
+    }
     drop(suite_lock);
 
     match uds_result {
@@ -1509,6 +1545,32 @@ mod tests {
             !session_file_path(&losing_socket).exists(),
             "a suite-lock refusal must never write a session file either"
         );
+    }
+
+    /// Two suites, one socket path — the default path is relative to the
+    /// directory the server is started in, so this is two servers started
+    /// from one directory. The second is refused, and must leave the
+    /// first one's socket and session file alone: it used to overwrite
+    /// the session file and then delete both, cutting the running server
+    /// off from every client.
+    #[tokio::test]
+    async fn run_serve_refused_at_a_live_socket_leaves_the_other_servers_files() {
+        let tmp = seeded_suite();
+        let socket_dir = tempfile::tempdir().unwrap();
+        let socket = socket_dir.path().join("shared.sock");
+        let _theirs = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::fs::write(session_file_path(&socket), "theirs").unwrap();
+
+        let _ = run_serve(serve_args(tmp.path(), socket.clone())).await;
+
+        assert!(socket.exists(), "the running server's socket was removed");
+        assert_eq!(
+            std::fs::read_to_string(session_file_path(&socket)).unwrap(),
+            "theirs",
+            "the running server's session file was overwritten or removed"
+        );
+        // And the refused server holds nothing: its suite can be served.
+        assert!(einmo::SuiteLock::acquire(tmp.path(), &socket_dir.path().join("x.sock")).is_ok());
     }
 
     #[test]
