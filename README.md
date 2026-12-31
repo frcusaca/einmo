@@ -1566,6 +1566,22 @@ was shown. Cells are data; the page makes the table elements itself and
 sets each cell as text, so nothing in a result can arrive as markup. The
 diff view still compares text, and the TUI client does not draw tables.
 
+### Predict before you look (prototype)
+
+PROTOTYPE (`EIMP-22` §S.4, a draft; on the `eimp-22-predict-prototype`
+branch). Off unless turned on with `e` in the review page. While on, a
+case you open shows its input and withholds its result until you have
+written what you expect — or chosen to see it without, which is counted.
+The result then appears with your prediction beside it, and you mark it
+"matched" or "surprised". A surprise is the useful outcome: either the
+software is wrong or your picture of it was.
+
+- The withheld result is not fetched, and the session does not count the
+  case as served (`GET /einmo/{session}/cases/{id}/input/{stage}` gives
+  the input alone).
+- The page refuses to promote or diff a case whose result is withheld.
+- Nothing is recorded: predictions and the tally live in the page.
+
 ### Reviewing with the TUI client
 
 ```bash
@@ -2674,6 +2690,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31 (prototype branch, predict)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Predict before you look (prototype)" — on the
+`eimp-22-predict-prototype` branch only.
 
 **Date**: 2026-12-30 (merged, 2)
 **Updated By**: Claude Code (Fable 5.2)

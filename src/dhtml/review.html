@@ -51,6 +51,13 @@
   .badge.flagged { background: var(--red); color: #fff; margin-left: 4px; }
   .flag-notes { display: none; padding: 6px 12px; background: #3a1420; border-bottom: 1px solid var(--red); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
   .flag-notes.visible { display: block; }
+  /* Prediction: the reviewer says what they expect before the result is
+     shown. Off unless they turn it on. */
+  .predict-box { display: none; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .predict-box.visible { display: block; }
+  .predict-box textarea { display: block; width: 100%; box-sizing: border-box; min-height: 70px; margin: 6px 0; font-family: var(--mono); font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+  .predict-box pre { margin: 6px 0; padding: 6px; border: 1px dotted var(--dim); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; }
+  .predict-box .outcome { margin-left: 8px; color: var(--dim); }
 
   .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
   .panes { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); overflow: hidden; }
@@ -59,9 +66,9 @@
   .pane-body { flex: 1; overflow: auto; padding: 8px; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
 
   .controls { padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .controls button { padding: 4px 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; border-radius: 3px; }
-  .controls button:hover { background: var(--border); }
-  .controls button.primary { background: var(--green); color: #000; border-color: var(--green); }
+  .controls button, .predict-box button { padding: 4px 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; border-radius: 3px; }
+  .controls button:hover, .predict-box button:hover { background: var(--border); }
+  .controls button.primary, .predict-box button.primary { background: var(--green); color: #000; border-color: var(--green); }
   .controls button.danger { background: var(--red); color: #fff; border-color: var(--red); }
   .controls input { padding: 4px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 12px; font-family: var(--mono); border-radius: 3px; }
   .controls .spacer { flex: 1; }
@@ -100,12 +107,28 @@
 <header>
   <h1>einmo review</h1>
   <span class="session" id="session-id"></span>
+  <span class="stats" id="predict-tally"></span>
   <span class="stats" id="stats"></span>
 </header>
 <div id="app" style="flex-direction: row;">
   <div class="case-list" id="case-list"></div>
   <div class="main">
     <div class="flag-notes" id="flag-notes"></div>
+    <div class="predict-box" id="predict-box">
+      <div id="predict-ask">
+        <div>Before the result is shown: what do you expect this case to produce? (Kept in this page only; recorded nowhere.)</div>
+        <textarea id="predict-text" placeholder="what you expect, in your own words"></textarea>
+        <button class="primary" id="do-reveal" title="Ctrl+Enter in the box">reveal the result</button>
+        <button id="do-skip-predict">show it without predicting</button>
+      </div>
+      <div id="predict-after">
+        <div>You expected, before the result was shown:</div>
+        <pre id="predict-said"></pre>
+        <button id="do-matched">it matched</button>
+        <button id="do-surprised">it surprised me</button>
+        <span class="outcome" id="predict-outcome"></span>
+      </div>
+    </div>
     <div class="panes" id="panes">
       <div class="pane"><div class="pane-header">input</div><div class="pane-body" id="pane-input">select a case</div></div>
       <div class="pane"><div class="pane-header">output</div><div class="pane-body" id="pane-output"></div></div>
@@ -120,6 +143,7 @@
       <button id="do-undo" title="undo decision">u: undo</button>
       <button id="do-claim" title="soft claim">claim</button>
       <span class="spacer"></span>
+      <button id="do-predict" title="ask me what I expect before showing a result">e: predict off</button>
       <button id="do-diff" title="toggle diff view">d: diff</button>
       <button id="do-plan" class="primary" title="review and execute plan">p: plan</button>
       <button id="do-refresh" title="refresh worklist">refresh</button>
@@ -306,6 +330,77 @@ function isAt(c, stage) {
   return !c.stages || c.stages.some(s => s[0] === stage && s[1]);
 }
 
+// Prediction (EIMP-22 §S.4, prototype). With it on, a case's result is
+// withheld until the reviewer has written what they expect, or chosen to
+// see it without. What was written, and whether the result matched, is
+// kept here only: by case and by the mark of its content, so a case
+// whose files change is asked about again.
+let predictOn = false;
+const predictions = new Map();
+const predictKey = c => `${c.id}\u0000${c.content || ''}`;
+const hasResult = c => ['output', 'checked', 'verified'].some(stage => isAt(c, stage));
+const withheld = c => Boolean(c) && predictOn && hasResult(c) && !predictions.has(predictKey(c));
+let predictShown = null;
+
+function drawPredict(c) {
+  const box = document.getElementById('predict-box');
+  const ask = document.getElementById('predict-ask');
+  const after = document.getElementById('predict-after');
+  const said = c ? predictions.get(predictKey(c)) : undefined;
+  const asking = withheld(c);
+  const answered = Boolean(said) && said.outcome !== 'skipped';
+  box.classList.toggle('visible', asking || answered);
+  ask.style.display = asking ? '' : 'none';
+  after.style.display = answered ? '' : 'none';
+  if (asking && predictShown !== predictKey(c)) {
+    document.getElementById('predict-text').value = '';
+    predictShown = predictKey(c);
+  }
+  if (answered) {
+    document.getElementById('predict-said').textContent = said.text;
+    document.getElementById('predict-outcome').textContent =
+      said.outcome ? `marked: ${said.outcome === 'matched' ? 'it matched' : 'it surprised me'}` : 'not yet marked';
+  }
+  let predicted = 0, matched = 0, surprised = 0, skipped = 0;
+  for (const p of predictions.values()) {
+    if (p.outcome === 'skipped') { skipped++; continue; }
+    predicted++;
+    if (p.outcome === 'matched') matched++;
+    if (p.outcome === 'surprised') surprised++;
+  }
+  document.getElementById('predict-tally').textContent = (predictOn || predictions.size)
+    ? `predicted ${predicted}: matched ${matched}, surprised ${surprised}, unmarked ${predicted - matched - surprised}; shown without predicting ${skipped}`
+    : '';
+  document.getElementById('do-predict').textContent = `e: predict ${predictOn ? 'on' : 'off'}`;
+}
+
+function togglePredict() {
+  predictOn = !predictOn;
+  // The case already on the screen has been seen: it cannot be predicted.
+  const c = cases[currentIdx];
+  if (predictOn && c && hasResult(c) && !predictions.has(predictKey(c))) {
+    predictions.set(predictKey(c), { text: '', outcome: 'skipped' });
+  }
+  drawPredict(c);
+}
+
+function reveal(skip) {
+  const c = cases[currentIdx];
+  if (!withheld(c)) return;
+  const text = document.getElementById('predict-text').value;
+  if (!skip && text.trim() === '') { toast('write what you expect first, or choose to see it without predicting'); return; }
+  predictions.set(predictKey(c), skip ? { text: '', outcome: 'skipped' } : { text, outcome: null });
+  selectCase(currentIdx);
+}
+
+function markPrediction(outcome) {
+  const c = cases[currentIdx];
+  const said = c && predictions.get(predictKey(c));
+  if (!said || said.outcome === 'skipped') return;
+  said.outcome = outcome;
+  drawPredict(c);
+}
+
 async function selectCase(idx) {
   currentIdx = idx;
   diffMode = false;
@@ -333,6 +428,26 @@ async function selectCase(idx) {
   // what the session counts as the case having been served.
   for (const stage of ['output', 'checked', 'verified']) {
     document.getElementById(`pane-${stage}`).textContent = isAt(c, stage) ? 'loading…' : `(nothing at ${stage} yet)`;
+  }
+  drawPredict(c);
+  if (withheld(c)) {
+    // The input, and nothing of the result: asked for on its own, so the
+    // session does not count the result as served.
+    for (const stage of ['output', 'checked', 'verified']) {
+      document.getElementById(`pane-${stage}`).textContent = isAt(c, stage)
+        ? '(withheld until you have said what you expect, or chosen to see it without)' : `(nothing at ${stage} yet)`;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+    if (!stillHere() || !withheld(c)) return;
+    const first = ['output', 'checked', 'verified'].find(stage => isAt(c, stage));
+    try {
+      const only = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/input/${first}`);
+      if (!stillHere() || !withheld(c)) return;
+      inputPane.textContent = only.input === null ? '(this case has no input section)' : visible(only.input);
+    } catch (e) {
+      if (stillHere()) inputPane.textContent = `(input: ${e.message})`;
+    }
+    return;
   }
   await new Promise(resolve => setTimeout(resolve, 250));
   if (!stillHere()) return;
@@ -375,6 +490,8 @@ async function selectCase(idx) {
 async function decide(kind, to) {
   if (currentIdx < 0) return;
   const c = cases[currentIdx];
+  // Nothing is promoted that has not been shown.
+  if (kind === 'promote' && withheld(c)) { toast('its result is withheld: say what you expect, or choose to see it, first'); return; }
   const body = { kind, to };
   try {
     await api('PUT', `/einmo/${sessionId}/cases/${caseSeg(c)}/decision`, body);
@@ -445,6 +562,7 @@ const DIFF_PAIRS = [['checked', 'output'], ['verified', 'checked']];
 
 async function toggleDiff() {
   if (currentIdx < 0) return;
+  if (withheld(cases[currentIdx])) { toast('its result is withheld: say what you expect, or choose to see it, first'); return; }
   const idx = currentIdx;
   if (diffMode) { await selectCase(idx); return; }
   // selectCase clears the mode; this is the one place that sets it.
@@ -601,6 +719,7 @@ function onKey(e) {
     case 'f': flagCurrent(); break;
     case 'u': undecide(); break;
     case 'd': toggleDiff(); break;
+    case 'e': togglePredict(); break;
     case 'p': showPlan(); break;
     default: return;
   }
@@ -704,6 +823,14 @@ function wireButtons() {
   document.getElementById('do-undo').addEventListener('click', () => undecide());
   document.getElementById('do-claim').addEventListener('click', () => claimCurrent());
   document.getElementById('do-diff').addEventListener('click', () => toggleDiff());
+  document.getElementById('do-predict').addEventListener('click', () => togglePredict());
+  document.getElementById('do-reveal').addEventListener('click', () => reveal(false));
+  document.getElementById('do-skip-predict').addEventListener('click', () => reveal(true));
+  document.getElementById('do-matched').addEventListener('click', () => markPrediction('matched'));
+  document.getElementById('do-surprised').addEventListener('click', () => markPrediction('surprised'));
+  document.getElementById('predict-text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); reveal(false); }
+  });
   document.getElementById('do-plan').addEventListener('click', () => showPlan());
   document.getElementById('do-refresh').addEventListener('click', () => refreshCases());
   document.getElementById('do-execute').addEventListener('click', () => executePlan());

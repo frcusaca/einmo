@@ -813,6 +813,24 @@ impl EinmoReview {
         Ok(body)
     }
 
+    /// (`EIMP-22` §S.4, prototype.) The INPUT section of `id` at `stage`,
+    /// and nothing else of it — for a reviewer who is to say what they
+    /// expect before the result is shown. The artifact is **not** recorded
+    /// as served: its result was not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the artifact does not exist or fails
+    /// verify-on-inspect.
+    pub fn input_only(&self, id: &EinmoId, stage: Stage) -> Result<Option<String>> {
+        let body = self.verified_body(id, stage)?;
+        Ok(body
+            .sections
+            .into_iter()
+            .find(|(name, _)| name == "INPUT")
+            .map(|(_, text)| text))
+    }
+
     /// Record that `id` at `stage`, as the file stands now, was served.
     fn mark_opened(&self, id: &EinmoId, stage: Stage) {
         let path = id.to_stage_path(self.config.work_dir(), stage);

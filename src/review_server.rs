@@ -465,6 +465,25 @@ async fn case_body(
     }))
 }
 
+/// (`EIMP-22` §S.4, prototype.) `GET … /cases/{id}/input/{stage}`
+/// response: the case's input and nothing of its result.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InputResponse {
+    /// The INPUT section; none if the artifact has none.
+    pub input: Option<String>,
+}
+
+/// The input alone, for a prediction: the result is withheld, so the
+/// artifact is not counted as served.
+async fn case_input(
+    State(state): State<Arc<AppState>>,
+    Path((session, id, stage)): Path<(SessionId, EinmoId, Stage)>,
+) -> Result<Json<InputResponse>, ApiError> {
+    let review = state.get(session)?;
+    let input = review.input_only(&id, stage).map_err(ApiError::from)?;
+    Ok(Json(InputResponse { input }))
+}
+
 /// One line of a [`SectionDiffResponse`], tagged by `"tag"` — the wire form
 /// of [`crate::review::DiffLine`].
 #[derive(Debug, Serialize, Deserialize)]
@@ -1151,6 +1170,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/einmo/{session}/cases", get(list_cases))
         .route("/einmo/{session}/cases/{id}", get(case_detail))
         .route("/einmo/{session}/cases/{id}/body/{stage}", get(case_body))
+        .route("/einmo/{session}/cases/{id}/input/{stage}", get(case_input))
         .route(
             "/einmo/{session}/cases/{id}/diff/{left}/{right}",
             get(case_diff),
@@ -1788,6 +1808,48 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body: BodyResponse = body_json(resp).await;
         assert!(body.sections.iter().any(|(name, _)| name == "OUTPUT"));
+    }
+
+    /// (`EIMP-22` §S.4, prototype.) To ask a reviewer what they expect,
+    /// the page needs the input without the result. That request carries
+    /// no OUTPUT and does not count the case as served — the coverage
+    /// view must not say a result was shown that was withheld.
+    #[tokio::test]
+    async fn the_input_alone_is_served_without_the_result_and_without_counting() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state.clone());
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+
+        let req = Request::get(format!("/einmo/{session}/cases/a.foo/input/output"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let text = String::from_utf8(
+            axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        let only: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(only, serde_json::json!({ "input": "{1+1;}" }));
+        assert!(!state.get(session).unwrap().was_opened(&id, Stage::Output));
+
+        // The body is what counts.
+        let req = Request::get(format!("/einmo/{session}/cases/a.foo/body/output"))
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap();
+        assert!(state.get(session).unwrap().was_opened(&id, Stage::Output));
+
+        // No artifact at the stage: an error, as for the body.
+        let req = Request::get(format!("/einmo/{session}/cases/a.foo/input/verified"))
+            .body(Body::empty())
+            .unwrap();
+        assert_ne!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
     }
 
     /// (`EIMP-22` §S.5, prototype.) A section that is a table comes back
