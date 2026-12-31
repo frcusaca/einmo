@@ -167,6 +167,12 @@ part of the claim as the first.
 A green verified gate names a key. `reviewer_key_prefix` says whose
 signature the suite expects, and a valid signature from anyone else fails.
 
+A mistyped passphrase derives a different key and signs without complaint.
+Where a reviewer is named, `einmo promote checked to verified` and the review
+page both warn when the key that just signed is not a named one, so a typo
+is seen at the time and not at the next gate run. It is a warning: the
+attestation is still made.
+
 **A suite that holds verified artifacts and names no reviewer fails the
 verified gate** (`no-reviewer-key-configured`). Without a named key the gate
 could only say that a signature is not the computer key's — any other key,
@@ -2686,6 +2692,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §gates: promoting to verified with a key the suite does not
+name as a reviewer's now warns, in the CLI and the review page.
 
 **Date**: 2026-12-31
 **Updated By**: Claude Code (Fable 5.2)
