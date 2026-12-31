@@ -221,6 +221,44 @@ fn generate_promote_list_and_the_gates_from_an_empty_suite() {
     );
 }
 
+/// `--filter` is documented as a glob. It was matched as a substring, so
+/// `--filter 'a*'` selected nothing — and a promotion of nothing exits 0.
+#[test]
+fn a_filter_with_a_star_selects_by_glob() {
+    let suite = Suite::at_output();
+    let promoted = suite.ok(&[
+        "promote",
+        "output",
+        "to",
+        "checked",
+        ".",
+        "--filter",
+        "a*",
+        "--passphrase",
+        "",
+    ]);
+    assert!(
+        promoted.out.contains("promoted 1 file(s)"),
+        "{}",
+        promoted.out
+    );
+    assert!(suite.path().join("checked/a.txt.einmo").exists());
+    assert!(!suite.path().join("checked/b.txt.einmo").exists());
+    let listed = suite.ok(&["list", ".", "--filter", "*.txt"]);
+    assert_eq!(listed.out.lines().count(), 2, "{}", listed.out);
+    // The artifact's name, as the README's own example gives it.
+    let flagged = suite.ok(&[
+        "flag",
+        ".",
+        "checked",
+        "--filter",
+        "a.txt.einmo",
+        "--reason",
+        "x",
+    ]);
+    assert!(flagged.out.contains("1 file(s)"), "{}", flagged.out);
+}
+
 #[test]
 fn list_filters_and_reports_only_what_differs() {
     let suite = Suite::at_checked();

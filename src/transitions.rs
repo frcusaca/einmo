@@ -453,6 +453,26 @@ pub(crate) fn normalize_file_path(path: &Path, config: &TestConfig) -> PathBuf {
     mirror_input_path(path)
 }
 
+/// Whether the case `id` is one a command's `--filter` selects.
+///
+/// - A filter with a `*` is a glob over the whole name: `sorting/*`,
+///   `*.tsv`, `tab*`.
+/// - A filter without one selects every case whose name contains it.
+///
+/// Either way the name may be given as the artifact's, with `.einmo`.
+/// (The help and the README have always said "glob"; the commands matched
+/// a substring only, so any filter with a `*` selected nothing, and said
+/// so with exit 0.)
+#[must_use]
+pub(crate) fn filter_matches(id: &str, filter: &str) -> bool {
+    let artifact = format!("{id}.einmo");
+    if filter.contains('*') {
+        glob_match(id, filter) || glob_match(&artifact, filter)
+    } else {
+        artifact.contains(filter)
+    }
+}
+
 /// A minimal glob: `*` matches any run of characters; everything else literal.
 ///
 /// Kept intentionally small (no `**`, no `?`) — sufficient for `--filter
@@ -889,6 +909,29 @@ mod tests {
         let none = confirm_signatures(&config.stage_dir(Stage::Output), "ffffffff").unwrap();
         assert!(!none.all_matched());
         assert_eq!(none.unmatched, vec![PathBuf::from("a.foo.einmo")]);
+    }
+
+    #[test]
+    fn a_filter_is_a_glob_when_it_has_a_star_and_a_substring_when_not() {
+        for (id, filter) in [
+            ("table.tsv", "tab*"),
+            ("table.tsv", "*.tsv"),
+            ("sorting/quick.foo", "sorting/*"),
+            ("sorting/quick.foo", "*quick*"),
+            ("table.tsv", "*.tsv.einmo"),
+            ("table.tsv", "*"),
+            // No star: anywhere in the name, as before.
+            ("sorting/quick.foo", "quick"),
+            ("sorting/quick.foo", "sorting/"),
+            ("broken_test", "broken_test.einmo"),
+        ] {
+            assert!(filter_matches(id, filter), "{id} {filter}");
+        }
+        // A glob is over the whole name; a plain word must be in it.
+        assert!(!filter_matches("table.tsv", "tsv*"));
+        assert!(!filter_matches("table.tsv", "tabel"));
+        assert!(!filter_matches("table.tsv", "able*"));
+        assert!(!filter_matches("searching/bin.foo", "sorting/*"));
     }
 
     #[test]
