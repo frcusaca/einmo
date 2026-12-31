@@ -1566,6 +1566,36 @@ was shown. Cells are data; the page makes the table elements itself and
 sets each cell as text, so nothing in a result can arrive as markup. The
 diff view still compares text, and the TUI client does not draw tables.
 
+### A what-if from the review page (prototype)
+
+PROTOTYPE (`EIMP-22` §S.13, a draft; on the `eimp-22-pane-prototype`
+branch). Started with a command, the server lets the page run the chosen
+case on an edited copy of its input:
+
+```sh
+einmo-review-server serve --what-if-command '<evaluator>' /path/to/suite
+```
+
+`w` (or the **what if** button) opens a pane on the chosen case's input.
+**run** sends the edited text; the server copies the suite's inputs to a
+directory outside the suite, puts the edited text in place of that one
+input, starts the evaluator in the copy, and answers with the result, how
+it differs from what the suite holds at its furthest stage, and the result
+drawn as a table where it is one. The copy is then removed.
+
+- **The command is the server's.** It is the string given at start — the
+  one `einmo generate --command` takes — and nothing a request says can
+  change it or add one. Without `--what-if-command` the server runs
+  nothing and the button is not shown.
+- **Nothing is signed, saved or decided.** A run records no decision,
+  sends no event, and writes nothing in the suite. The pane says so, and
+  closing it discards what it showed.
+- **One run at a time**, killed at the suite's per-case time limit, or
+  after 60 seconds if the suite sets none.
+- **Who can ask.** Whoever can reach the server — the socket's owner, or a
+  holder of the TCP token — can have the command run on any input they
+  type. Give only a command you would run on input someone else wrote.
+
 ### Reviewing with the TUI client
 
 ```bash
@@ -2674,6 +2704,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-30 (prototype branch, pane)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"A what-if from the review page (prototype)" — on the
+`eimp-22-pane-prototype` branch only.
 
 **Date**: 2026-12-30 (merged, 2)
 **Updated By**: Claude Code (Fable 5.2)

@@ -113,6 +113,16 @@ struct ServeArgs {
     /// past it. Meaningless without `--tcp`.
     #[arg(long)]
     allow_insecure_tcp_verified_passphrase: bool,
+    /// PROTOTYPE (`EIMP-22` §S.13, a draft). Let the review page run a
+    /// what-if: one case on an edited copy of its input, with THIS command
+    /// as the evaluator — the string `einmo generate --command` takes. The
+    /// run happens in a copy outside the suite and nothing is signed or
+    /// saved. Without this flag the server runs nothing, and no request
+    /// can supply a command. Give only a command you would run yourself on
+    /// input someone else wrote: anyone who can reach this server can have
+    /// it run on any input, in any suite directory they name.
+    #[arg(long, value_name = "COMMAND")]
+    what_if_command: Option<String>,
     /// The suite work directory to open a review session over.
     suite: PathBuf,
 }
@@ -344,7 +354,10 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
         }
     };
 
-    let state = std::sync::Arc::new(einmo::AppState::default());
+    let state = std::sync::Arc::new(match &args.what_if_command {
+        Some(command) => einmo::AppState::with_what_if_command(command),
+        None => einmo::AppState::default(),
+    });
     let session = state.create_session(&args.suite);
     let uds_app = einmo::router(state.clone());
 
@@ -1475,6 +1488,7 @@ mod tests {
             tcp: None,
             token: None,
             allow_insecure_tcp_verified_passphrase: false,
+            what_if_command: None,
             suite: suite.to_path_buf(),
         }
     }

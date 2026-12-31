@@ -1186,6 +1186,18 @@ pub struct WhatIfAvailable {
     pub limit_seconds: u64,
 }
 
+/// `POST /einmo/{session}/cases/{id}/what-if` response body: the run, and
+/// its `OUTPUT` as a table where it is one.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WhatIfResponse {
+    /// The run.
+    #[serde(flatten)]
+    pub run: crate::what_if::OneRun,
+    /// The result's `OUTPUT` rendered, as a stage's sections are.
+    #[serde(default)]
+    pub rendered: Vec<RenderedSection>,
+}
+
 /// `POST /einmo/{session}/cases/{id}/what-if` request body.
 #[derive(Debug, Deserialize)]
 pub struct WhatIfRequest {
@@ -1212,7 +1224,7 @@ async fn what_if_case(
     State(state): State<Arc<AppState>>,
     Path((session, id)): Path<(SessionId, EinmoId)>,
     Json(req): Json<WhatIfRequest>,
-) -> Result<Json<crate::what_if::OneRun>, ApiError> {
+) -> Result<Json<WhatIfResponse>, ApiError> {
     let review = state.get(session)?;
     let Some(command) = state.what_if_command.clone() else {
         return Err(ApiError::WhatIfOff);
@@ -1231,7 +1243,8 @@ async fn what_if_case(
     })
     .await
     .map_err(|e| ApiError::BadRequest(format!("the what-if run did not finish: {e}")))??;
-    Ok(Json(run))
+    let rendered = rendered_sections(&[("OUTPUT".to_string(), run.output.clone())]);
+    Ok(Json(WhatIfResponse { run, rendered }))
 }
 
 /// Build the router. `state` is shared across every route via axum's

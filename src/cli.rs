@@ -1391,7 +1391,7 @@ impl Drop for NotASuite<'_> {
 pub(crate) fn outside_the_suite(config: &TestConfig, out: &Path) -> Result<PathBuf> {
     let refuse = |why: String| Err(EinmoError::Config(format!("{why}. Nothing was run")));
     let shown_out = out.display().to_string();
-    let out = resolved_before_creation(&out)?;
+    let out = resolved_before_creation(out)?;
     let mut of_the_suite = vec![config.work_dir().to_path_buf(), config.input_path()];
     of_the_suite.extend(Stage::ALL.iter().map(|&stage| config.stage_dir(stage)));
     of_the_suite.push(config.stage_dir_for_notes());

@@ -90,6 +90,20 @@
   .toast.visible { opacity: 1; }
 
   .event-log { position: fixed; bottom: 0; left: 0; right: 0; height: 24px; pointer-events: none; background: var(--surface); border-top: 1px solid var(--border); padding: 4px 16px; font-size: 11px; color: var(--dim); font-family: var(--mono); max-height: 24px; overflow: hidden; }
+  /* The what-if pane: plainly apart from the review, and above it. */
+  .whatif-box { background: var(--surface); border: 2px dashed var(--yellow); border-radius: 8px; padding: 20px; max-width: 1000px; width: 94%; max-height: 90vh; overflow-y: auto; }
+  .whatif-box h2 { font-size: 16px; margin-bottom: 4px; }
+  .whatif-box .not-signed { color: var(--yellow); font-size: 12px; margin-bottom: 10px; }
+  .whatif-box .command { font-family: var(--mono); font-size: 12px; color: var(--dim); margin-bottom: 8px; white-space: pre-wrap; }
+  .whatif-box textarea { width: 100%; min-height: 140px; font-family: var(--mono); font-size: 13px; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
+  .whatif-box .gate { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+  .whatif-box button { padding: 4px 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; border-radius: 3px; }
+  .whatif-box button:hover { background: var(--border); }
+  /* Yellow, not the green of a promotion: a run decides nothing. */
+  .whatif-box button.primary { background: var(--yellow); color: #000; border-color: var(--yellow); }
+  .whatif-box button:disabled { opacity: 0.5; cursor: default; }
+  .whatif-box pre { font-family: var(--mono); font-size: 13px; white-space: pre-wrap; margin-top: 8px; padding: 8px; background: var(--bg); border-radius: 4px; }
+  .whatif-box .verdict { margin-top: 12px; font-size: 13px; font-weight: 600; }
 .rendered { margin-top: 10px; white-space: normal; }
 .rendered-caption { color: var(--dim); font-size: 11px; margin-bottom: 4px; }
 .rendered table { border-collapse: collapse; }
@@ -120,6 +134,7 @@
       <button id="do-undo" title="undo decision">u: undo</button>
       <button id="do-claim" title="soft claim">claim</button>
       <span class="spacer"></span>
+      <button id="do-whatif" style="display:none" title="run this case on an edited input, outside the suite — nothing is saved, signed or promoted">w: what if</button>
       <button id="do-diff" title="toggle diff view">d: diff</button>
       <button id="do-plan" class="primary" title="review and execute plan">p: plan</button>
       <button id="do-refresh" title="refresh worklist">refresh</button>
@@ -141,6 +156,22 @@
   </div>
 </div>
 
+<div class="plan-overlay" id="whatif-overlay">
+  <div class="whatif-box">
+    <h2>what if — <span id="whatif-case"></span></h2>
+    <div class="not-signed">Not part of the suite. The run happens on a copy, outside the suite; nothing here is saved, signed or promoted, and closing this discards it.</div>
+    <div class="command" id="whatif-command"></div>
+    <textarea id="whatif-input" spellcheck="false" autocomplete="off"></textarea>
+    <div class="gate">
+      <button class="primary" id="do-whatif-run">run</button>
+      <button id="do-whatif-reset">reset to the suite's input</button>
+      <button id="do-whatif-close">close</button>
+      <span id="whatif-state" style="font-size:12px;color:var(--dim)"></span>
+    </div>
+    <div id="whatif-result"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 <div class="event-log" id="event-log">connecting…</div>
 
@@ -150,6 +181,11 @@ let sessionId = null;
 let cases = [];
 let currentIdx = -1;
 let diffMode = false;
+// What the server will run for a what-if, if it runs any: { command,
+// limit_seconds }. The command is the server's; the page cannot name one.
+let whatIf = null;
+// The chosen case's input exactly as the suite holds it: { id, text }.
+let rawInput = null;
 
 // The token a TCP server asks for. It arrives in the address's fragment
 // (`#token=…`), which the browser does not send to the server; it is taken
@@ -226,6 +262,13 @@ async function start() {
     history.replaceState(null, '', `/review/${sessionId}`);
   }
   document.getElementById('session-id').textContent = sessionId;
+  try {
+    const available = await api('GET', `/einmo/${sessionId}/what-if`);
+    if (available && available.command) {
+      whatIf = available;
+      document.getElementById('do-whatif').style.display = '';
+    }
+  } catch { /* an older server: no what-if */ }
   await refreshCases();
   connectSSE();
 }
@@ -326,6 +369,7 @@ async function selectCase(idx) {
 
   const inputPane = document.getElementById('pane-input');
   inputPane.textContent = '(the input appears here once the case has a result)';
+  rawInput = null;
   // Still the chosen case? (By id: the list is fetched anew on every
   // session event.)
   const stillHere = () => currentIdx === idx && cases[idx] && cases[idx].id === c.id;
@@ -353,6 +397,7 @@ async function selectCase(idx) {
       // stage panes, so what differs between stages is what is read.
       const found = body.sections.find(s => s[0] === 'INPUT');
       if (found) input = visible(found[1]);
+      if (found && stage === 'output' && stillHere()) rawInput = { id: c.id, text: found[1] };
       text = provenanceText(body.provenance, stage) + body.sections.filter(s => s[0] !== 'INPUT')
         .map(s => `=== ${s[0]} ===\n${visible(s[1])}`).join('\n\n');
     } catch (e) {
@@ -552,6 +597,88 @@ async function showPlan() {
   document.getElementById('plan-overlay').classList.add('visible');
 }
 
+// What if: the chosen case run on an edited copy of its input. The
+// overlay is apart from the review: it records no decision, and what it
+// shows is never signed.
+function whatIfOpen() {
+  return document.getElementById('whatif-overlay').classList.contains('visible');
+}
+
+function openWhatIf() {
+  if (!whatIf) return;
+  const c = cases[currentIdx];
+  if (!c) { toast('choose a case first'); return; }
+  if (!rawInput || rawInput.id !== c.id) {
+    toast('this case has no result at output yet, so its input is not shown here; a what-if starts from the input');
+    return;
+  }
+  document.getElementById('whatif-case').textContent = visible(c.id);
+  document.getElementById('whatif-command').textContent =
+    `the server will run: ${visible(whatIf.command)}\n(given when the server was started; at most ${whatIf.limit_seconds} s unless the suite sets its own limit)`;
+  document.getElementById('whatif-input').value = rawInput.text;
+  document.getElementById('whatif-result').innerHTML = '';
+  document.getElementById('whatif-state').textContent = '';
+  document.getElementById('whatif-overlay').classList.add('visible');
+  document.getElementById('whatif-input').focus();
+}
+
+function closeWhatIf() {
+  document.getElementById('whatif-overlay').classList.remove('visible');
+  document.getElementById('whatif-result').innerHTML = '';
+}
+
+async function runWhatIf() {
+  const c = cases[currentIdx];
+  if (!c || !rawInput || rawInput.id !== c.id) return;
+  const state = document.getElementById('whatif-state');
+  const button = document.getElementById('do-whatif-run');
+  const result = document.getElementById('whatif-result');
+  const input = document.getElementById('whatif-input').value;
+  button.disabled = true;
+  state.textContent = 'running…';
+  result.innerHTML = '';
+  let run;
+  try {
+    run = await api('POST', `/einmo/${sessionId}/cases/${caseSeg(c)}/what-if`, { input });
+  } catch (e) {
+    state.textContent = '';
+    button.disabled = false;
+    const failed = document.createElement('pre');
+    failed.textContent = `no result: ${e.message}`;
+    result.appendChild(failed);
+    return;
+  }
+  button.disabled = false;
+  // Closed, or another case chosen, while it ran: the result is dropped.
+  if (!whatIfOpen() || !cases[currentIdx] || cases[currentIdx].id !== run.case) return;
+  state.textContent = input === rawInput.text ? 'ran on the suite\'s input, unedited' : 'ran on the edited input';
+  const add = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.textContent = text;
+    result.appendChild(el);
+    return el;
+  };
+  let verdict;
+  if (run.unreadable) {
+    verdict = `${run.against} holds a file for this case that cannot be read, so nothing was compared: ${visible(run.unreadable)}`;
+  } else if (!run.against) {
+    verdict = 'the suite holds no result for this case to compare with';
+  } else if (run.same) {
+    verdict = `the same as ${run.against}`;
+  } else {
+    verdict = `differs from ${run.against} in: ${run.differing.map(d => visible(d.section)).join(', ')}`;
+  }
+  add('div', 'verdict', `what-if result (status ${visible(run.status)}) — ${verdict}`);
+  add('div', 'rendered-caption', `input sha256 ${run.input_sha256}`);
+  for (const d of run.differing) {
+    add('pre', '', `--- ${run.against} ${visible(d.section)}\n+++ what-if ${visible(d.section)}\n${visible(d.diff)}`);
+  }
+  add('div', 'rendered-caption', 'OUTPUT of the what-if run:');
+  add('pre', '', visible(run.output));
+  for (const r of (run.rendered || [])) result.appendChild(renderedTable(r));
+}
+
 function closePlan() {
   document.getElementById('plan-overlay').classList.remove('visible');
   if (panesStale) { panesStale = false; if (currentIdx >= 0) selectCase(currentIdx); }
@@ -585,9 +712,9 @@ async function executePlan() {
 function onKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const planOpen = document.getElementById('plan-overlay').classList.contains('visible');
-  if (e.key === 'Escape') { if (planOpen) closePlan(); return; }
+  if (e.key === 'Escape') { if (whatIfOpen()) closeWhatIf(); else if (planOpen) closePlan(); return; }
   const tag = (e.target && e.target.tagName) || '';
-  if (planOpen || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (planOpen || whatIfOpen() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   const move = (by) => {
     if (cases.length === 0) return;
     const next = currentIdx < 0 ? 0 : Math.min(cases.length - 1, Math.max(0, currentIdx + by));
@@ -601,6 +728,7 @@ function onKey(e) {
     case 'f': flagCurrent(); break;
     case 'u': undecide(); break;
     case 'd': toggleDiff(); break;
+    case 'w': if (!whatIf) return; openWhatIf(); break;
     case 'p': showPlan(); break;
     default: return;
   }
@@ -704,6 +832,12 @@ function wireButtons() {
   document.getElementById('do-undo').addEventListener('click', () => undecide());
   document.getElementById('do-claim').addEventListener('click', () => claimCurrent());
   document.getElementById('do-diff').addEventListener('click', () => toggleDiff());
+  document.getElementById('do-whatif').addEventListener('click', () => openWhatIf());
+  document.getElementById('do-whatif-run').addEventListener('click', () => runWhatIf());
+  document.getElementById('do-whatif-reset').addEventListener('click', () => {
+    if (rawInput) document.getElementById('whatif-input').value = rawInput.text;
+  });
+  document.getElementById('do-whatif-close').addEventListener('click', () => closeWhatIf());
   document.getElementById('do-plan').addEventListener('click', () => showPlan());
   document.getElementById('do-refresh').addEventListener('click', () => refreshCases());
   document.getElementById('do-execute').addEventListener('click', () => executePlan());
