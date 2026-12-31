@@ -356,6 +356,9 @@ pub struct BodyResponse {
     /// never instead of it: the text is what is signed.
     #[serde(default)]
     pub rendered: Vec<RenderedSection>,
+    /// (`EIMP-22` §S.5, prototype.) The sections that are pictures.
+    #[serde(default)]
+    pub images: Vec<RenderedImage>,
     /// Where the artifact came from and who has signed it so far
     /// ([`crate::review::Provenance`]).
     #[serde(default)]
@@ -376,6 +379,32 @@ pub struct RenderedSection {
     pub rows: Vec<Vec<String>>,
     /// [`crate::render::Rendering::digest`]: names what was shown.
     pub digest: String,
+    /// The table's numeric columns as bars ([`crate::render::chart`]),
+    /// where it has any and few enough rows.
+    #[serde(default)]
+    pub chart: Option<crate::render::Chart>,
+}
+
+/// (`EIMP-22` §S.5, prototype.) One section that is a picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedImage {
+    /// The section it is.
+    pub section: String,
+    /// The picture ([`crate::render::image`]).
+    #[serde(flatten)]
+    pub image: crate::render::Image,
+}
+
+fn rendered_images(sections: &[(String, String)]) -> Vec<RenderedImage> {
+    sections
+        .iter()
+        .filter_map(|(name, text)| {
+            Some(RenderedImage {
+                section: name.clone(),
+                image: crate::render::image(text)?,
+            })
+        })
+        .collect()
 }
 
 fn rendered_sections(sections: &[(String, String)]) -> Vec<RenderedSection> {
@@ -387,6 +416,7 @@ fn rendered_sections(sections: &[(String, String)]) -> Vec<RenderedSection> {
                 section: name.clone(),
                 renderer: rendering.renderer.to_string(),
                 digest: rendering.digest(),
+                chart: crate::render::chart(&rendering),
                 header: rendering.header,
                 rows: rendering.rows,
             })
@@ -460,6 +490,7 @@ async fn case_body(
     let body = review.body(&id, stage).map_err(ApiError::from)?;
     Ok(Json(BodyResponse {
         rendered: rendered_sections(&body.sections),
+        images: rendered_images(&body.sections),
         sections: body.sections,
         provenance: body.provenance.into(),
     }))
@@ -1522,7 +1553,7 @@ fn review_page_headers() -> [(header::HeaderName, &'static str); 5] {
     static POLICY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         format!(
             "default-src 'none'; script-src 'sha256-{}'; style-src 'unsafe-inline'; \
-             connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+             img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             review_page_script_hash()
         )
     });
