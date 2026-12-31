@@ -658,13 +658,14 @@ impl EinmoReview {
     /// order, as [`EinmoReview::decide`]/[`EinmoReview::undecide`] apply
     /// them — but without writing them to the journal again: reading the
     /// journal back must not grow it. A decision an `execute` batch
-    /// carried out or skipped is dropped, as it was then. A resumed
-    /// decision's drift-check
-    /// basis (`EIMP-1` §S.2/§S.5) is fingerprinted fresh against *current*
-    /// disk content, never trusted blindly from before a crash. If nothing
-    /// changed since the original `decide()`, the fingerprint matches and
-    /// resume is transparent; if something DID change during the gap, that
-    /// is a legitimate drift `execute`/`refresh` will still catch.
+    /// carried out or skipped is dropped, as it was then.
+    ///
+    /// A resumed decision is held to the bytes it was made on: the journal
+    /// records their hash with the decision. If the artifact has changed
+    /// during the gap, `execute` skips it and `refresh` and
+    /// [`changed_since_decided`](Self::changed_since_decided) name it. A
+    /// journal entry written before the hash was recorded can only be tied
+    /// to what is on disk at the time of resuming.
     ///
     /// A `session_id` with no journal history (never opened, or nothing
     /// written yet) resumes as an ordinary fresh, empty review — this is
@@ -685,10 +686,28 @@ impl EinmoReview {
         let review = Self::open_internal(suite, opts, session_id);
         for line in entries {
             match line.event {
-                crate::journal::JournalEvent::Decide { id, decision } => {
+                crate::journal::JournalEvent::Decide {
+                    id,
+                    decision,
+                    basis,
+                } => {
                     let id = EinmoId::try_from(id.as_str())?;
                     if let Some(decision) = decision.into_decision() {
-                        review.record(id, decision);
+                        // Held to the bytes it was made on. A decision
+                        // re-tied to whatever is on disk now would follow
+                        // a result changed since, and be signed for it.
+                        let decided_on = basis.as_deref().and_then(|hex| {
+                            let sha256: [u8; 32] = hex::decode(hex).ok()?.try_into().ok()?;
+                            Some(Fingerprint {
+                                path: decision_basis_path(&review.config, &id, &decision)
+                                    .unwrap_or_default(),
+                                sha256,
+                            })
+                        });
+                        match decided_on {
+                            Some(basis) => review.record_on(id, decision, Some(basis)),
+                            None => review.record(id, decision),
+                        };
                     }
                 }
                 crate::journal::JournalEvent::Undecide { id } => {
@@ -921,21 +940,35 @@ impl EinmoReview {
     /// Record (or replace) the reviewer's decision for `id`. Returns the
     /// previous decision, if any (replace-not-stack, `EIMP-1` §S.3).
     pub fn decide(&self, id: EinmoId, decision: Decision) -> Option<Decision> {
+        let basis = decision_basis_path(&self.config, &id, &decision)
+            .and_then(|p| Fingerprint::of(&p).ok());
         self.journal.log_at(
             crate::journal::JournalLevel::Normal,
             crate::journal::JournalEvent::Decide {
                 id: id.as_str().to_string(),
                 decision: crate::journal::JournalDecision::from(&decision),
+                basis: basis.as_ref().map(|basis| hex::encode(basis.sha256)),
             },
         );
-        self.record(id, decision)
+        self.record_on(id, decision, basis)
     }
 
-    /// [`decide`](Self::decide) without the journal entry: for a decision
-    /// the journal already holds.
+    /// [`decide`](Self::decide) without the journal entry, on what is on
+    /// disk now: for a decision from a journal that does not say what it
+    /// was made on.
     fn record(&self, id: EinmoId, decision: Decision) -> Option<Decision> {
         let basis = decision_basis_path(&self.config, &id, &decision)
             .and_then(|p| Fingerprint::of(&p).ok());
+        self.record_on(id, decision, basis)
+    }
+
+    /// Record `decision` as made on `basis`, with no journal entry.
+    fn record_on(
+        &self,
+        id: EinmoId,
+        decision: Decision,
+        basis: Option<Fingerprint>,
+    ) -> Option<Decision> {
         self.decisions
             .write()
             .expect("decisions lock poisoned")
@@ -1242,6 +1275,36 @@ impl EinmoReview {
             .collect();
         errors.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         errors
+    }
+
+    /// The pending actions [`execute`](Self::execute) would skip because
+    /// what they were decided on has changed since: the artifact is no
+    /// longer the bytes the decision was made about. Sorted by id.
+    ///
+    /// A plan that lists such an action without saying so shows a
+    /// promotion that will not happen.
+    #[must_use]
+    pub fn changed_since_decided(&self) -> Vec<EinmoId> {
+        let plan = self.plan();
+        let decisions = self.decisions.read().expect("decisions lock poisoned");
+        let mut changed: Vec<EinmoId> = plan
+            .actions
+            .iter()
+            .filter(|action| {
+                decisions
+                    .get_entry(action_id(action))
+                    .and_then(|entry| entry.basis.as_ref())
+                    .is_some_and(|basis| {
+                        action_basis_path(&self.config, action)
+                            .and_then(|path| Fingerprint::of(&path).ok())
+                            .as_ref()
+                            != Some(basis)
+                    })
+            })
+            .map(|action| action_id(action).clone())
+            .collect();
+        changed.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        changed
     }
 
     /// What each pending promotion would do to its destination: add a
@@ -2601,6 +2664,8 @@ mod tests {
             to_checked: KeySource::from_passphrase(""),
             to_verified: None,
         };
+        // The plan says so before anyone confirms it.
+        assert_eq!(review.changed_since_decided(), vec![id.clone()]);
         let report = review.execute(&plan, &keys).unwrap();
         assert!(report.skipped.contains(&id));
         assert!(!report.executed.iter().any(|e| e.id == id));
@@ -2608,6 +2673,9 @@ mod tests {
             !tmp.path().join("checked").join("a.foo.einmo").exists(),
             "a drifted decision must never be applied, not even with stale content"
         );
+        // Decided again on what is there now, nothing is stale.
+        review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+        assert!(review.changed_since_decided().is_empty());
     }
 
     /// An artifact swapped, after the decision, for another of the same
@@ -3078,6 +3146,46 @@ mod tests {
         let resumed = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
         assert_eq!(resumed.decision(&id), None);
         assert!(resumed.plan().actions.is_empty());
+    }
+
+    /// A resumed decision is still a decision about the bytes it was made
+    /// on. (It was once re-tied to whatever was on disk at resume — and
+    /// every one-shot command resumes — so a result changed between
+    /// `decide` and `execute` was signed as the one that had been read.)
+    #[test]
+    fn resume_holds_a_decision_to_the_bytes_it_was_made_on() {
+        let tmp = seeded_suite();
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let session_id = {
+            let review = EinmoReview::open(tmp.path());
+            review.body(&id, Stage::Output).unwrap();
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+            review.session_id().to_string()
+        };
+        // Unchanged, the resumed decision stands.
+        let same = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
+        assert!(same.changed_since_decided().is_empty());
+        drop(same);
+
+        // The result changes after the decision.
+        write_input(tmp.path(), "a.foo", "{9+9;}");
+        generate_and_accept(tmp.path());
+
+        let resumed = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
+        assert_eq!(resumed.changed_since_decided(), vec![id.clone()]);
+        assert_eq!(resumed.refresh(), vec![id.clone()]);
+        let report = resumed
+            .execute(
+                &resumed.plan(),
+                &SignerSet {
+                    to_checked: KeySource::from_passphrase(""),
+                    to_verified: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(report.skipped, vec![id.clone()]);
+        assert!(report.executed.is_empty());
+        assert!(!tmp.path().join("checked").join("a.foo.einmo").exists());
     }
 
     #[test]
