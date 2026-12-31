@@ -69,16 +69,21 @@ pub fn column_summary(cells: &[String]) -> ColumnSummary {
     }
 }
 
-/// The summary of every column of the table `text` is, if it is one
-/// ([`crate::render::render`]).
+/// The summary of every column of the table `text` is, if the review
+/// page would draw it as one ([`crate::render::render`]), leaving out the
+/// first `header_rows` rows as headings. None if no rows are left.
 #[must_use]
-pub fn table_summary(text: &str) -> Option<Vec<ColumnSummary>> {
+pub fn table_summary(text: &str, header_rows: usize) -> Option<Vec<ColumnSummary>> {
     let table = crate::render::render(text)?;
-    let width = table.rows.first()?.len();
+    let rows = table
+        .rows
+        .get(header_rows..)
+        .filter(|rows| !rows.is_empty())?;
+    let width = rows[0].len();
     Some(
         (0..width)
             .map(|column| {
-                let cells: Vec<String> = table.rows.iter().map(|row| row[column].clone()).collect();
+                let cells: Vec<String> = rows.iter().map(|row| row[column].clone()).collect();
                 column_summary(&cells)
             })
             .collect(),
@@ -141,14 +146,18 @@ mod tests {
 
     #[test]
     fn a_table_is_summarized_column_by_column_and_text_that_is_not_one_is_not() {
-        let columns = table_summary("name,qty\napples,2\npears,3\n").unwrap();
+        let table = "name,qty\napples,2\npears,3\n";
+        let columns = table_summary(table, 0).unwrap();
         assert_eq!(columns.len(), 2);
-        // The first line is a row like any other (the renderer does not
-        // guess at headers), so `qty` keeps the column from being numeric.
+        // The first line is a row like any other (einmo does not guess at
+        // headings), so `qty` keeps the column from being numeric —
         assert_eq!(columns[1].numeric, None);
         assert_eq!(columns[1].values, 3);
-        let columns = table_summary("apples,2\npears,3\n").unwrap();
-        assert!(columns[1].numeric.is_some());
-        assert_eq!(table_summary("just a line of prose\n"), None);
+        // — until the caller says how many rows are headings.
+        let columns = table_summary(table, 1).unwrap();
+        assert_eq!(columns[1].values, 2);
+        assert_eq!(columns[1].numeric.as_ref().unwrap().greatest, "3");
+        assert_eq!(table_summary(table, 3), None);
+        assert_eq!(table_summary("just a line of prose\n", 0), None);
     }
 }

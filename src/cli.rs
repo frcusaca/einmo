@@ -480,6 +480,11 @@ struct StatsArgs {
     /// List every column of every result that is a table.
     #[arg(long)]
     tables: bool,
+    /// How many leading rows of each table are headings, left out of the
+    /// column summaries. einmo does not guess: without this a heading is
+    /// a cell like any other, and its column is not numeric.
+    #[arg(long, default_value_t = 0)]
+    header_rows: usize,
     /// Emit machine-readable JSON.
     #[arg(long)]
     json: bool,
@@ -489,6 +494,9 @@ struct StatsArgs {
 struct StateArgs {
     /// The suite work directory.
     work_dir: PathBuf,
+    /// Check at this stage only: output, checked or verified. Without it,
+    /// every stage that holds anything.
+    stage: Option<String>,
     /// Emit machine-readable JSON, one object per statement.
     #[arg(long)]
     json: bool,
@@ -1396,11 +1404,14 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     let against = held(args.against.as_deref())?;
 
     let dir = config.stage_dir(stage);
-    let present = match crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit()) {
-        Ok((present, _)) => present,
-        Err(_) if !dir.exists() => Vec::new(),
-        Err(error) => return Err(error),
+    // A stage that is not there holds nothing; one that is there and
+    // cannot be walked is an error, not a count of zero.
+    let (present, not_cases) = if dir.symlink_metadata().is_err() {
+        (Vec::new(), Vec::new())
+    } else {
+        crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())?
     };
+    let mut flagged = 0usize;
     let mut cases = 0usize;
     let mut unreadable: Vec<String> = Vec::new();
     let mut statuses: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -1408,16 +1419,21 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     let mut largest: Option<(String, usize)> = None;
     let mut tables: Vec<(String, Vec<crate::stats::ColumnSummary>)> = Vec::new();
     for rel in present {
-        if rel.starts_with(config.flagged_dir_name()) {
+        if crate::stage::is_in_flagged_sink(&rel, config.flagged_dir_name()) {
+            flagged += 1;
             continue;
         }
         cases += 1;
-        let artifact = rel.to_string_lossy();
+        let artifact = rel.to_string_lossy().replace('\\', "/");
         let name = artifact
             .strip_suffix(".einmo")
             .unwrap_or(&artifact)
             .to_string();
-        let Ok(file) = crate::EinmoFile::from_file(&dir.join(&rel)) else {
+        // A file signed as another case is not this case's result.
+        let file = crate::EinmoFile::from_file(&dir.join(&rel))
+            .ok()
+            .filter(|file| file.metadata().test.replace('\\', "/") == name);
+        let Some(file) = file else {
             unreadable.push(name);
             continue;
         };
@@ -1435,7 +1451,7 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
         {
             largest = Some((name.clone(), output.len()));
         }
-        if let Some(columns) = crate::stats::table_summary(output) {
+        if let Some(columns) = crate::stats::table_summary(output, args.header_rows) {
             tables.push((name, columns));
         }
     }
@@ -1464,6 +1480,9 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
             serde_json::json!({
                 "stage": stage.dir_name(),
                 "cases": cases,
+                "flagged_not_counted": flagged,
+                "not_cases": not_cases.iter().map(|rel| rel.to_string_lossy()).collect::<Vec<_>>(),
+                "header_rows": args.header_rows,
                 "unreadable": unreadable,
                 "status": statuses,
                 "output_bytes": bytes,
@@ -1496,21 +1515,39 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     }
     let _ = writeln!(
         report,
-        "  could not read  {} of {cases}{}",
+        "  could not use   {} of {cases}{}",
         unreadable.len(),
         if unreadable.is_empty() {
             String::new()
         } else {
             format!(
-                ": {}",
+                " (unreadable, or signed as another case): {}",
                 unreadable
                     .iter()
-                    .map(|name| visible_text(name).into_owned())
+                    .map(|name| one_line(name))
                     .collect::<Vec<_>>()
                     .join(", ")
             )
         }
     );
+    if flagged > 0 {
+        let _ = writeln!(
+            report,
+            "  flagged         {flagged} more, in the stage's flagged sink, not counted above"
+        );
+    }
+    if !not_cases.is_empty() {
+        let _ = writeln!(
+            report,
+            "  not cases       {} entr(ies) there are not cases and were not counted: {}",
+            not_cases.len(),
+            not_cases
+                .iter()
+                .map(|rel| one_line(&rel.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     let read = cases - unreadable.len();
     if let Some((name, size)) = &largest {
         let _ = writeln!(
@@ -1522,7 +1559,7 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     }
     let _ = writeln!(
         report,
-        "  tables          {} of {read} have a table in OUTPUT{}",
+        "  tables          {} of {read} have an OUTPUT the review page draws as a table{}",
         tables.len(),
         if tables.is_empty() || args.tables {
             ""
@@ -1531,6 +1568,13 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
         }
     );
     if args.tables {
+        if args.header_rows > 0 && !tables.is_empty() {
+            let _ = writeln!(
+                report,
+                "    (the first {} row(s) of each are taken as headings and left out)",
+                args.header_rows
+            );
+        }
         for (name, columns) in &tables {
             let _ = writeln!(
                 report,
@@ -1585,101 +1629,221 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// One line of a report from text einmo did not write: what cannot be
+/// seen is shown ([`visible_text`]), and a line break or tab is shown as
+/// its picture, so the text cannot pass for further lines of the report.
+fn one_line(text: &str) -> String {
+    visible_text(text).replace('\n', "␤").replace('\t', "␉")
+}
+
+/// What `einmo state` found at one stage.
+enum StageRead {
+    /// The stage's directory is there and could not be walked.
+    Unreadable(String),
+    /// What it holds.
+    Held {
+        /// Each case, and its artifact or why that cannot be used.
+        cases: Vec<(String, std::result::Result<crate::EinmoFile, String>)>,
+        /// The cases in the stage's flagged sink, by name.
+        flagged: Vec<String>,
+        /// Entries the stage holds that are not cases.
+        extraneous: Vec<String>,
+    },
+}
+
 /// (`EIMP-22` §S.12, prototype.) `einmo state`: each statement of the
 /// suite, at each stage that holds a case, with the cases it fails for.
-/// Exits 1 if any statement fails at any stage or is about no case at all.
+/// Exits 1 if any statement fails at any stage or is about no case at
+/// all, if a stage cannot be read, or if a stage holds what is not a case.
 fn cmd_state(args: StateArgs) -> Result<ExitCode> {
     use std::fmt::Write as _;
     let config = suite_config(&args.work_dir, ValidationLevel::Output)?;
     config.ensure_readable()?;
+    let only = args.stage.as_deref().map(Stage::parse).transpose()?;
+    if only == Some(Stage::Generated) {
+        return Err(EinmoError::Config(
+            "`generated` is the work file: give output, checked or verified. Nothing was checked"
+                .to_string(),
+        ));
+    }
     let statements = crate::statement::load(config.work_dir())?;
     if statements.is_empty() {
         println!("no statements: this suite has no `statements/*.toml` (see `einmo state --help`)");
         return Ok(ExitCode::SUCCESS);
     }
     // Every case at every stage, read once.
-    type Read = std::result::Result<crate::EinmoFile, String>;
-    let mut held: Vec<(Stage, Vec<(String, Read)>)> = Vec::new();
+    let mut held: Vec<(Stage, StageRead)> = Vec::new();
     for stage in [Stage::Output, Stage::Checked, Stage::Verified] {
-        let dir = config.stage_dir(stage);
-        let Ok((present, _)) =
-            crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())
-        else {
+        if only.is_some_and(|only| only != stage) {
             continue;
-        };
-        let cases: Vec<(String, Read)> = present
-            .into_iter()
-            .filter(|rel| !rel.starts_with(config.flagged_dir_name()))
-            .map(|rel| {
-                let artifact = rel.to_string_lossy();
-                let name = artifact
-                    .strip_suffix(".einmo")
-                    .unwrap_or(&artifact)
-                    .to_string();
-                let file = crate::EinmoFile::from_file(&dir.join(&rel)).map_err(|e| e.to_string());
-                (name, file)
-            })
-            .collect();
-        if !cases.is_empty() {
-            held.push((stage, cases));
         }
+        let dir = config.stage_dir(stage);
+        // `symlink_metadata`: a link that leads nowhere is there.
+        if dir.symlink_metadata().is_err() {
+            continue;
+        }
+        let (present, extraneous) =
+            match crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit()) {
+                Ok(found) => found,
+                Err(error) => {
+                    held.push((stage, StageRead::Unreadable(error.to_string())));
+                    continue;
+                }
+            };
+        let name_of = |rel: &Path| {
+            let artifact = rel.to_string_lossy().replace('\\', "/");
+            artifact
+                .strip_suffix(".einmo")
+                .unwrap_or(&artifact)
+                .to_string()
+        };
+        let (mut cases, mut flagged) = (Vec::new(), Vec::new());
+        for rel in present {
+            if crate::stage::is_in_flagged_sink(&rel, config.flagged_dir_name()) {
+                let inside: PathBuf = rel.components().skip(1).collect();
+                flagged.push(name_of(&inside));
+                continue;
+            }
+            let name = name_of(&rel);
+            let file = crate::EinmoFile::from_file(&dir.join(&rel))
+                .map_err(|e| e.to_string())
+                .and_then(|file| {
+                    // Every signature on a file copied over another case
+                    // is genuine — for the other case.
+                    let signed_as = file.metadata().test.replace('\\', "/");
+                    if signed_as == name {
+                        Ok(file)
+                    } else {
+                        Err(format!(
+                            "this file was signed as the case `{signed_as}`, not as this one"
+                        ))
+                    }
+                });
+            cases.push((name, file));
+        }
+        let extraneous: Vec<String> = extraneous
+            .iter()
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .collect();
+        if cases.is_empty() && flagged.is_empty() && extraneous.is_empty() {
+            continue;
+        }
+        held.push((
+            stage,
+            StageRead::Held {
+                cases,
+                flagged,
+                extraneous,
+            },
+        ));
     }
 
     let mut report = String::new();
     let mut failed = false;
     for statement in &statements {
-        let mut about_any = false;
+        let mut about_counts: Vec<(Stage, usize)> = Vec::new();
         let mut stages = Vec::new();
         if !args.json {
             let _ = writeln!(
                 report,
                 "{}: {} (about {})",
-                visible_text(&statement.name),
-                visible_text(&statement.says),
-                visible_text(&statement.about)
+                one_line(&statement.name),
+                one_line(&statement.says),
+                one_line(&statement.about)
+            );
+            let _ = writeln!(
+                report,
+                "  einmo checks: {}",
+                one_line(&statement.check_in_words())
             );
         }
-        for (stage, cases) in &held {
+        for (stage, read) in &held {
+            let name = stage.dir_name();
+            let (cases, flagged) = match read {
+                StageRead::Unreadable(why) => {
+                    failed = true;
+                    if args.json {
+                        stages.push(serde_json::json!({
+                            "stage": name, "state": "unreadable", "holds": false, "why": why,
+                        }));
+                    } else {
+                        let _ = writeln!(report, "  {name:<9} CANNOT BE READ: {}", one_line(why));
+                    }
+                    continue;
+                }
+                StageRead::Held { cases, flagged, .. } => (cases, flagged),
+            };
             let verdict = statement.verdict(
                 cases
                     .iter()
                     .map(|(name, file)| (name.as_str(), file.as_ref().map_err(String::as_str))),
             );
-            about_any |= verdict.about > 0;
+            let flagged_about = flagged
+                .iter()
+                .filter(|case| statement.is_about(case))
+                .count();
+            about_counts.push((*stage, verdict.about));
             failed |= !verdict.fails.is_empty();
+            let state = if verdict.about == 0 {
+                "no-case"
+            } else if verdict.holds() {
+                "holds"
+            } else {
+                "fails"
+            };
             if args.json {
                 stages.push(serde_json::json!({
-                    "stage": stage.dir_name(),
-                    "about": verdict.about,
+                    "stage": name,
+                    "state": state,
                     "holds": verdict.holds(),
+                    "about": verdict.about,
+                    "of": verdict.of,
+                    "flagged_about_not_looked_at": flagged_about,
                     "fails": verdict.fails.iter().map(|f| serde_json::json!({
                         "case": f.case, "why": f.why,
                     })).collect::<Vec<_>>(),
                 }));
                 continue;
             }
-            let name = stage.dir_name();
-            if verdict.about == 0 {
-                let _ = writeln!(report, "  {name:<9} about no case there");
-            } else if verdict.holds() {
-                let _ = writeln!(report, "  {name:<9} holds over {} case(s)", verdict.about);
+            let aside = if flagged_about == 0 {
+                String::new()
             } else {
-                let _ = writeln!(
-                    report,
-                    "  {name:<9} FAILS for {} of {} case(s)",
-                    verdict.fails.len(),
-                    verdict.about
-                );
-                for fail in &verdict.fails {
+                format!("; {flagged_about} flagged case(s) it is about were not looked at")
+            };
+            let of = verdict.of;
+            match state {
+                "no-case" => {
                     let _ = writeln!(
                         report,
-                        "    {}: {}",
-                        visible_text(&fail.case),
-                        visible_text(&fail.why)
+                        "  {name:<9} about none of the {of} case(s) there{aside}"
                     );
+                }
+                "holds" => {
+                    let _ = writeln!(
+                        report,
+                        "  {name:<9} holds over {} of the {of} case(s) there{aside}",
+                        verdict.about
+                    );
+                }
+                _ => {
+                    let _ = writeln!(
+                        report,
+                        "  {name:<9} FAILS for {} of the {} case(s) it is about ({of} there){aside}",
+                        verdict.fails.len(),
+                        verdict.about
+                    );
+                    for fail in &verdict.fails {
+                        let _ = writeln!(
+                            report,
+                            "    {}: {}",
+                            one_line(&fail.case),
+                            one_line(&fail.why)
+                        );
+                    }
                 }
             }
         }
+        let about_any = about_counts.iter().any(|(_, about)| *about > 0);
         if !about_any {
             failed = true;
             if !args.json {
@@ -1689,6 +1853,19 @@ fn cmd_state(args: StateArgs) -> Result<ExitCode> {
                 );
             }
         }
+        // The same sentence over fewer cases is a weaker sentence.
+        let differ = about_counts.windows(2).any(|pair| pair[0].1 != pair[1].1);
+        if differ && !args.json {
+            let counts: Vec<String> = about_counts
+                .iter()
+                .map(|(stage, about)| format!("{about} at {stage}"))
+                .collect();
+            let _ = writeln!(
+                report,
+                "  note: it is about a different number of cases at each stage: {}",
+                counts.join(", ")
+            );
+        }
         if args.json {
             let _ = writeln!(
                 report,
@@ -1697,9 +1874,35 @@ fn cmd_state(args: StateArgs) -> Result<ExitCode> {
                     "statement": statement.name,
                     "says": statement.says,
                     "about": statement.about,
+                    "einmo_checks": statement.check_in_words(),
                     "about_any_case": about_any,
                     "stages": stages,
                 })
+            );
+        }
+    }
+    // What a stage holds that is not a case: never passed over in silence.
+    for (stage, read) in &held {
+        let StageRead::Held { extraneous, .. } = read else {
+            continue;
+        };
+        if extraneous.is_empty() {
+            continue;
+        }
+        failed = true;
+        if args.json {
+            let _ = writeln!(
+                report,
+                "{}",
+                serde_json::json!({ "stage": stage.dir_name(), "not_cases": extraneous })
+            );
+        } else {
+            let names: Vec<String> = extraneous.iter().map(|name| one_line(name)).collect();
+            let _ = writeln!(
+                report,
+                "{stage} holds {} entr(ies) that are not cases and were not looked at: {}",
+                extraneous.len(),
+                names.join(", ")
             );
         }
     }
