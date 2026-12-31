@@ -655,8 +655,11 @@ impl EinmoReview {
     /// Resume a session previously opened under `session_id`: replays that
     /// session's journal (`EIMP-1` §S.6, "Reopen = replay") and reconstructs
     /// pending decisions by replaying every `decide`/`undecide` event, in
-    /// order, through the ordinary [`EinmoReview::decide`]/
-    /// [`EinmoReview::undecide`] calls — so a resumed decision's drift-check
+    /// order, as [`EinmoReview::decide`]/[`EinmoReview::undecide`] apply
+    /// them — but without writing them to the journal again: reading the
+    /// journal back must not grow it. A decision an `execute` batch
+    /// carried out or skipped is dropped, as it was then. A resumed
+    /// decision's drift-check
     /// basis (`EIMP-1` §S.2/§S.5) is fingerprinted fresh against *current*
     /// disk content, never trusted blindly from before a crash. If nothing
     /// changed since the original `decide()`, the fingerprint matches and
@@ -685,12 +688,21 @@ impl EinmoReview {
                 crate::journal::JournalEvent::Decide { id, decision } => {
                     let id = EinmoId::try_from(id.as_str())?;
                     if let Some(decision) = decision.into_decision() {
-                        review.decide(id, decision);
+                        review.record(id, decision);
                     }
                 }
                 crate::journal::JournalEvent::Undecide { id } => {
                     let id = EinmoId::try_from(id.as_str())?;
-                    review.undecide(&id);
+                    review.forget(&id);
+                }
+                // What a batch touched is no longer pending, as it was
+                // not after the batch ran.
+                crate::journal::JournalEvent::ExecuteBatch { executed, skipped } => {
+                    for id in executed.iter().chain(&skipped) {
+                        if let Ok(id) = EinmoId::try_from(id.as_str()) {
+                            review.forget(&id);
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -891,8 +903,6 @@ impl EinmoReview {
     /// Record (or replace) the reviewer's decision for `id`. Returns the
     /// previous decision, if any (replace-not-stack, `EIMP-1` §S.3).
     pub fn decide(&self, id: EinmoId, decision: Decision) -> Option<Decision> {
-        let basis = decision_basis_path(&self.config, &id, &decision)
-            .and_then(|p| Fingerprint::of(&p).ok());
         self.journal.log_at(
             crate::journal::JournalLevel::Normal,
             crate::journal::JournalEvent::Decide {
@@ -900,6 +910,14 @@ impl EinmoReview {
                 decision: crate::journal::JournalDecision::from(&decision),
             },
         );
+        self.record(id, decision)
+    }
+
+    /// [`decide`](Self::decide) without the journal entry: for a decision
+    /// the journal already holds.
+    fn record(&self, id: EinmoId, decision: Decision) -> Option<Decision> {
+        let basis = decision_basis_path(&self.config, &id, &decision)
+            .and_then(|p| Fingerprint::of(&p).ok());
         self.decisions
             .write()
             .expect("decisions lock poisoned")
@@ -1025,6 +1043,11 @@ impl EinmoReview {
                 id: id.as_str().to_string(),
             },
         );
+        self.forget(id)
+    }
+
+    /// [`undecide`](Self::undecide) without the journal entry.
+    fn forget(&self, id: &EinmoId) -> Option<Decision> {
         self.decisions
             .write()
             .expect("decisions lock poisoned")
@@ -2963,6 +2986,72 @@ mod tests {
             Some(Decision::Promote { to: Stage::Checked }),
             "resume must reconstruct the decision the dropped session left pending"
         );
+    }
+
+    /// Reading the journal back must not write it again. Each resume used
+    /// to log every replayed decision anew, so the journal doubled with
+    /// every command run against a session — a read-only `list` included
+    /// — until one session's journal was hundreds of megabytes and every
+    /// command hung replaying it.
+    #[test]
+    fn resume_does_not_write_the_decisions_it_replays_back_into_the_journal() {
+        let tmp = seeded_suite();
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let (session_id, path) = {
+            let review = EinmoReview::open(tmp.path());
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+            review.decide(id.clone(), Decision::Skip);
+            review.undecide(&id);
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+            (review.session_id().to_string(), review.journal_path())
+        };
+        let decisions = || {
+            crate::journal::Journal::replay(&path)
+                .iter()
+                .filter(|line| {
+                    matches!(
+                        line.event,
+                        crate::journal::JournalEvent::Decide { .. }
+                            | crate::journal::JournalEvent::Undecide { .. }
+                    )
+                })
+                .count()
+        };
+        assert_eq!(decisions(), 4);
+        for _ in 0..5 {
+            let resumed =
+                EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
+            assert_eq!(
+                resumed.decision(&id),
+                Some(Decision::Promote { to: Stage::Checked })
+            );
+        }
+        assert_eq!(decisions(), 4, "a resume wrote decisions into the journal");
+    }
+
+    /// A decision that was executed is not pending when the session is
+    /// resumed: the journal says it was carried out.
+    #[test]
+    fn resume_does_not_bring_back_a_decision_that_was_executed() {
+        let tmp = seeded_suite();
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let session_id = {
+            let review = EinmoReview::open(tmp.path());
+            review.decide(id.clone(), Decision::Promote { to: Stage::Checked });
+            review
+                .execute(
+                    &review.plan(),
+                    &SignerSet {
+                        to_checked: KeySource::from_passphrase(""),
+                        to_verified: None,
+                    },
+                )
+                .unwrap();
+            review.session_id().to_string()
+        };
+        let resumed = EinmoReview::resume(tmp.path(), &session_id, ReviewOpts::default()).unwrap();
+        assert_eq!(resumed.decision(&id), None);
+        assert!(resumed.plan().actions.is_empty());
     }
 
     #[test]
