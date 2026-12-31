@@ -516,7 +516,10 @@ async function showPlan() {
     // result someone already signed is said loudest.
     const found = (plan.effects || []).find(e => e.id === a.id && e.to === a.to);
     let effect = '';
-    if (kind === 'promote' && found) {
+    if ((plan.changed_since_decided || []).includes(a.id)) {
+      // Said in place of the effect: this action will not happen.
+      effect = ' <strong style="color:var(--yellow)">changed since you decided: will be skipped. Look at it again and decide again</strong>';
+    } else if (kind === 'promote' && found) {
       effect = found.effect === 'replaces'
         ? ` <strong style="color:var(--red)">REPLACES what is at ${escHtml(found.to)} now</strong>`
         : found.effect === 'same'

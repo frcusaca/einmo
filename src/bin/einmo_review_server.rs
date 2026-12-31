@@ -611,6 +611,7 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
     )?;
     announce_session(&review);
     let plan = review.plan();
+    let changed = review.changed_since_decided();
     if args.json {
         let actions: Vec<serde_json::Value> = plan.actions.iter().map(action_json).collect();
         let claims: Vec<serde_json::Value> = plan
@@ -625,6 +626,7 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
                 "actions": actions,
                 "claims": claims,
                 "digest": review.plan_digest(&plan),
+                "changed_since_decided": changed.iter().map(EinmoId::as_str).collect::<Vec<_>>(),
             })
         );
     } else {
@@ -633,6 +635,12 @@ fn cmd_plan(args: PlanArgs) -> Result<ExitCode> {
         }
         for action in &plan.actions {
             println!("{}", action_line(action));
+        }
+        for id in &changed {
+            println!(
+                "  {id} has changed since it was decided: execute will skip it. Look at it \
+                 again and decide again"
+            );
         }
         if !plan.actions.is_empty() {
             // What `execute --plan` takes: it names these actions and the
