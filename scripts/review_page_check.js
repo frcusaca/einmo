@@ -58,6 +58,7 @@ const problems = [];
     if (!out.includes('=== OUTPUT ===')) problems.push(`${names[i]}: output pane shows ${JSON.stringify(out.slice(0, 120))}`);
     await t.toggleDiff(); await sleep(150);
     await t.toggleDiff(); await sleep(100);
+    await t.claimCurrent(); await sleep(100);
     await t.decide('promote', 'checked'); await sleep(150);
   }
   await t.showPlan(); await sleep(300);

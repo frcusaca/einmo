@@ -477,7 +477,9 @@ async function claimCurrent() {
   if (currentIdx < 0) return;
   const c = cases[currentIdx];
   try {
-    await api('POST', `/einmo/${sessionId}/cases/${caseSeg(c)}/claim`);
+    // The server reads a JSON body here; with none it answered 400 and
+    // the claim was never made.
+    await api('POST', `/einmo/${sessionId}/cases/${caseSeg(c)}/claim`, {});
     toast(`claimed ${c.id} (5 min)`);
   } catch (e) {
     toast(`error: ${e.message}`);
