@@ -5,8 +5,10 @@
 //! suite's inputs in a directory outside the suite, the evaluator started
 //! in the copy, the result compared with what the suite holds — for one
 //! case, with the result returned instead of printed, and the directory
-//! removed afterwards. Nothing in the suite is written, and nothing the
-//! run produces is signed by anyone or can be promoted.
+//! removed afterwards. Nothing in the suite is written. Inside the copy
+//! the result is written as any generated result is — with the machine
+//! key's stamp, which anyone can make — and it goes with the copy; no
+//! reviewer's key is involved and nothing reaches a stage of the suite.
 
 use crate::cli::{CommandEvaluator, NotASuite, outside_the_suite, section_line_diff};
 use crate::config::TestConfig;
@@ -42,6 +44,12 @@ pub struct OneRun {
     /// Why the held file could not be compared, if it is there and cannot
     /// be read. Nothing below it was looked at.
     pub unreadable: Option<String>,
+    /// Whether the input run differs from the suite's own input for the
+    /// case, byte for byte, as that is on disk now.
+    pub edited: bool,
+    /// The run's directory and why it could not be removed, if it could
+    /// not: it holds a copy of the suite's inputs.
+    pub left_behind: Option<String>,
 }
 
 /// One section that differs.
@@ -53,12 +61,82 @@ pub struct SectionDiff {
     pub diff: String,
 }
 
-/// Run `id` on `input` with `command`, in a fresh directory outside the
+/// The directory this process's what-if runs are made under: private to
+/// the user, named for the process, in the system's temporary directory.
+fn scratch_root() -> PathBuf {
+    std::env::temp_dir().join(format!("{SCRATCH_PREFIX}{}", std::process::id()))
+}
+
+const SCRATCH_PREFIX: &str = "einmo-what-if-pane-";
+
+/// A new directory only its owner can enter. Fails if anything is already
+/// there: a name someone else made first is never used.
+fn private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Remove what earlier servers left in the temporary directory when they
+/// were stopped mid-run: the scratch directories of processes that no
+/// longer exist. Best effort, and only where the system lists processes
+/// under `/proc`.
+pub(crate) fn sweep_stale() {
+    if !std::path::Path::new("/proc/self").exists() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(SCRATCH_PREFIX))
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let real_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if real_dir
+            && pid != std::process::id()
+            && !std::path::Path::new("/proc").join(pid.to_string()).exists()
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// The bytes of the suite's own input for `id`, as they are on disk now.
+///
+/// # Errors
+///
+/// Returns [`EinmoError::Config`] if `id` is not one of the suite's
+/// inputs, and [`EinmoError::Io`] if it cannot be read.
+pub(crate) fn suite_input(config: &TestConfig, id: &EinmoId) -> Result<Vec<u8>> {
+    config.ensure_readable()?;
+    let rel = PathBuf::from(id.as_str());
+    let inputs = crate::stage::walk_input_tree(&config.input_path(), config.walk_depth_limit())?;
+    if !inputs.contains(&rel) {
+        return Err(EinmoError::Config(format!(
+            "`{id}` is not one of the suite's inputs. Nothing was run"
+        )));
+    }
+    let path = config.input_path().join(&rel);
+    std::fs::read(&path).map_err(|source| EinmoError::Io { path, source })
+}
+
+/// Run `id` with `command` — on `input`, or on the suite's own input for
+/// it when `input` is `None` — in a fresh private directory outside the
 /// suite, and compare the result with what the suite holds. The directory
 /// is removed afterwards.
 ///
-/// The evaluator is killed at the suite's per-case time limit, or at
-/// `limit_when_unset` if the suite sets none: a pane must not wait forever.
+/// The evaluator is killed at the suite's per-case time limit or at
+/// `limit`, whichever is sooner: a pane must not wait forever, whatever a
+/// suite's settings say.
+///
+/// A case that depends on another (`a++b`) has the whole copy run, since
+/// that is what makes its comparison with the other: slower, and each
+/// case of the copy gets the time limit.
 ///
 /// # Errors
 ///
@@ -70,32 +148,33 @@ pub(crate) fn run_one(
     config: &TestConfig,
     command: &str,
     id: &EinmoId,
-    input: &[u8],
-    limit_when_unset: Duration,
+    input: Option<&[u8]>,
+    limit: Duration,
 ) -> Result<OneRun> {
     use sha2::{Digest, Sha256};
-    config.ensure_readable()?;
+    let own = suite_input(config, id)?;
+    let edited = input.is_some_and(|input| input != own);
+    let input = input.unwrap_or(&own);
     let rel = PathBuf::from(id.as_str());
     let inputs = crate::stage::walk_input_tree(&config.input_path(), config.walk_depth_limit())?;
-    if !inputs.contains(&rel) {
-        return Err(EinmoError::Config(format!(
-            "`{id}` is not one of the suite's inputs. Nothing was run"
-        )));
-    }
     let moment = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let out = std::env::temp_dir().join(format!(
-        "einmo-what-if-pane-{}-{moment}",
-        std::process::id()
-    ));
-    let out = outside_the_suite(config, &out)?;
+    let root = scratch_root();
+    let out = outside_the_suite(config, &root.join(moment.to_string()))?;
 
     let io = |path: &std::path::Path| {
         let path = path.to_path_buf();
         move |source| EinmoError::Io { path, source }
     };
-    std::fs::create_dir_all(&out).map_err(io(&out))?;
+    // The root is made once, by this process; a root that is there and is
+    // not a directory of ours to enter fails the run below.
+    match private_dir(&root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(io(&root)(e)),
+    }
+    private_dir(&out).map_err(io(&out))?;
     let artifact = PathBuf::from(format!("{}.einmo", id.as_str()));
     let produced = (|| {
         let _not_a_suite = NotASuite(&out);
@@ -116,13 +195,27 @@ pub(crate) fn run_one(
         let quoted = out.join("input").to_string_lossy().replace('\'', "'\\''");
         let evaluator = CommandEvaluator {
             command: format!("cd '{quoted}' || exit 125\n{command}"),
-            limit: Some(config.duration_limit().unwrap_or(limit_when_unset)),
+            limit: Some(config.duration_limit().map_or(limit, |own| own.min(limit))),
         };
-        EinmoTestRunner::new(scratch).evaluate(&rel, &evaluator)?;
+        let runner = EinmoTestRunner::new(scratch);
+        // A case that depends on another is compared with it when it is
+        // generated, and only a run of the whole copy makes that
+        // comparison: one case alone would come back without it and
+        // "differ" from what the suite holds though nothing changed.
+        let depends = crate::einmo_suite::reference_of(&rel, config.dependent_separator())
+            .is_some_and(|reference| inputs.contains(&reference));
+        if depends {
+            runner.evaluate_all(&evaluator)?;
+        } else {
+            runner.evaluate(&rel, &evaluator)?;
+        }
         crate::EinmoFile::from_file(&out.join("generated").join(&artifact))
     })();
-    // The copy and the result go: the pane holds what it needs.
-    let _ = std::fs::remove_dir_all(&out);
+    // The copy and the result go: the pane holds what it needs. If they
+    // cannot be removed, the answer says where they are.
+    let left_behind = std::fs::remove_dir_all(&out)
+        .err()
+        .map(|error| format!("{}: {error}", out.display()));
     let now = produced?;
 
     let mut run = OneRun {
@@ -141,6 +234,8 @@ pub(crate) fn run_one(
         same: false,
         differing: Vec::new(),
         unreadable: None,
+        edited,
+        left_behind,
     };
     // The furthest stage that holds the case. A file that is there and
     // cannot be read is said to be so, never passed over for one below.

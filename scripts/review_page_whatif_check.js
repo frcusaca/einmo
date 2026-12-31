@@ -13,7 +13,8 @@
 //   node scripts/review_page_whatif_check.js '<the address the server printed>' [screenshot.png]
 //
 // The suite should have at least one case at output/, made with
-// `--command cat`, whose input has no line "what-if-edit".
+// `--command cat`, whose input has no line "what-if-edit"; a case named
+// crlf.txt with \r\n line endings is checked too if there is one.
 const { chromium } = require('playwright-core');
 
 (async () => {
@@ -79,6 +80,16 @@ const { chromium } = require('playwright-core');
   const decisionsAfter = await page.$$eval('#case-list .case-item', els => els.map(e => e.textContent).join('|'));
   check(decisionsAfter === decisionsBefore, 'typing in the what-if pane changed the worklist');
 
+  // A result that arrives after the pane was closed and opened again is
+  // not shown in the new pane.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('w');
+  await page.waitForTimeout(600);
+  check(await open(), 'the pane does not open again');
+  check((await text('#whatif-result')) === '', 'a reopened pane shows an earlier result');
+  check(!(await page.isDisabled('#do-whatif-run')), 'run is disabled in a reopened pane');
+  await page.fill('#whatif-input', original + 'x\n');
+
   // Reset, then close with Escape: the review is as it was.
   await page.click('#do-whatif-reset');
   check((await page.inputValue('#whatif-input')) === original, 'reset does not restore the suite\'s input');
@@ -86,6 +97,23 @@ const { chromium } = require('playwright-core');
   await page.waitForTimeout(200);
   check(!(await open()), 'Escape does not close the what-if pane');
   check((await text('#case-list')) === before, 'the worklist changed across a what-if');
+
+  // An input with carriage returns, which a text box does not keep: run
+  // untouched, it is the suite's own bytes and the same as the suite's
+  // result. (Only if the suite has a case named crlf.txt.)
+  const names = await page.$$eval('#case-list .case-item .id', els => els.map(e => e.textContent));
+  if (names.includes('crlf.txt')) {
+    await page.click(`#case-list .case-item >> nth=${names.indexOf('crlf.txt')}`);
+    await page.waitForTimeout(1500);
+    await page.keyboard.press('w');
+    await page.waitForTimeout(600);
+    check((await text('#whatif-command')).includes('carriage returns'), 'the pane does not say the input has carriage returns');
+    await page.click('#do-whatif-run');
+    await page.waitForFunction(() => document.querySelector('#whatif-result .verdict'), null, { timeout: 20000 });
+    check((await text('#whatif-result .verdict')).includes('the same as output'), `an untouched CRLF input is not the same: ${await text('#whatif-result .verdict')}`);
+    check((await text('#whatif-state')).includes('unedited'), 'an untouched CRLF input is called edited');
+    await page.keyboard.press('Escape');
+  }
 
   await browser.close();
   if (problems.length) { console.log('PROBLEMS:\n- ' + problems.join('\n- ')); process.exit(1); }

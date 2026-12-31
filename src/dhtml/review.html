@@ -184,8 +184,12 @@ let diffMode = false;
 // What the server will run for a what-if, if it runs any: { command,
 // limit_seconds }. The command is the server's; the page cannot name one.
 let whatIf = null;
-// The chosen case's input exactly as the suite holds it: { id, text }.
-let rawInput = null;
+// The open what-if pane, if one is open: the case it was opened on (by
+// id, never by place in the list), the suite's input as the server gave
+// it, what the text box held just after it was filled, and a number no
+// earlier pane shares, so a result that arrives late is known to be late.
+let whatIfPane = null;
+let whatIfGeneration = 0;
 
 // The token a TCP server asks for. It arrives in the address's fragment
 // (`#token=…`), which the browser does not send to the server; it is taken
@@ -293,7 +297,7 @@ async function refreshCases() {
   // also what redrew a large table after every keypress.)
   if (before !== null && shown(cases[currentIdx]) === before) return;
   const planOpen = document.getElementById('plan-overlay').classList.contains('visible');
-  if (planOpen) { panesStale = true; return; }
+  if (planOpen || whatIfOpen()) { panesStale = true; return; }
   selectCase(currentIdx);
 }
 
@@ -369,7 +373,6 @@ async function selectCase(idx) {
 
   const inputPane = document.getElementById('pane-input');
   inputPane.textContent = '(the input appears here once the case has a result)';
-  rawInput = null;
   // Still the chosen case? (By id: the list is fetched anew on every
   // session event.)
   const stillHere = () => currentIdx === idx && cases[idx] && cases[idx].id === c.id;
@@ -397,7 +400,6 @@ async function selectCase(idx) {
       // stage panes, so what differs between stages is what is read.
       const found = body.sections.find(s => s[0] === 'INPUT');
       if (found) input = visible(found[1]);
-      if (found && stage === 'output' && stillHere()) rawInput = { id: c.id, text: found[1] };
       text = provenanceText(body.provenance, stage) + body.sections.filter(s => s[0] !== 'INPUT')
         .map(s => `=== ${s[0]} ===\n${visible(s[1])}`).join('\n\n');
     } catch (e) {
@@ -604,43 +606,64 @@ function whatIfOpen() {
   return document.getElementById('whatif-overlay').classList.contains('visible');
 }
 
-function openWhatIf() {
-  if (!whatIf) return;
+async function openWhatIf() {
+  if (!whatIf || whatIfOpen()) return;
   const c = cases[currentIdx];
   if (!c) { toast('choose a case first'); return; }
-  if (!rawInput || rawInput.id !== c.id) {
-    toast('this case has no result at output yet, so its input is not shown here; a what-if starts from the input');
-    return;
-  }
+  const generation = ++whatIfGeneration;
+  let own;
+  try {
+    own = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/what-if`);
+  } catch (e) { toast(`no what-if for this case: ${e.message}`); return; }
+  // Another pane was opened, or another case chosen, while that loaded.
+  if (generation !== whatIfGeneration || !cases[currentIdx] || cases[currentIdx].id !== c.id) return;
+  const box = document.getElementById('whatif-input');
+  const text = own.input === null ? '' : own.input;
+  box.value = text;
+  box.disabled = own.input === null;
+  // What the box holds now, which is not always what it was given: a
+  // text box keeps no carriage returns.
+  whatIfPane = { id: c.id, seg: caseSeg(c), generation, text, shown: box.value };
   document.getElementById('whatif-case').textContent = visible(c.id);
-  document.getElementById('whatif-command').textContent =
-    `the server will run: ${visible(whatIf.command)}\n(given when the server was started; at most ${whatIf.limit_seconds} s unless the suite sets its own limit)`;
-  document.getElementById('whatif-input').value = rawInput.text;
+  let note = `the server will run: ${visible(whatIf.command)}\n(given when the server was started; stopped after ${whatIf.limit_seconds} s, or sooner if the suite's own limit is shorter)\nthe suite's input for this case: ${own.bytes} byte(s), sha256 ${own.sha256}`;
+  if (own.input === null) note += '\nThis input is not text, so it cannot be edited here; it can be run as it is.';
+  else if (box.value !== text) note += '\nThis input has carriage returns, which a text box does not keep. Unedited, it is run exactly as the suite holds it; once edited here, it is sent with plain line breaks.';
+  document.getElementById('whatif-command').textContent = note;
   document.getElementById('whatif-result').innerHTML = '';
   document.getElementById('whatif-state').textContent = '';
+  document.getElementById('do-whatif-run').disabled = false;
   document.getElementById('whatif-overlay').classList.add('visible');
-  document.getElementById('whatif-input').focus();
+  if (!box.disabled) box.focus();
 }
 
 function closeWhatIf() {
   document.getElementById('whatif-overlay').classList.remove('visible');
   document.getElementById('whatif-result').innerHTML = '';
+  whatIfPane = null;
+  whatIfGeneration++;
+  if (panesStale) { panesStale = false; if (currentIdx >= 0) selectCase(currentIdx); }
 }
 
 async function runWhatIf() {
-  const c = cases[currentIdx];
-  if (!c || !rawInput || rawInput.id !== c.id) return;
+  const pane = whatIfPane;
+  if (!pane) return;
   const state = document.getElementById('whatif-state');
   const button = document.getElementById('do-whatif-run');
   const result = document.getElementById('whatif-result');
-  const input = document.getElementById('whatif-input').value;
+  const box = document.getElementById('whatif-input').value;
+  // Untouched: ask for the suite's own bytes, rather than send back what
+  // the box made of them.
+  const body = box === pane.shown ? {} : { input: box };
+  // Still this pane, and not one opened since?
+  const current = () => whatIfPane === pane && whatIfOpen();
   button.disabled = true;
   state.textContent = 'running…';
   result.innerHTML = '';
   let run;
   try {
-    run = await api('POST', `/einmo/${sessionId}/cases/${caseSeg(c)}/what-if`, { input });
+    run = await api('POST', `/einmo/${sessionId}/cases/${pane.seg}/what-if`, body);
   } catch (e) {
+    if (!current()) return;
     state.textContent = '';
     button.disabled = false;
     const failed = document.createElement('pre');
@@ -648,10 +671,10 @@ async function runWhatIf() {
     result.appendChild(failed);
     return;
   }
+  // Closed, or closed and opened again, while it ran: the result is dropped.
+  if (!current()) return;
   button.disabled = false;
-  // Closed, or another case chosen, while it ran: the result is dropped.
-  if (!whatIfOpen() || !cases[currentIdx] || cases[currentIdx].id !== run.case) return;
-  state.textContent = input === rawInput.text ? 'ran on the suite\'s input, unedited' : 'ran on the edited input';
+  state.textContent = run.edited ? 'ran on an edited input' : 'ran on the suite\'s own input, unedited';
   const add = (tag, cls, text) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -669,8 +692,9 @@ async function runWhatIf() {
   } else {
     verdict = `differs from ${run.against} in: ${run.differing.map(d => visible(d.section)).join(', ')}`;
   }
-  add('div', 'verdict', `what-if result (status ${visible(run.status)}) — ${verdict}`);
+  add('div', 'verdict', `what-if result for ${visible(run.case)} (status ${visible(run.status)}) — ${verdict}`);
   add('div', 'rendered-caption', `input sha256 ${run.input_sha256}`);
+  if (run.left_behind) add('pre', '', `THE RUN'S COPY COULD NOT BE REMOVED and is still there, with a copy of the suite's inputs: ${visible(run.left_behind)}`);
   for (const d of run.differing) {
     add('pre', '', `--- ${run.against} ${visible(d.section)}\n+++ what-if ${visible(d.section)}\n${visible(d.diff)}`);
   }
@@ -835,7 +859,7 @@ function wireButtons() {
   document.getElementById('do-whatif').addEventListener('click', () => openWhatIf());
   document.getElementById('do-whatif-run').addEventListener('click', () => runWhatIf());
   document.getElementById('do-whatif-reset').addEventListener('click', () => {
-    if (rawInput) document.getElementById('whatif-input').value = rawInput.text;
+    if (whatIfPane) document.getElementById('whatif-input').value = whatIfPane.text;
   });
   document.getElementById('do-whatif-close').addEventListener('click', () => closeWhatIf());
   document.getElementById('do-plan').addEventListener('click', () => showPlan());

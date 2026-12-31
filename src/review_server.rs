@@ -175,11 +175,12 @@ pub struct AppState {
     /// gave one (`EIMP-22` §S.13, prototype). Never set from a request.
     what_if_command: Option<String>,
     /// Held while a what-if run is under way: one at a time.
-    what_if_running: tokio::sync::Mutex<()>,
+    what_if_running: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// How long a what-if run from the page may take when the suite sets no
-/// per-case limit of its own.
+/// The longest a what-if run from the page may take. A suite's own
+/// per-case limit applies where it is shorter, never where it is longer:
+/// a client chooses the suite.
 const WHAT_IF_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl AppState {
@@ -188,6 +189,7 @@ impl AppState {
     /// It is the only command the server will ever run.
     #[must_use]
     pub fn with_what_if_command(command: impl Into<String>) -> Self {
+        crate::what_if::sweep_stale();
         AppState {
             what_if_command: Some(command.into()),
             ..AppState::default()
@@ -1181,8 +1183,8 @@ async fn retract_case(
 pub struct WhatIfAvailable {
     /// The command a run executes, exactly; none if the server runs none.
     pub command: Option<String>,
-    /// The longest a run may take, in seconds, when the suite sets no
-    /// per-case limit.
+    /// The longest a run may take, in seconds. A suite's own per-case
+    /// limit applies where it is shorter.
     pub limit_seconds: u64,
 }
 
@@ -1201,8 +1203,45 @@ pub struct WhatIfResponse {
 /// `POST /einmo/{session}/cases/{id}/what-if` request body.
 #[derive(Debug, Deserialize)]
 pub struct WhatIfRequest {
-    /// The input to run the case on, in place of the suite's.
-    pub input: String,
+    /// The input to run the case on, in place of the suite's. Absent or
+    /// null: the suite's own input, byte for byte as it is on disk — the
+    /// way to run a case unedited, whatever a text box did to its line
+    /// endings.
+    #[serde(default)]
+    pub input: Option<String>,
+}
+
+/// `GET /einmo/{session}/cases/{id}/what-if` response: the suite's own
+/// input for the case, as it is on disk now.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WhatIfInput {
+    /// The input as text; none if it is not UTF-8 (it can still be run,
+    /// unedited).
+    pub input: Option<String>,
+    /// How many bytes it is.
+    pub bytes: usize,
+    /// SHA-256 of those bytes, in hex.
+    pub sha256: String,
+}
+
+async fn what_if_input(
+    State(state): State<Arc<AppState>>,
+    Path((session, id)): Path<(SessionId, EinmoId)>,
+) -> Result<Json<WhatIfInput>, ApiError> {
+    use sha2::{Digest as _, Sha256};
+    let review = state.get(session)?;
+    if state.what_if_command.is_none() {
+        return Err(ApiError::WhatIfOff);
+    }
+    let bytes = crate::what_if::suite_input(review.config(), &id)?;
+    Ok(Json(WhatIfInput {
+        sha256: Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        bytes: bytes.len(),
+        input: String::from_utf8(bytes).ok(),
+    }))
 }
 
 async fn what_if_available(
@@ -1229,15 +1268,18 @@ async fn what_if_case(
     let Some(command) = state.what_if_command.clone() else {
         return Err(ApiError::WhatIfOff);
     };
-    let Ok(_running) = state.what_if_running.try_lock() else {
+    // Held by the run itself, not by this request: a client that goes
+    // away does not free the place while its evaluator still runs.
+    let Ok(running) = state.what_if_running.clone().try_lock_owned() else {
         return Err(ApiError::WhatIfBusy);
     };
     let run = tokio::task::spawn_blocking(move || {
+        let _running = running;
         crate::what_if::run_one(
             review.config(),
             &command,
             &id,
-            req.input.as_bytes(),
+            req.input.as_deref().map(str::as_bytes),
             WHAT_IF_LIMIT,
         )
     })
@@ -1270,7 +1312,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/einmo/{session}/cases/{id}/claim", post(claim_case))
         .route("/einmo/{session}/what-if", get(what_if_available))
-        .route("/einmo/{session}/cases/{id}/what-if", post(what_if_case))
+        .route(
+            "/einmo/{session}/cases/{id}/what-if",
+            get(what_if_input).post(what_if_case),
+        )
         .route("/einmo/{session}/plan", get(get_plan))
         .route("/einmo/{session}/execute", post(post_execute))
         .route("/einmo/{session}/events", get(session_events))
@@ -1909,6 +1954,8 @@ mod tests {
             .expect("OUTPUT differs");
         assert!(output.diff.contains("-{1+1;}") && output.diff.contains("+{2+2;}"));
         assert_eq!(run.unreadable, None);
+        assert!(run.edited);
+        assert_eq!(run.left_behind, None);
         assert_eq!(tree(tmp.path()), before, "a what-if run changed the suite");
 
         // A case the suite does not have: refused, nothing run.
@@ -1924,9 +1971,113 @@ mod tests {
         assert!(run.unreadable.is_some() && !run.same, "{run:?}");
 
         // One at a time.
-        let _running = state.what_if_running.try_lock().unwrap();
+        let _running = state.what_if_running.clone().try_lock_owned().unwrap();
         let resp = what_if(&app, &session, "a.foo", "{2+2;}\n").await;
         assert_eq!(resp.status(), StatusCode::CONFLICT);
+    }
+
+    /// (`EIMP-22` §S.13, prototype.) "Unedited" is the suite's own bytes,
+    /// decided by the server: a text box turns `\r\n` into `\n`, and a
+    /// page that sent what its box held reported an untouched case as
+    /// edited and differing. A case that depends on another has that one
+    /// run first, so its comparison is made as generation makes it.
+    #[tokio::test]
+    async fn an_unedited_what_if_runs_the_suites_own_bytes() {
+        let ctx = test_context();
+        write_input(ctx.path(), "crlf.foo", "one\r\ntwo\r\n");
+        write_input(ctx.path(), "base.foo", "left\n");
+        write_input(ctx.path(), "base++more.foo", "left\nright\n");
+        let config =
+            crate::config::TestConfig::new(ctx.path(), crate::einmo_suite::ValidationLevel::Output);
+        let cat = crate::cli::CommandEvaluator {
+            command: "cat".to_string(),
+            limit: None,
+        };
+        crate::einmo_suite::EinmoTestRunner::new(config.clone())
+            .evaluate_all(&cat)
+            .unwrap();
+        crate::suite::EinmoSuite::scan(crate::storage::EinmoDirectory::new(config), None)
+            .unwrap()
+            .promote(
+                Stage::Generated,
+                Stage::Output,
+                &crate::config::KeySource::from_passphrase(""),
+                None,
+                None,
+            )
+            .unwrap();
+        let app = router(Arc::new(AppState::with_what_if_command("cat")));
+        let session = open_session(&app, ctx.path()).await;
+        let post = |case: &'static str, body: &'static str| {
+            let req = Request::post(format!("/einmo/{session}/cases/{case}/what-if"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            app.clone().oneshot(req)
+        };
+
+        // What the page is given to show: the input as it is on disk.
+        let req = Request::get(format!("/einmo/{session}/cases/crlf.foo/what-if"))
+            .body(Body::empty())
+            .unwrap();
+        let shown: WhatIfInput = body_json(app.clone().oneshot(req).await.unwrap()).await;
+        assert_eq!(shown.input.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(shown.bytes, 10);
+
+        // No input: the suite's own bytes, carriage returns and all.
+        let run: crate::what_if::OneRun = body_json(post("crlf.foo", "{}").await.unwrap()).await;
+        assert!(run.same && !run.edited, "{run:?}");
+        // What a text box would have sent is an edit, and is called one.
+        let run: crate::what_if::OneRun =
+            body_json(post("crlf.foo", r#"{"input":"one\ntwo\n"}"#).await.unwrap()).await;
+        assert!(!run.same && run.edited, "{run:?}");
+        // The same bytes sent as text are not an edit.
+        let run: crate::what_if::OneRun = body_json(
+            post("crlf.foo", r#"{"input":"one\r\ntwo\r\n"}"#)
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(run.same && !run.edited, "{run:?}");
+
+        // A dependent case, unedited, is the same as held — its
+        // comparison with the case it depends on included.
+        let run: crate::what_if::OneRun =
+            body_json(post("base++more.foo", "{}").await.unwrap()).await;
+        assert!(run.same, "{run:?}");
+    }
+
+    /// (`EIMP-22` §S.13, prototype.) The server's limit is a cap: a suite
+    /// may shorten it and cannot lengthen it, since a client chooses the
+    /// suite. Here the suite allows an hour and the run is stopped in one
+    /// second.
+    #[test]
+    fn a_suite_cannot_lengthen_the_what_if_time_limit() {
+        let ctx = seeded_suite();
+        std::fs::write(
+            ctx.path().join("einmo.toml"),
+            "[suite]\nduration_limit = 3600\n",
+        )
+        .unwrap();
+        let review = EinmoReview::open(ctx.path());
+        let config = review.config();
+        assert_eq!(
+            config.duration_limit(),
+            Some(std::time::Duration::from_secs(3600))
+        );
+        let id = EinmoId::from_input_rel(std::path::Path::new("a.foo")).unwrap();
+        let started = std::time::Instant::now();
+        let run = crate::what_if::run_one(
+            config,
+            "sleep 20",
+            &id,
+            None,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert_ne!(run.status, "normal", "{run:?}");
+        assert_eq!(run.left_behind, None);
     }
 
     /// A row of the worklist carries a mark of the case's content, so a

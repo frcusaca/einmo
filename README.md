@@ -1576,8 +1576,9 @@ case on an edited copy of its input:
 einmo-review-server serve --what-if-command '<evaluator>' /path/to/suite
 ```
 
-`w` (or the **what if** button) opens a pane on the chosen case's input.
-**run** sends the edited text; the server copies the suite's inputs to a
+`w` (or the **what if** button) opens a pane on the chosen case's input
+as it is on disk. **run** sends the edited text (untouched, it sends none
+and the server runs the suite's own bytes); the server copies the suite's inputs to a
 directory outside the suite, puts the edited text in place of that one
 input, starts the evaluator in the copy, and answers with the result, how
 it differs from what the suite holds at its furthest stage, and the result
@@ -1587,11 +1588,13 @@ drawn as a table where it is one. The copy is then removed.
   one `einmo generate --command` takes — and nothing a request says can
   change it or add one. Without `--what-if-command` the server runs
   nothing and the button is not shown.
-- **Nothing is signed, saved or decided.** A run records no decision,
-  sends no event, and writes nothing in the suite. The pane says so, and
+- **Nothing is saved or decided, and no reviewer's key is used.** A run
+  records no decision, sends no event, and writes nothing in the suite.
+  (Inside the private copy the result is written as any generated result
+  is, with the machine key's stamp; it goes with the copy.) The pane says so, and
   closing it discards what it showed.
-- **One run at a time**, killed at the suite's per-case time limit, or
-  after 60 seconds if the suite sets none.
+- **One run at a time**, held by the run itself, and stopped after 60
+  seconds, or at the suite's per-case limit where that is shorter.
 - **Who can ask.** Whoever can reach the server — the socket's owner, or a
   holder of the TCP token — can have the command run on any input they
   type. Give only a command you would run on input someone else wrote.
@@ -2704,6 +2707,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31 (prototype branch, pane, after review)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: The what-if pane section corrected after its independent
+review: the input comes from disk, the time limit is a cap, what "nothing
+is signed" means inside the copy.
 
 **Date**: 2026-12-30 (prototype branch, pane)
 **Updated By**: Claude Code (Fable 5.2)

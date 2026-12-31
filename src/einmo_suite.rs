@@ -2537,7 +2537,7 @@ fn deterministic_unified_diff(reference: &str, dependent: &str) -> String {
 
 /// The reference input path of a dependent (`base++a++b` → `base++a`), same
 /// directory. `None` if `rel` is not a dependent.
-fn reference_of(rel: &Path, sep: &str) -> Option<PathBuf> {
+pub(crate) fn reference_of(rel: &Path, sep: &str) -> Option<PathBuf> {
     let name = rel.file_name()?.to_string_lossy();
     let last = name.rfind(sep)?;
     let parent = rel.parent();
