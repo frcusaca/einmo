@@ -1626,6 +1626,13 @@ left off. `einmo-review-server serve` prints its journal's name when it
 starts (`journal <id>`); start it again with `serve --session <id>` to
 continue. Resuming reads the journal and adds nothing to it.
 
+A resumed decision is still a decision about the bytes it was made on: the
+journal records their SHA-256 with each decision. If a result changes
+between `decide` and `execute` — every one-shot command resumes the session
+— the plan says so ("has changed since it was decided"), and `execute`
+skips it. A journal written by an earlier version holds no hash; its
+decisions are tied to what is on disk when the session is resumed.
+
 ### Standalone server (for scripting or multi-client setups)
 
 A long-lived server can be started separately and attached to by multiple
@@ -2692,6 +2699,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Session persistence and crash recovery": a resumed decision
+is held to the bytes it was made on (the journal records their hash), and
+the plan names a decision whose artifact has changed since.
 
 **Date**: 2026-12-31
 **Updated By**: Claude Code (Fable 5.2)
