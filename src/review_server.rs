@@ -15,7 +15,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, RwLock};
 
 use axum::Router;
-use axum::extract::{Json, Path, State};
+use axum::extract::{Json, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -169,13 +169,70 @@ impl AppState {
             self.next_id
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         );
-        let review = Arc::new(EinmoReview::open(suite));
+        self.register(id, EinmoReview::open(suite));
+        id
+    }
+
+    /// As [`create_session`](Self::create_session), but continuing the
+    /// journal named `journal`: the decisions it holds that were never
+    /// carried out are pending again. This is how a served review is
+    /// picked up after the server died.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the journal names a case that is not one.
+    pub fn create_session_resuming(
+        &self,
+        suite: impl Into<std::path::PathBuf>,
+        journal: &str,
+    ) -> crate::error::Result<SessionId> {
+        let review = EinmoReview::resume(suite, journal, crate::review::ReviewOpts::default())?;
+        let id = SessionId(
+            self.next_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        );
+        self.register(id, review);
+        Ok(id)
+    }
+
+    fn register(&self, id: SessionId, review: EinmoReview) {
         let (events, _rx) = tokio::sync::broadcast::channel(EVENT_CHANNEL_CAPACITY);
         self.sessions
             .write()
             .expect("sessions lock poisoned")
-            .insert(id, SessionEntry { review, events });
-        id
+            .insert(
+                id,
+                SessionEntry {
+                    review: Arc::new(review),
+                    events,
+                },
+            );
+    }
+
+    /// The name of the journal `id`'s decisions are written to — what
+    /// [`create_session_resuming`](Self::create_session_resuming) takes.
+    #[must_use]
+    pub fn journal_of(&self, id: SessionId) -> Option<String> {
+        self.sessions
+            .read()
+            .expect("sessions lock poisoned")
+            .get(&id)
+            .map(|entry| entry.review.session_id().to_string())
+    }
+
+    /// End every open event stream. A server that is shutting down waits
+    /// for its connections to finish, and an event stream never does: with
+    /// one browser tab open, the server never exited.
+    pub fn close_event_streams(&self) {
+        for entry in self
+            .sessions
+            .write()
+            .expect("sessions lock poisoned")
+            .values_mut()
+        {
+            // Dropping the sender ends every stream subscribed to it.
+            entry.events = tokio::sync::broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
+        }
     }
 
     fn get(&self, id: SessionId) -> Result<Arc<EinmoReview>, ApiError> {
@@ -309,15 +366,25 @@ fn decision_tag(d: &Decision) -> String {
     }
 }
 
+/// `GET /einmo/<session>/cases` query.
+#[derive(Debug, Default, Deserialize)]
+pub struct ListQuery {
+    /// `true`: only the cases that differ.
+    #[serde(default)]
+    pub differing: bool,
+}
+
 async fn list_cases(
     State(state): State<Arc<AppState>>,
     Path(session): Path<SessionId>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<CaseSummary>>, ApiError> {
     let review = state.get(session)?;
     let items = review.items().map_err(ApiError::from)?;
     Ok(Json(
         items
             .into_iter()
+            .filter(|item| !query.differing || item.differing)
             .map(|item| marked(&review, item))
             .collect(),
     ))
@@ -1339,8 +1406,9 @@ async fn guard_execute_passphrase(
             "error": "execute with a verified passphrase is refused over TCP by default \
                       (EIMP-1 §S.7: the passphrase travels plaintext in the request body, \
                       materially riskier over TCP than over a unix-domain socket) -- \
-                      re-run the server with the insecure opt-in flag if you understand \
-                      and accept that risk on this network path"
+                      use the server's unix socket (the terminal client does), or re-run \
+                      the server with --allow-insecure-tcp-verified-passphrase if you \
+                      understand and accept that risk on this network path"
         });
         return (StatusCode::FORBIDDEN, Json(body)).into_response();
     }
@@ -3275,6 +3343,100 @@ mod tests {
     /// the decide caused, over the real streaming `Sse` body (not a
     /// buffered response) — proves the broadcast wiring end to end, not just
     /// that the endpoint returns 200.
+    /// The page asks for `?differing=true` when opened that way; the
+    /// server took no query and sent every case.
+    #[tokio::test]
+    async fn the_case_list_can_be_only_what_differs() {
+        let ctx = test_context();
+        write_input(ctx.path(), "a.foo", "{1+1;}");
+        write_input(ctx.path(), "b.foo", "{2+2;}");
+        generate_and_accept(ctx.path());
+        promote_output_to_checked(ctx.path());
+        // `b.foo` changes at output; `a.foo` is the same at both.
+        write_input(ctx.path(), "b.foo", "{3+3;}");
+        generate_and_accept(ctx.path());
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(ctx.path());
+        let app = router(state);
+        let list = |query: &'static str| {
+            let req = Request::get(format!("/einmo/{session}/cases{query}"))
+                .body(Body::empty())
+                .unwrap();
+            app.clone().oneshot(req)
+        };
+        let all: Vec<CaseSummary> = body_json(list("").await.unwrap()).await;
+        let differing: Vec<&str> = all
+            .iter()
+            .filter(|case| case.differing)
+            .map(|case| case.id.as_str())
+            .collect();
+        assert_eq!(all.len(), 2);
+        assert!(!differing.is_empty() && differing.len() < 2, "{all:?}");
+        let only: Vec<CaseSummary> = body_json(list("?differing=true").await.unwrap()).await;
+        assert_eq!(
+            only.iter().map(|case| case.id.as_str()).collect::<Vec<_>>(),
+            differing
+        );
+        let explicit: Vec<CaseSummary> = body_json(list("?differing=false").await.unwrap()).await;
+        assert_eq!(explicit.len(), 2);
+    }
+
+    /// A server shutting down waits for its connections; an event stream
+    /// must be ended for it, or one open browser tab keeps the server
+    /// alive for ever.
+    #[tokio::test]
+    async fn closing_event_streams_ends_them() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state.clone());
+        let req = Request::get(format!("/einmo/{session}/events"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let mut stream = resp.into_body().into_data_stream();
+        state.close_event_streams();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(chunk) = stream.next().await {
+                let _ = chunk;
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the event stream was still open");
+        // A stream opened afterwards works: the session is not gone.
+        let req = Request::get(format!("/einmo/{session}/events"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
+
+    /// A served review can be picked up after the server died: its
+    /// journal has a name, and a new session continues it.
+    #[tokio::test]
+    async fn a_session_can_continue_another_servers_journal() {
+        let tmp = seeded_suite();
+        let journal = {
+            let state = Arc::new(AppState::default());
+            let session = state.create_session(tmp.path());
+            let app = router(state.clone());
+            let req = Request::put(format!("/einmo/{session}/cases/a.foo/decision"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"kind":"promote","to":"checked"}"#))
+                .unwrap();
+            assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+            state.journal_of(session).unwrap()
+            // Dropped with the decision pending: the server died.
+        };
+        let state = Arc::new(AppState::default());
+        let session = state.create_session_resuming(tmp.path(), &journal).unwrap();
+        assert_eq!(state.journal_of(session).as_deref(), Some(journal.as_str()));
+        let req = Request::get(format!("/einmo/{session}/plan"))
+            .body(Body::empty())
+            .unwrap();
+        let plan: PlanResponse = body_json(router(state).oneshot(req).await.unwrap()).await;
+        assert_eq!(plan.actions.len(), 1, "{plan:?}");
+    }
+
     #[tokio::test]
     async fn events_stream_reports_a_decision_made_event() {
         let tmp = seeded_suite();
