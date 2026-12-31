@@ -154,8 +154,9 @@ struct ListArgs {
     #[arg(long)]
     filter: Option<String>,
     /// Only cases with no baseline yet, or a content mismatch between
-    /// stages (`ReviewMode::NewOrBroken`) — the same predicate `einmo list
-    /// --differing` uses.
+    /// stages (`ReviewMode::NewOrBroken`): output and checked are not both
+    /// there and agreeing. Narrower than `einmo list --differing`, which
+    /// looks at every stage.
     #[arg(long)]
     differing: bool,
     /// Every case, in a random order drawn afresh each time
@@ -181,7 +182,9 @@ struct DecideArgs {
     ///   `skip`
     /// `<stage>` is `checked` or `verified` — the only two stages a
     /// reviewer decides about. Parsed positionally by [`parse_decision`].
-    #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
+    /// (Options may follow it: `… promote to checked --json`. A reason
+    /// word that starts with `-` goes after `--`.)
+    #[arg(required = true, num_args = 1..)]
     decision: Vec<String>,
     /// Emit machine-readable JSON.
     #[arg(long)]
@@ -520,6 +523,12 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
     if !lost_the_path {
         let _ = std::fs::remove_file(&session_file);
         let _ = std::fs::remove_file(&socket_path);
+        // A private socket has a directory of its own, made for it.
+        if args.private
+            && let Some(own) = socket_path.parent()
+        {
+            let _ = std::fs::remove_dir(own);
+        }
     }
     drop(suite_lock);
 
@@ -839,6 +848,20 @@ fn cmd_decide(args: DecideArgs) -> Result<ExitCode> {
         ReviewOpts::default(),
     )?;
     announce_session(&review);
+    // The server refuses these at once; recorded here they sat in `list`
+    // as decided and were silently missing from every plan.
+    if !review.items()?.iter().any(|item| item.id == id) {
+        return Err(EinmoError::Config(format!(
+            "`{id}` is not a case of this suite. Nothing was decided"
+        )));
+    }
+    if let Decision::Promote { to } = &decision
+        && !review.can_promote_to(&id, *to)
+    {
+        return Err(EinmoError::Config(format!(
+            "`{id}` has nothing at the stage before {to} to promote from. Nothing was decided"
+        )));
+    }
     let previous = review.decide(id.clone(), decision.clone());
     if args.json {
         println!(
@@ -1258,6 +1281,53 @@ mod tests {
         };
         assert_eq!(a.id, "a.foo");
         assert_eq!(a.decision, vec!["flag", "checked", "looks", "wrong"]);
+    }
+
+    /// Options after the decision are options, not words of it.
+    #[test]
+    fn decide_takes_options_after_the_decision() {
+        let cli = Cli::try_parse_from([
+            "einmo-review-server",
+            "decide",
+            "/tmp/s",
+            "a.foo",
+            "promote",
+            "to",
+            "checked",
+            "--json",
+        ])
+        .unwrap();
+        let Command::Decide(a) = cli.command else {
+            panic!("expected Decide");
+        };
+        assert_eq!(a.decision, vec!["promote", "to", "checked"]);
+        assert!(a.json);
+    }
+
+    /// A decision the server would refuse is refused here too: for a case
+    /// that is not one, or a promotion with nothing to promote from.
+    #[test]
+    fn decide_refuses_what_could_never_be_carried_out() {
+        let tmp = seeded_suite();
+        let decide = |id: &str, words: &[&str]| {
+            cmd_decide(DecideArgs {
+                session: SessionArgs {
+                    work_dir: tmp.path().to_path_buf(),
+                    session: None,
+                },
+                id: id.to_string(),
+                decision: words.iter().map(|w| (*w).to_string()).collect(),
+                json: true,
+            })
+        };
+        assert!(decide("a.foo", &["promote", "to", "checked"]).is_ok());
+        let none = decide("nope.foo", &["skip"]).unwrap_err().to_string();
+        assert!(none.contains("is not a case"), "{none}");
+        // `a.foo` is at output and not at checked.
+        let early = decide("a.foo", &["promote", "to", "verified"])
+            .unwrap_err()
+            .to_string();
+        assert!(early.contains("nothing at the stage before"), "{early}");
     }
 
     // --- parse_decision / parse_decidable_stage (pure) ---
