@@ -2794,10 +2794,14 @@ fn stats_count_a_stage_and_summarize_table_columns_by_their_own_cells() {
         "normal 3 of 3",
         "could not use   0 of 3",
         "tables          1 of 3 have an OUTPUT the review page draws as a table",
-        "t.csv: 3 row(s), 2 column(s)",
+        "t.csv (csv): 3 row(s), 2 column(s)",
         "column 1: 3 distinct of 3, 0 empty; not all plain numbers",
         "column 2: 3 distinct of 3, 0 empty; least 1.50, greatest 10, middle 9",
-        "against checked: 2 the same, 1 differ, 0 only at output, 0 only at checked",
+        "a csv result is divided at every comma",
+        "against checked, over the 3 case name(s) at either:",
+        "       2  the same (INPUT and OUTPUT)",
+        "       1  differ",
+        "       0  only at output",
     ] {
         assert!(ran.out.contains(line), "{line}\n{}", ran.out);
     }
@@ -2812,26 +2816,63 @@ fn stats_count_a_stage_and_summarize_table_columns_by_their_own_cells() {
     // Headings are data until the caller says how many there are.
     let headed = suite.ok(&["stats", ".", "checked", "--tables", "--header-rows", "1"]);
     for line in [
-        "the first 1 row(s) of each are taken as headings",
-        "t.csv: 2 row(s), 2 column(s)",
+        "the first 1 row(s) of every table are left out",
+        "t.csv (csv): 2 row(s), 2 column(s)",
+        "left out as headings: apples | 10",
         "column 2: 2 distinct of 2, 0 empty; least 1.50, greatest 9, middle between 1.50 and 9",
     ] {
         assert!(headed.out.contains(line), "{line}\n{}", headed.out);
     }
 
-    // A file that cannot be read is counted as that, by name.
+    // Calling every row a heading does not make the result less of a
+    // table: it is still counted as one, with nothing left to summarize.
+    let all = suite.ok(&["stats", ".", "checked", "--tables", "--header-rows", "5"]);
+    for line in [
+        "tables          1 of 3 have an OUTPUT",
+        "no rows are left after the headings",
+    ] {
+        assert!(all.out.contains(line), "{line}\n{}", all.out);
+    }
+
+    // A file that cannot be read is counted as that, by name — and the
+    // command does not exit clean: something was left out of the numbers.
     let artifact = suite.path().join("checked/b.txt.einmo");
     let text = std::fs::read_to_string(&artifact).unwrap();
     std::fs::write(&artifact, text.replacen("two", "twX", 1)).unwrap();
-    let ran = suite.ok(&["stats", ".", "checked"]);
-    let unusable = "could not use   1 of 3 (unreadable, or signed as another case): b.txt";
-    assert!(ran.out.contains(unusable), "{}", ran.out);
+    let ran = suite.run(&["stats", ".", "checked"]);
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    for line in ["could not use   1 of 3", "unreadable              1: b.txt"] {
+        assert!(ran.out.contains(line), "{line}\n{}", ran.out);
+    }
     // So is another case's file, every signature genuine, in its place.
     std::fs::copy(suite.path().join("checked/a.txt.einmo"), &artifact).unwrap();
-    let ran = suite.ok(&["stats", ".", "checked"]);
-    assert!(ran.out.contains(unusable), "{}", ran.out);
+    let ran = suite.run(&["stats", ".", "checked"]);
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    assert!(
+        ran.out.contains("signed as another case  1: b.txt"),
+        "{}",
+        ran.out
+    );
+    // It is not "the same" as anything: output's b.txt is compared with
+    // nothing, and the count says so.
+    let ran = suite.run(&["stats", ".", "output", "--against", "checked"]);
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    for line in [
+        "       1  the same (INPUT and OUTPUT)",
+        "       1  could not be compared",
+    ] {
+        assert!(ran.out.contains(line), "{line}\n{}", ran.out);
+    }
     std::fs::write(&artifact, text).unwrap();
 
+    // A stage is not compared with itself.
+    let itself = suite.run(&["stats", ".", "output", "--against", "output"]);
+    assert_ne!(itself.code, 0);
+    assert!(
+        itself.err.contains("is the stage being counted"),
+        "{}",
+        itself.err
+    );
     let work = suite.run(&["stats", ".", "generated"]);
     assert_ne!(work.code, 0);
     assert!(
@@ -2842,15 +2883,53 @@ fn stats_count_a_stage_and_summarize_table_columns_by_their_own_cells() {
     // What is in the stage and is not a counted case is said: a flagged
     // case, and a file that is not a case at all.
     suite.ok(&["flag", ".", "checked", "b.txt", "--reason", "looks odd"]);
-    std::fs::write(suite.path().join("checked/.swap"), "x").unwrap();
-    let ran = suite.ok(&["stats", ".", "checked"]);
+    let checked = suite.path().join("checked");
+    std::fs::write(checked.join(".swap"), "x").unwrap();
+    std::fs::write(checked.join("notes.txt"), "x").unwrap();
+    std::fs::create_dir(checked.join("hollow")).unwrap();
+    std::os::unix::fs::symlink("/nonexistent/x", checked.join("gone.einmo")).unwrap();
+    let ran = suite.run(&["stats", ".", "checked"]);
+    assert_eq!(ran.code, 1, "{}", ran.out);
     for line in [
         "checked: 2 case(s)",
         "flagged         1 more",
-        "not cases       1 entr(ies) there are not cases and were not counted: .swap",
+        "not cases       4 entr(ies) there are not cases and were not counted: .swap, \
+         gone.einmo (a link that leads nowhere, or unreadable), hollow (a directory with \
+         nothing in it), notes.txt",
     ] {
         assert!(ran.out.contains(line), "{line}\n{}", ran.out);
     }
+    // A flagged case is not "only at" the other stage: it was there, and
+    // was flagged.
+    let ran = suite.run(&["stats", ".", "output", "--against", "checked"]);
+    for line in [
+        "       1  at output, and flagged at checked",
+        "       0  only at output",
+    ] {
+        assert!(ran.out.contains(line), "{line}\n{}", ran.out);
+    }
+    let json: serde_json::Value = serde_json::from_str(
+        suite
+            .run(&["stats", ".", "output", "--against", "checked", "--json"])
+            .out
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(json["against"]["here_and_flagged_there"], 1);
+    assert_eq!(json["against"]["names_at_either"], 3);
+
+    // A stage the suite does not have is said to be missing.
+    let _ = std::fs::remove_dir(suite.path().join("verified"));
+    let none = suite.run(&["stats", ".", "output", "--against", "verified"]);
+    assert!(
+        none.out
+            .contains("against verified (the suite has no such directory)"),
+        "{}",
+        none.out
+    );
+    // A stage that is a link leading nowhere is not an empty stage.
+    std::os::unix::fs::symlink("/nonexistent/stage", suite.path().join("verified")).unwrap();
+    assert_ne!(suite.run(&["stats", ".", "verified"]).code, 0);
 }
 
 /// (`EIMP-22` §S.12, prototype.) "Holds" is read as a reason to sign for

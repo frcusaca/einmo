@@ -43,24 +43,58 @@ against checked: 2 the same, 1 differ, 0 only at output, 0 only at checked, 0 co
    (`1.50` stays `1.50`). For an even number of cells the two middle
    cells are both shown and not averaged.
 2. **A column is numeric only if every cell is a plain decimal number.**
-   One other cell — a header, an empty cell, `n/a`, `1e3`, `1,000` — and
-   the column gets no numeric summary at all, and says so. In the example
-   above that is why `prices/odd.tsv` column 2 has none: its first line
-   is `qty`. The renderer does not guess at header rows (`EIMP-22.md`
-   §S.5), so neither does this: `--header-rows 1` says it, and the
-   report then says that it was told.
+   One other cell — a header, an empty cell, `n/a`, `1e3` — and the
+   column gets no numeric summary at all, and says so. A cell with a
+   leading zero on a whole part (`000`, `07`) is such a cell: it is the
+   tail of `1,000` divided at its comma far more often than a number.
+   The renderer does not guess at header rows (`EIMP-22.md` §S.5), so
+   neither does this: `--header-rows 1` says it, the report says that it
+   was told, and with `--tables` prints the rows it left out.
 3. **Only the OUTPUT section** is measured and looked at for a table.
+   Whether a result is a table does not depend on `--header-rows`.
 4. **Every number says what it is out of, and nothing in the stage goes
-   unmentioned.** A case that cannot be read, or whose file was signed as
-   another case, is counted as "could not use" and named. Flagged cases
-   are counted on their own line. An entry that is not a case is named.
-   A stage that is there and cannot be walked is an error.
-5. **`generated` is refused** as the stage or as `--against`, as `einmo
-   what-if --against` refuses it.
-6. **The comparison is the one `einmo compare` makes** (input and output
-   sections), counted.
-7. **The command always exits 0 when it could count.** Numbers are not a
-   verdict.
+   unmentioned.** A case that cannot be read, and one whose file was
+   signed as another case, are counted apart and named. Flagged cases are
+   counted on their own line. Anything else — a dot-file, a file not
+   ending `.einmo`, a link that leads nowhere, a pipe, an empty directory
+   — is named as not a case. A stage that is there and cannot be walked,
+   or is a link that leads nowhere, is an error; one that is not there is
+   said not to be.
+5. **`generated` is refused** as the stage or as `--against`, as is
+   `--against` the stage itself.
+6. **The comparison is this command's own**: INPUT and OUTPUT, case name
+   by case name, over every name at either stage. A file that cannot be
+   read or was signed as another case is "could not be compared", never
+   "the same". A flagged case is counted as flagged, never as "only at"
+   the other stage. The eight counts add up to the number of names.
+7. **Exit 1 when anything was left out of the numbers** (an unusable
+   file, an entry that is not a case, a case that could not be
+   compared), as `einmo state` does; 0 otherwise. JSON says `left_out`.
+
+## Independent review, 2026-12-31
+
+A separate agent was given the code and the claims. It reproduced each of
+these with the built binary; its scratch suites were in
+`/yolo/tmp/reviewst-k7q3zx9/` (cleared at the next slot start).
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | `--against` counted a file signed as another case as "the same" | Fixed (choice 6). Tested |
+| 2 | `1,000` in a comma table summarized as two numeric columns | Part: the `000` column is no longer numeric; the first still is. Each table line says `csv` or `tsv`, and a csv table carries a warning. `0,95` and `3,10` are still two numeric columns |
+| 3 | A flagged case reported as "only at" the other stage; the line did not say what it was out of | Fixed. Tested |
+| 4 | `--header-rows` changed the table count in silence and did not show what it left out | Fixed. Tested |
+| 5 | A dangling link, a pipe and an empty directory went unmentioned | Fixed. Tested, but for the pipe |
+| 6 | A stage that is a dangling link read as empty; a missing stage as "0 cases" | Fixed. Tested |
+| 7 | `--against` the same stage accepted | Refused. Tested |
+| 8 | A file not ending `.einmo` counted as a case, and made `--against` abort | Fixed. Tested. `sub/flagged/…` below the top of a stage is still an ordinary case: einmo's sink is at the top only. A `.section.sig` seal is still listed as not a case |
+| 9 | Exit 0 whatever was left out | Changed (choice 7). Tested |
+| 10 | Ties resolved by position without saying so; "distinct" is of text | Said in the report. Not changed: a numeric heading with `--header-rows 0` is data; a leading BOM makes a column not numeric without a reason given; a table over the renderer's size limit is not counted as a table and nothing says so; a non-UTF-8 name is lossy in JSON |
+
+What the review found to hold: the ordering of decimals against Python's
+`Decimal` over 40 random columns; the middle of an even count given as
+two cells; columns never merged across cases; damaged files all counted
+and named; names with control characters shown safely; nothing in the
+suite changed.
 
 ## Not built
 
@@ -74,12 +108,14 @@ against checked: 2 the same, 1 differ, 0 only at output, 0 only at checked, 0 co
 ## Not checked
 
 - A real suite, or one with thousands of cases.
-- No independent review of this branch of its own. The review of the
-  statements prototype (`EIMP-22.workfile.statements.md` §"Independent
-  review") found four ways of leaving a case out in silence; the same
-  four were then closed here and are in the end-to-end test.
+- The fixes have not been reviewed a second time.
 
 ## Last Updated
+
+**Date**: 2026-12-31
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: After the independent review: ten findings and what became
+of each; choices 2 to 7 rewritten.
 
 **Date**: 2026-12-30 (2)
 **Updated By**: Claude Code (Fable 5.2)

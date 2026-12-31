@@ -36,13 +36,27 @@ pub struct NumericSummary {
     pub middle: (String, Option<String>),
 }
 
+/// Whether a number's whole part is more than one digit and starts with
+/// `0`, as `000` and `07` do. Such a cell is far more often the tail of
+/// `1,000` divided at its comma than a number, so a column holding one
+/// gets no least or greatest.
+fn zero_led(cell: &str) -> bool {
+    let digits = cell.strip_prefix('-').unwrap_or(cell);
+    let whole = digits.split_once('.').map_or(digits, |(whole, _)| whole);
+    whole.len() > 1 && whole.starts_with('0')
+}
+
 /// Summarize one column's cells.
 #[must_use]
 pub fn column_summary(cells: &[String]) -> ColumnSummary {
     let distinct: std::collections::BTreeSet<&String> = cells.iter().collect();
     let numbers: Option<Vec<(Decimal, &String)>> = cells
         .iter()
-        .map(|cell| Decimal::parse(cell).map(|number| (number, cell)))
+        .map(|cell| {
+            Decimal::parse(cell)
+                .filter(|_| !zero_led(cell))
+                .map(|number| (number, cell))
+        })
         .collect();
     let numeric = numbers
         .filter(|numbers| !numbers.is_empty())
@@ -119,10 +133,22 @@ mod tests {
         let long = "123456789012345678901234567890.10";
         let numeric = column_summary(&cells(&["1", long])).numeric.unwrap();
         assert_eq!(numeric.greatest, long);
-        let numeric = column_summary(&cells(&["01.50", "1.5"])).numeric.unwrap();
+        // Equal as numbers: the first written is the least, the last the
+        // greatest.
+        let numeric = column_summary(&cells(&["1.50", "1.5"])).numeric.unwrap();
         assert_eq!(
             (numeric.least.as_str(), numeric.greatest.as_str()),
-            ("01.50", "1.5")
+            ("1.50", "1.5")
+        );
+        // `1,000` divided at its comma is `1` and `000`: not a column of
+        // numbers.
+        for tail in [&["000", "500", "250"][..], &["07", "8"], &["-01.5", "2"]] {
+            assert_eq!(column_summary(&cells(tail)).numeric, None, "{tail:?}");
+        }
+        assert!(
+            column_summary(&cells(&["0", "0.5", "-0.25"]))
+                .numeric
+                .is_some()
         );
     }
 

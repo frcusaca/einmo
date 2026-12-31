@@ -1402,41 +1402,19 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     };
     let stage = held(args.stage.as_deref())?.unwrap_or(Stage::Output);
     let against = held(args.against.as_deref())?;
+    if against == Some(stage) {
+        return Err(EinmoError::Config(format!(
+            "`--against {stage}` is the stage being counted: give another. Nothing was counted"
+        )));
+    }
 
-    let dir = config.stage_dir(stage);
-    // A stage that is not there holds nothing; one that is there and
-    // cannot be walked is an error, not a count of zero.
-    let (present, not_cases) = if dir.symlink_metadata().is_err() {
-        (Vec::new(), Vec::new())
-    } else {
-        crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())?
-    };
-    let mut flagged = 0usize;
-    let mut cases = 0usize;
-    let mut unreadable: Vec<String> = Vec::new();
+    let here = StageCount::of(&config, stage)?;
+    let cases = here.cases();
     let mut statuses: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let (mut bytes, mut lines) = (0usize, 0usize);
     let mut largest: Option<(String, usize)> = None;
-    let mut tables: Vec<(String, Vec<crate::stats::ColumnSummary>)> = Vec::new();
-    for rel in present {
-        if crate::stage::is_in_flagged_sink(&rel, config.flagged_dir_name()) {
-            flagged += 1;
-            continue;
-        }
-        cases += 1;
-        let artifact = rel.to_string_lossy().replace('\\', "/");
-        let name = artifact
-            .strip_suffix(".einmo")
-            .unwrap_or(&artifact)
-            .to_string();
-        // A file signed as another case is not this case's result.
-        let file = crate::EinmoFile::from_file(&dir.join(&rel))
-            .ok()
-            .filter(|file| file.metadata().test.replace('\\', "/") == name);
-        let Some(file) = file else {
-            unreadable.push(name);
-            continue;
-        };
+    let mut tables: Vec<TableCount> = Vec::new();
+    for (name, file) in &here.usable {
         *statuses
             .entry(file.metadata().status.to_string())
             .or_default() += 1;
@@ -1451,21 +1429,40 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
         {
             largest = Some((name.clone(), output.len()));
         }
-        if let Some(columns) = crate::stats::table_summary(output, args.header_rows) {
-            tables.push((name, columns));
+        // Whether a result is a table does not depend on how many of its
+        // rows the caller calls headings.
+        if let Some(table) = crate::render::render(output) {
+            tables.push(TableCount {
+                case: name.clone(),
+                renderer: table.renderer,
+                headings: table.rows.iter().take(args.header_rows).cloned().collect(),
+                columns: crate::stats::table_summary(output, args.header_rows),
+            });
         }
     }
     let comparison = against
         .map(|other| {
-            crate::compare(&config, stage, other, MatchSections::InputOutput, None)
-                .map(|result| (other, result))
+            StageCount::of(&config, other).map(|there| (other, Against::of(&here, &there)))
         })
         .transpose()?;
+    // Anything that kept a file out of the numbers: a script must not
+    // read a clean exit as "every file was counted".
+    let left_out = !here.unreadable.is_empty()
+        || !here.misnamed.is_empty()
+        || !here.not_cases.is_empty()
+        || comparison
+            .as_ref()
+            .is_some_and(|(_, against)| against.not_compared > 0);
+    let exit = if left_out {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    };
 
     if args.json {
         let column = |c: &crate::stats::ColumnSummary| {
             serde_json::json!({
-                "values": c.values, "distinct": c.distinct, "empty": c.empty,
+                "values": c.values, "distinct_as_text": c.distinct, "empty": c.empty,
                 "numeric": c.numeric.as_ref().map(|n| {
                     let middle: Vec<&String> =
                         std::iter::once(&n.middle.0).chain(n.middle.1.as_ref()).collect();
@@ -1479,33 +1476,52 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
             "{}",
             serde_json::json!({
                 "stage": stage.dir_name(),
+                "stage_is_there": here.there,
                 "cases": cases,
-                "flagged_not_counted": flagged,
-                "not_cases": not_cases.iter().map(|rel| rel.to_string_lossy()).collect::<Vec<_>>(),
+                "left_out": left_out,
+                "flagged_not_counted": here.flagged.len(),
+                "not_cases": here.not_cases,
                 "header_rows": args.header_rows,
-                "unreadable": unreadable,
+                "unreadable": here.unreadable,
+                "signed_as_another_case": here.misnamed,
                 "status": statuses,
                 "output_bytes": bytes,
                 "output_lines": lines,
                 "largest": largest.as_ref().map(|(name, size)| serde_json::json!({"case": name, "bytes": size})),
-                "tables": tables.iter().map(|(name, columns)| serde_json::json!({
-                    "case": name, "columns": columns.iter().map(column).collect::<Vec<_>>(),
+                "tables": tables.iter().map(|table| serde_json::json!({
+                    "case": table.case,
+                    "divided_as": table.renderer,
+                    "left_out_as_headings": table.headings,
+                    "columns": table.columns.as_ref().map(|columns| columns.iter().map(column).collect::<Vec<_>>()),
                 })).collect::<Vec<_>>(),
-                "against": comparison.as_ref().map(|(other, result)| serde_json::json!({
+                "against": comparison.as_ref().map(|(other, against)| serde_json::json!({
                     "stage": other.dir_name(),
-                    "matching": result.matching.len(),
-                    "differing": result.differing.len(),
-                    "only_here": result.only_in_a.len(),
-                    "only_there": result.only_in_b.len(),
-                    "tampered": result.tampered.len(),
+                    "stage_is_there": against.there,
+                    "names_at_either": against.names,
+                    "matching": against.same,
+                    "differing": against.differ,
+                    "only_here": against.only_here,
+                    "only_there": against.only_there,
+                    "here_and_flagged_there": against.flagged_there,
+                    "there_and_flagged_here": against.flagged_here,
+                    "flagged_and_at_neither": against.flagged_only,
+                    "not_compared": against.not_compared,
                 })),
             })
         );
-        return Ok(ExitCode::SUCCESS);
+        return Ok(exit);
     }
 
     let mut report = String::new();
-    let _ = writeln!(report, "{stage}: {cases} case(s)");
+    let _ = writeln!(
+        report,
+        "{stage}: {cases} case(s){}",
+        if here.there {
+            ""
+        } else {
+            " — the suite has no such directory"
+        }
+    );
     let status: Vec<String> = statuses
         .iter()
         .map(|(status, count)| format!("{status} {count} of {cases}"))
@@ -1513,42 +1529,47 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
     if !status.is_empty() {
         let _ = writeln!(report, "  status          {}", status.join(", "));
     }
-    let _ = writeln!(
-        report,
-        "  could not use   {} of {cases}{}",
-        unreadable.len(),
-        if unreadable.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " (unreadable, or signed as another case): {}",
-                unreadable
-                    .iter()
-                    .map(|name| one_line(name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        }
-    );
-    if flagged > 0 {
+    let unusable = here.unreadable.len() + here.misnamed.len();
+    let _ = writeln!(report, "  could not use   {unusable} of {cases}");
+    let named = |names: &[String]| {
+        names
+            .iter()
+            .map(|name| one_line(name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if !here.unreadable.is_empty() {
         let _ = writeln!(
             report,
-            "  flagged         {flagged} more, in the stage's flagged sink, not counted above"
+            "    unreadable              {}: {}",
+            here.unreadable.len(),
+            named(&here.unreadable)
         );
     }
-    if !not_cases.is_empty() {
+    if !here.misnamed.is_empty() {
+        let _ = writeln!(
+            report,
+            "    signed as another case  {}: {}",
+            here.misnamed.len(),
+            named(&here.misnamed)
+        );
+    }
+    if !here.flagged.is_empty() {
+        let _ = writeln!(
+            report,
+            "  flagged         {} more, in the stage's flagged sink, not counted above",
+            here.flagged.len()
+        );
+    }
+    if !here.not_cases.is_empty() {
         let _ = writeln!(
             report,
             "  not cases       {} entr(ies) there are not cases and were not counted: {}",
-            not_cases.len(),
-            not_cases
-                .iter()
-                .map(|rel| one_line(&rel.to_string_lossy()))
-                .collect::<Vec<_>>()
-                .join(", ")
+            here.not_cases.len(),
+            named(&here.not_cases)
         );
     }
-    let read = cases - unreadable.len();
+    let read = here.usable.len();
     if let Some((name, size)) = &largest {
         let _ = writeln!(
             report,
@@ -1567,22 +1588,59 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
             " (--tables lists their columns)"
         }
     );
-    if args.tables {
-        if args.header_rows > 0 && !tables.is_empty() {
+    if args.header_rows > 0 {
+        let _ = writeln!(
+            report,
+            "    (--header-rows {0}: the first {0} row(s) of every table are left out of its \
+             columns as headings, whether or not they are)",
+            args.header_rows
+        );
+    }
+    if args.tables && !tables.is_empty() {
+        let _ = writeln!(
+            report,
+            "    (\"distinct\" counts cells as text; of cells equal as numbers the first \
+             written is given as least and the last as greatest)"
+        );
+        if tables.iter().any(|table| table.renderer == "csv") {
             let _ = writeln!(
                 report,
-                "    (the first {} row(s) of each are taken as headings and left out)",
-                args.header_rows
+                "    (a csv result is divided at every comma: a number written with one, as \
+                 1,000 or 0,95, is not one cell)"
             );
         }
-        for (name, columns) in &tables {
+    }
+    if args.tables {
+        for table in &tables {
             let _ = writeln!(
                 report,
-                "    {}: {} row(s), {} column(s)",
-                visible_text(name),
-                columns.first().map_or(0, |c| c.values),
-                columns.len()
+                "    {} ({}): {} row(s), {} column(s)",
+                visible_text(&table.case),
+                table.renderer,
+                table
+                    .columns
+                    .as_ref()
+                    .and_then(|columns| columns.first())
+                    .map_or(0, |c| c.values),
+                table
+                    .columns
+                    .as_ref()
+                    .map_or_else(|| table.headings.first().map_or(0, Vec::len), Vec::len)
             );
+            for row in &table.headings {
+                let _ = writeln!(
+                    report,
+                    "      left out as headings: {}",
+                    row.iter()
+                        .map(|cell| one_line(cell))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                );
+            }
+            let Some(columns) = &table.columns else {
+                let _ = writeln!(report, "      no rows are left after the headings");
+                continue;
+            };
             for (index, column) in columns.iter().enumerate() {
                 let numbers = column.numeric.as_ref().map_or_else(
                     || "not all plain numbers".to_string(),
@@ -1613,20 +1671,266 @@ fn cmd_stats(args: StatsArgs) -> Result<ExitCode> {
             }
         }
     }
-    if let Some((other, result)) = &comparison {
+    if let Some((other, against)) = &comparison {
         let _ = writeln!(
             report,
-            "against {other}: {} the same, {} differ, {} only at {stage}, {} only at {other}, \
-             {} could not be compared",
-            result.matching.len(),
-            result.differing.len(),
-            result.only_in_a.len(),
-            result.only_in_b.len(),
-            result.tampered.len()
+            "against {other}{}, over the {} case name(s) at either:",
+            if against.there {
+                ""
+            } else {
+                " (the suite has no such directory)"
+            },
+            against.names
         );
+        for (count, what) in [
+            (against.same, "the same (INPUT and OUTPUT)".to_string()),
+            (against.differ, "differ".to_string()),
+            (against.only_here, format!("only at {stage}")),
+            (against.only_there, format!("only at {other}")),
+            (
+                against.flagged_there,
+                format!("at {stage}, and flagged at {other}"),
+            ),
+            (
+                against.flagged_here,
+                format!("at {other}, and flagged at {stage}"),
+            ),
+            (against.flagged_only, "flagged, and at neither".to_string()),
+            (
+                against.not_compared,
+                "could not be compared (unreadable, or signed as another case, at either)"
+                    .to_string(),
+            ),
+        ] {
+            let _ = writeln!(report, "  {count:>6}  {what}");
+        }
     }
     print!("{report}");
-    Ok(ExitCode::SUCCESS)
+    Ok(exit)
+}
+
+/// A result that is a table, for `einmo stats`.
+struct TableCount {
+    case: String,
+    /// `tsv` or `csv`: how the text was divided into cells.
+    renderer: &'static str,
+    /// The rows left out as headings, as the caller asked.
+    headings: Vec<Vec<String>>,
+    /// The columns of the rest; none if no rows are left.
+    columns: Option<Vec<crate::stats::ColumnSummary>>,
+}
+
+/// What `einmo stats` found of one stage. Every entry of the stage's
+/// directory is in exactly one of these.
+struct StageCount {
+    /// Whether the suite has the stage's directory at all.
+    there: bool,
+    /// The cases whose file reads and is signed as that case.
+    usable: std::collections::BTreeMap<String, crate::EinmoFile>,
+    /// The cases whose file cannot be read.
+    unreadable: Vec<String>,
+    /// The cases whose file reads and was signed as another case: every
+    /// signature on it is genuine, for the other.
+    misnamed: Vec<String>,
+    /// The cases in the stage's flagged sink.
+    flagged: Vec<String>,
+    /// Everything else there, each with what it is.
+    not_cases: Vec<String>,
+}
+
+impl StageCount {
+    fn cases(&self) -> usize {
+        self.usable.len() + self.unreadable.len() + self.misnamed.len()
+    }
+
+    fn of(config: &TestConfig, stage: Stage) -> Result<StageCount> {
+        let dir = config.stage_dir(stage);
+        let mut count = StageCount {
+            there: dir.symlink_metadata().is_ok(),
+            usable: std::collections::BTreeMap::new(),
+            unreadable: Vec::new(),
+            misnamed: Vec::new(),
+            flagged: Vec::new(),
+            not_cases: Vec::new(),
+        };
+        if !count.there {
+            return Ok(count);
+        }
+        // A link that leads nowhere is there, and is not an empty stage.
+        std::fs::read_dir(&dir).map_err(|source| EinmoError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        let (present, dotted) =
+            crate::stage::walk_input_tree_reporting(&dir, config.walk_depth_limit())?;
+        let name_of = |rel: &Path| rel.to_string_lossy().replace('\\', "/");
+        count.not_cases = dotted.iter().map(|rel| name_of(rel)).collect();
+        for rel in present {
+            let artifact = name_of(&rel);
+            let Some(name) = artifact.strip_suffix(".einmo") else {
+                count.not_cases.push(artifact);
+                continue;
+            };
+            if crate::stage::is_in_flagged_sink(&rel, config.flagged_dir_name()) {
+                let inside: PathBuf = rel.components().skip(1).collect();
+                let inside = name_of(&inside);
+                count
+                    .flagged
+                    .push(inside.strip_suffix(".einmo").unwrap_or(&inside).to_string());
+                continue;
+            }
+            match crate::EinmoFile::from_file(&dir.join(&rel)) {
+                Err(_) => count.unreadable.push(name.to_string()),
+                Ok(file) if file.metadata().test.replace('\\', "/") != name => {
+                    count.misnamed.push(name.to_string());
+                }
+                Ok(file) => {
+                    count.usable.insert(name.to_string(), file);
+                }
+            }
+        }
+        // What the walk passes over without a word: a link that leads
+        // nowhere, a pipe or socket, a directory with nothing in it.
+        unwalked(
+            &dir,
+            &dir,
+            0,
+            config.walk_depth_limit(),
+            &mut count.not_cases,
+        );
+        count.not_cases.sort();
+        Ok(count)
+    }
+}
+
+/// The entries under `dir` that a walk for cases neither returns nor
+/// reports, each with what it is. Dot-entries are the walk's to report.
+fn unwalked(root: &Path, dir: &Path, depth: usize, limit: usize, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        match std::fs::metadata(&path) {
+            Err(_) => out.push(format!("{rel} (a link that leads nowhere, or unreadable)")),
+            Ok(kind) if kind.is_file() => {}
+            Ok(kind) if kind.is_dir() => {
+                let empty =
+                    std::fs::read_dir(&path).is_ok_and(|mut inside| inside.next().is_none());
+                if empty {
+                    out.push(format!("{rel} (a directory with nothing in it)"));
+                } else if depth < limit {
+                    unwalked(root, &path, depth + 1, limit, out);
+                }
+            }
+            Ok(_) => out.push(format!("{rel} (not a regular file)")),
+        }
+    }
+}
+
+/// How two stages compare, case name by case name. Every name at either
+/// stage — flagged there or not — is in exactly one count.
+struct Against {
+    /// Whether the suite has the other stage's directory.
+    there: bool,
+    /// How many case names there are at either stage.
+    names: usize,
+    same: usize,
+    differ: usize,
+    only_here: usize,
+    only_there: usize,
+    /// At this stage, and in the other's flagged sink.
+    flagged_there: usize,
+    /// At the other stage, and in this one's flagged sink.
+    flagged_here: usize,
+    /// In a flagged sink and at neither stage.
+    flagged_only: usize,
+    /// At both or one, where a file cannot be read or was signed as
+    /// another case: never counted as the same or as differing.
+    not_compared: usize,
+}
+
+impl Against {
+    fn of(here: &StageCount, there: &StageCount) -> Against {
+        /// Where a case name stands at one stage.
+        enum At<'a> {
+            Usable(&'a crate::EinmoFile),
+            Unusable,
+            Flagged,
+            Absent,
+        }
+        fn at<'a>(stage: &'a StageCount, name: &str) -> At<'a> {
+            if let Some(file) = stage.usable.get(name) {
+                At::Usable(file)
+            } else if stage
+                .unreadable
+                .iter()
+                .chain(&stage.misnamed)
+                .any(|n| n == name)
+            {
+                At::Unusable
+            } else if stage.flagged.iter().any(|n| n == name) {
+                At::Flagged
+            } else {
+                At::Absent
+            }
+        }
+        let names: std::collections::BTreeSet<&String> = [here, there]
+            .into_iter()
+            .flat_map(|stage| {
+                stage
+                    .usable
+                    .keys()
+                    .chain(&stage.unreadable)
+                    .chain(&stage.misnamed)
+                    .chain(&stage.flagged)
+            })
+            .collect();
+        let mut against = Against {
+            there: there.there,
+            names: names.len(),
+            same: 0,
+            differ: 0,
+            only_here: 0,
+            only_there: 0,
+            flagged_there: 0,
+            flagged_here: 0,
+            flagged_only: 0,
+            not_compared: 0,
+        };
+        let body = |file: &crate::EinmoFile, section: &str| {
+            file.section(section)
+                .map(|section| section.body().to_string())
+        };
+        for name in names {
+            match (at(here, name), at(there, name)) {
+                (At::Unusable, _) | (_, At::Unusable) => against.not_compared += 1,
+                (At::Usable(a), At::Usable(b)) => {
+                    if body(a, "INPUT") == body(b, "INPUT")
+                        && body(a, "OUTPUT") == body(b, "OUTPUT")
+                    {
+                        against.same += 1;
+                    } else {
+                        against.differ += 1;
+                    }
+                }
+                (At::Usable(_), At::Absent) => against.only_here += 1,
+                (At::Absent, At::Usable(_)) => against.only_there += 1,
+                (At::Usable(_), At::Flagged) => against.flagged_there += 1,
+                (At::Flagged, At::Usable(_)) => against.flagged_here += 1,
+                (At::Flagged | At::Absent, At::Flagged | At::Absent) => against.flagged_only += 1,
+            }
+        }
+        against
+    }
 }
 
 /// One line of a report from text einmo did not write: what cannot be
