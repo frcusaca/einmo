@@ -158,37 +158,47 @@ pub struct Chart {
     pub not_drawn: usize,
 }
 
-/// A plain decimal number: an optional `-`, digits, and an optional `.`
-/// with digits. Not `1e3`, `+1`, `1,000`, `.5`, `NaN`.
+/// A plain decimal number a bar can be drawn for: an optional `-`,
+/// digits, and an optional `.` with digits — not `1e3`, `+1`, `.5`, `NaN`
+/// — and, so that a bar never shows less than the text says:
+///
+/// - at most 15 significant digits, which a 64-bit float holds exactly
+///   enough to order and place (two 23-digit numbers that differ in the
+///   last digit would be drawn as equal bars);
+/// - no leading zero on a whole part of more than one digit: `000` is
+///   far more often the tail of `1,000` divided at its comma than a number.
 fn plain_decimal(cell: &str) -> Option<f64> {
     let digits = cell.strip_prefix('-').unwrap_or(cell);
-    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
     let all_digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    if !all_digits(whole) || !all_digits(fraction) {
+    let (whole, fraction) = match digits.split_once('.') {
+        Some((whole, fraction)) if all_digits(fraction) => (whole, fraction),
+        Some(_) => return None,
+        None => (digits, ""),
+    };
+    if !all_digits(whole) {
+        return None;
+    }
+    if whole.len() > 1 && whole.starts_with('0') {
+        return None;
+    }
+    let significant = whole.trim_start_matches('0').len() + fraction.len();
+    if significant > 15 {
         return None;
     }
     cell.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// The chart of a table, if it has a numeric column and few enough rows.
-/// Pure: the same rendering gives the same chart.
+/// The chart of a table with its first `heading_rows` rows left out, if
+/// it then has a numeric column and few enough rows. Pure: the same
+/// rendering and count give the same chart.
 ///
-/// A position is the nearest thousandth of the scale to the cell's value
-/// read as a 64-bit float; a number longer than a float holds is placed
-/// to the float's precision and labelled exactly.
+/// einmo does not decide which rows are headings: the caller says, and a
+/// front end offers the reviewer the choice. A position is the nearest
+/// thousandth of the scale to the cell's value.
 #[must_use]
-pub fn chart(table: &Rendering) -> Option<Chart> {
+pub fn chart(table: &Rendering, heading_rows: usize) -> Option<Chart> {
     let width = table.rows.first()?.len();
-    let numeric = |column: usize, skip: usize| -> Option<Vec<f64>> {
-        table.rows[skip..]
-            .iter()
-            .map(|row| plain_decimal(&row[column]))
-            .collect()
-    };
-    let heading_rows = (0..=1).find(|&skip| {
-        table.rows.len() > skip && (0..width).any(|column| numeric(column, skip).is_some())
-    })?;
-    let rows = &table.rows[heading_rows..];
+    let rows = table.rows.get(heading_rows..)?;
     if !(2..=MAX_CHART_ROWS).contains(&rows.len()) {
         return None;
     }
@@ -197,7 +207,8 @@ pub fn chart(table: &Rendering) -> Option<Chart> {
     let mut labels = None;
     for column in 0..width {
         let cells: Vec<String> = rows.iter().map(|row| row[column].clone()).collect();
-        let Some(values) = numeric(column, heading_rows) else {
+        let values: Option<Vec<f64>> = cells.iter().map(|cell| plain_decimal(cell)).collect();
+        let Some(values) = values else {
             labels.get_or_insert(cells);
             continue;
         };
@@ -229,13 +240,16 @@ pub fn chart(table: &Rendering) -> Option<Chart> {
         };
         series.push(Series {
             column: column + 1,
-            name: (heading_rows == 1).then(|| table.rows[0][column].clone()),
+            name: (heading_rows > 0).then(|| table.rows[heading_rows - 1][column].clone()),
             at: values.iter().map(|value| place(*value)).collect(),
             zero: place(0.0),
             least: extreme(|a, b| a < b),
             greatest: extreme(|a, b| a > b),
             cells,
         });
+    }
+    if series.is_empty() {
+        return None;
     }
     Some(Chart {
         heading_rows,
@@ -258,28 +272,166 @@ pub struct Image {
     pub digest: String,
 }
 
-/// The picture a section's text is, if it is one einmo shows:
+/// What became of a section that looks like a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// It is one einmo shows.
+    Shown(Image),
+    /// It is a picture einmo does not show, and why: said to the
+    /// reviewer, never passed over.
+    NotShown(String),
+}
+
+/// The elements an SVG may hold to be shown: shapes, text and gradients.
+/// Nothing that moves (`animate`, `set`), restyles by the window
+/// (`style`), repeats (`use`), embeds (`image`, `foreignObject`) or runs.
+const SVG_ELEMENTS: [&str; 18] = [
+    "svg",
+    "g",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "title",
+    "desc",
+    "defs",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "clipPath",
+];
+
+/// Why an SVG's text is not one einmo shows, if it is not. The text is
+/// not parsed as XML: every `<` must open or close an allowed element,
+/// which holds whatever a parser would make of the rest.
+fn svg_fault(text: &str) -> Option<String> {
+    let mut body = text.trim();
+    if body.starts_with("<?xml") {
+        let end = body.find("?>")?;
+        body = body[end + 2..].trim_start();
+    }
+    let opens = |name: &str| {
+        body.strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_whitespace() || c == '>'))
+    };
+    if !opens("<svg") {
+        return Some("it does not open with an <svg> element".to_string());
+    }
+    if !body.ends_with("</svg>") {
+        return Some("it does not close with </svg>".to_string());
+    }
+    for (at, _) in body.match_indices('<') {
+        let rest = &body[at + 1..];
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        let name: String = rest
+            .chars()
+            .take_while(|c| !(c.is_whitespace() || *c == '>' || *c == '/'))
+            .collect();
+        if name.starts_with('!') || name.starts_with('?') {
+            return Some(
+                "it holds a comment, a declaration or a processing instruction".to_string(),
+            );
+        }
+        if !SVG_ELEMENTS.contains(&name.as_str()) {
+            let shown: String = name.chars().take(40).collect();
+            return Some(format!(
+                "it holds the element <{shown}>; einmo shows shapes, text and gradients only \
+                 — nothing that moves, repeats, embeds or restyles"
+            ));
+        }
+    }
+    let lower = body.to_ascii_lowercase();
+    for (forbidden, why) in [
+        (
+            "style",
+            "a style, which can change the picture with the window",
+        ),
+        ("href", "a reference to something else"),
+        ("@", "an at-sign, as a style rule or an address has"),
+    ] {
+        if lower.contains(forbidden) {
+            return Some(format!("it holds {why}"));
+        }
+    }
+    if lower
+        .match_indices("url(")
+        .any(|(at, _)| !lower[at + 4..].trim_start().starts_with('#'))
+    {
+        return Some("it refers to something outside itself".to_string());
+    }
+    for (at, _) in body.match_indices('&') {
+        let entity: String = body[at + 1..]
+            .chars()
+            .take_while(|c| *c != ';')
+            .take(12)
+            .collect();
+        let numeric = entity.strip_prefix('#').is_some_and(|code| {
+            !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        if !(numeric || ["amp", "lt", "gt", "quot", "apos"].contains(&entity.as_str())) {
+            return Some("it uses an entity of its own".to_string());
+        }
+    }
+    None
+}
+
+/// Why a PNG's bytes are not one einmo shows, if they are not: it must
+/// be chunks end to end, and not animated (`acTL`) — an animated picture
+/// is one thing at first sight and another a second later.
+fn png_fault(bytes: &[u8]) -> Option<String> {
+    let mut rest = bytes.get(8..)?;
+    while !rest.is_empty() {
+        let (Some(length), Some(kind)) = (rest.get(..4), rest.get(4..8)) else {
+            return Some("it is not whole".to_string());
+        };
+        if kind == b"acTL" {
+            return Some("it is animated".to_string());
+        }
+        let length = u32::from_be_bytes([length[0], length[1], length[2], length[3]]) as usize;
+        let Some(next) = length.checked_add(12).and_then(|whole| rest.get(whole..)) else {
+            return Some("it is not whole".to_string());
+        };
+        if kind == b"IEND" {
+            return None;
+        }
+        rest = next;
+    }
+    Some("it is not whole".to_string())
+}
+
+/// What a section's text is as a picture, if it looks like one:
 ///
-/// - **SVG**: text that opens with `<svg` (or an `<?xml` declaration and
-///   then `<svg`) and closes with `</svg>`, and declares no entities;
+/// - **SVG**: text that opens with `<svg` (after an optional `<?xml`
+///   declaration). Shown only if it holds nothing but shapes, text and
+///   gradients (the list is in this file), no style and no reference outside
+///   itself: such a picture is the same at every moment and every width.
 /// - **PNG in base64**: text that is base64 (lines allowed), optionally
-///   after `data:image/png;base64,`, and decodes to a PNG.
+///   after `data:image/png;base64,`, and decodes to a PNG that is not
+///   animated.
 ///
-/// einmo does not draw the picture and does not read it: a front end must
-/// show it as an image and nothing more (an `<img>`), where a browser runs
-/// no script in it and loads nothing for it. Pure: the bytes are the
-/// text's own, or what its base64 says.
+/// einmo does not draw the picture: a front end must show it as an image
+/// and nothing more (an `<img>`), where a browser runs no script in it and
+/// loads nothing for it. `None` for text that is not a picture at all.
 #[must_use]
-pub fn image(text: &str) -> Option<Image> {
+pub fn picture(text: &str) -> Option<Picture> {
     use base64::Engine as _;
     let engine = base64::engine::general_purpose::STANDARD;
-    let trimmed = text.trim();
-    let (media, bytes): (&str, Vec<u8>) = if trimmed.starts_with("<svg")
-        || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
-    {
-        // An entity can expand to gigabytes, or name a file.
-        if !trimmed.ends_with("</svg>") || trimmed.contains("<!ENTITY") {
-            return None;
+    let trimmed = text.trim().trim_start_matches('\u{feff}');
+    let looks_svg = trimmed.starts_with("<svg")
+        || trimmed.starts_with("<SVG")
+        || trimmed.starts_with("<!DOCTYPE svg")
+        || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"));
+    let (media, bytes): (&str, Vec<u8>) = if looks_svg {
+        if text.len() > MAX_IMAGE_BYTES {
+            return Some(Picture::NotShown(too_large(text.len())));
+        }
+        if let Some(fault) = svg_fault(text) {
+            return Some(Picture::NotShown(fault));
         }
         ("image/svg+xml", text.as_bytes().to_vec())
     } else {
@@ -294,17 +446,24 @@ pub fn image(text: &str) -> Option<Image> {
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return None;
         }
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Some(Picture::NotShown(too_large(bytes.len())));
+        }
+        if let Some(fault) = png_fault(&bytes) {
+            return Some(Picture::NotShown(fault));
+        }
         ("image/png", bytes)
     };
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return None;
-    }
-    Some(Image {
+    Some(Picture::Shown(Image {
         media: media.to_string(),
         digest: hex::encode(Sha256::digest(&bytes)),
         bytes: bytes.len(),
         base64: engine.encode(&bytes),
-    })
+    }))
+}
+
+fn too_large(bytes: usize) -> String {
+    format!("it is {bytes} bytes, and einmo shows a picture of up to {MAX_IMAGE_BYTES}")
 }
 
 #[cfg(test)]
@@ -319,12 +478,10 @@ mod tests {
     /// every label is a cell as written.
     #[test]
     fn a_numeric_column_becomes_bars_labelled_with_its_own_cells() {
-        let chart = chart(&table("apples,10\npears,2.50\nplums,5\n")).unwrap();
+        let chart = chart(&table("apples,10\npears,2.50\nplums,5\n"), 0).unwrap();
         assert_eq!(chart.heading_rows, 0);
-        assert_eq!(
-            chart.labels,
-            Some(cells(&[&["apples", "pears", "plums"]]).remove(0))
-        );
+        let labels: Vec<String> = ["apples", "pears", "plums"].map(String::from).to_vec();
+        assert_eq!(chart.labels, Some(labels));
         let [series] = &chart.series[..] else {
             panic!("{chart:?}");
         };
@@ -340,28 +497,32 @@ mod tests {
 
         // Below zero: the scale runs from the least value, and bars start
         // at zero, not at the bottom.
-        let chart = super::chart(&table("a,-5\nb,15\n")).unwrap();
+        let chart = super::chart(&table("a,-5\nb,15\n"), 0).unwrap();
         assert_eq!(chart.series[0].at, [0, 1000]);
         assert_eq!(chart.series[0].zero, 250);
         // All negative: zero is the top of the scale.
-        let chart = super::chart(&table("a,-5\nb,-10\n")).unwrap();
+        let chart = super::chart(&table("a,-5\nb,-10\n"), 0).unwrap();
         assert_eq!(
             (chart.series[0].at.clone(), chart.series[0].zero),
             (vec![500, 0], 1000)
         );
         // All zero: no span to divide by.
-        let chart = super::chart(&table("a,0\nb,0\n")).unwrap();
+        let chart = super::chart(&table("a,0\nb,0\n"), 0).unwrap();
         assert_eq!(
             (chart.series[0].at.clone(), chart.series[0].zero),
             (vec![0, 0], 0)
         );
     }
 
-    /// A first row whose cells are not numbers is taken as headings only
-    /// when no column is numeric with it counted, and the chart says so.
+    /// einmo does not guess which rows are headings. A guess once dropped
+    /// a data row (`alpha,N/A`) from the chart and named the series after
+    /// it. With no rows left out a column under a heading is not numeric
+    /// and is not drawn; the caller says how many rows to leave out.
     #[test]
-    fn a_row_of_headings_is_taken_as_one_and_said() {
-        let chart = chart(&table("fruit,qty,price\napples,2,0.5\npears,10,1.25\n")).unwrap();
+    fn headings_are_left_out_only_when_the_caller_says() {
+        let headed = table("fruit,qty,price\napples,2,0.5\npears,10,1.25\n");
+        assert_eq!(chart(&headed, 0), None);
+        let chart = chart(&headed, 1).unwrap();
         assert_eq!(chart.heading_rows, 1);
         assert_eq!(
             chart.labels.as_deref(),
@@ -369,76 +530,182 @@ mod tests {
         );
         let names: Vec<_> = chart.series.iter().map(|s| s.name.as_deref()).collect();
         assert_eq!(names, [Some("qty"), Some("price")]);
-        // A numeric first row is data, never headings.
-        let chart = super::chart(&table("1,2\n3,4\n5,6\n")).unwrap();
+
+        // A first data row that is not a number keeps the column from
+        // being drawn; it is never taken for a heading.
+        let accident = table("alpha,N/A\nbeta,2\ngamma,3\n");
+        assert_eq!(super::chart(&accident, 0), None);
+        // Numbers throughout: drawn as they stand.
+        let plain = super::chart(&table("1,2\n3,4\n5,6\n"), 0).unwrap();
         assert_eq!(
-            (chart.heading_rows, chart.labels.clone(), chart.series.len()),
+            (plain.heading_rows, plain.labels.clone(), plain.series.len()),
             (0, None, 2)
         );
+        // More rows left out than there are.
+        assert_eq!(super::chart(&headed, 5), None);
     }
 
     #[test]
     fn what_cannot_be_drawn_honestly_has_no_chart() {
-        // No numeric column, with or without the first row.
-        assert_eq!(chart(&table("a,b\nc,d\ne,f\n")), None);
+        // No numeric column.
+        assert_eq!(chart(&table("a,b\nc,d\ne,f\n"), 0), None);
         // One data row after the headings.
-        assert_eq!(chart(&table("name,qty\napples,2\n")), None);
+        assert_eq!(chart(&table("name,qty\napples,2\n"), 1), None);
         // Numbers einmo does not read as plain decimals.
         for cell in ["1e3", "+1", "1,5", ".5", "1.", "NaN", "inf", "0x10", ""] {
             assert_eq!(plain_decimal(cell), None, "{cell:?}");
         }
-        assert_eq!(chart(&table("a,1e3\nb,2e3\nc,3e3\n")), None);
+        assert_eq!(chart(&table("a,1e3\nb,2e3\nc,3e3\n"), 0), None);
         // Too many rows for bars anyone can read.
         let many: String = (0..=MAX_CHART_ROWS)
             .map(|n| format!("r{n},{n}\n"))
             .collect();
-        assert_eq!(chart(&table(&many)), None);
+        assert_eq!(chart(&table(&many), 0), None);
         // More numeric columns than are drawn: counted, not dropped unsaid.
-        let wide = chart(&table("1,2,3,4,5,6\n7,8,9,10,11,12\n")).unwrap();
+        let wide = chart(&table("1,2,3,4,5,6\n7,8,9,10,11,12\n"), 0).unwrap();
         assert_eq!((wide.series.len(), wide.not_drawn), (4, 2));
     }
 
-    /// A picture is the text's own bytes (SVG) or what its base64 says
-    /// (PNG); anything else, and anything that could expand or reach out,
-    /// is not shown as a picture.
+    /// A bar must not show less than the text says. Numbers a float
+    /// cannot tell apart would be equal bars under different labels, with
+    /// a "greatest" that is not; `1,000` divided at its comma would be a
+    /// bar for 1 and a bar for 000.
     #[test]
-    fn a_section_that_is_a_picture_is_recognised_and_nothing_else_is() {
-        use base64::Engine as _;
-        let svg =
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\"/></svg>\n";
-        let shown = image(svg).unwrap();
-        assert_eq!(shown.media, "image/svg+xml");
-        assert_eq!(shown.bytes, svg.len());
-        let engine = base64::engine::general_purpose::STANDARD;
-        assert_eq!(engine.decode(&shown.base64).unwrap(), svg.as_bytes());
-        assert_eq!(shown.digest, hex::encode(Sha256::digest(svg.as_bytes())));
-        assert!(image(&format!("<?xml version=\"1.0\"?>\n{svg}")).is_some());
+    fn numbers_a_bar_would_misstate_are_not_drawn() {
+        let long = "a,10000000000000000000001\nb,10000000000000000000002\n";
+        assert_eq!(chart(&table(long), 0), None);
+        assert!(plain_decimal("123456789012345").is_some());
+        assert_eq!(plain_decimal("1234567890123456"), None);
+        assert_eq!(plain_decimal(&"9".repeat(400)), None);
+        assert!(plain_decimal("0.000000000000001").is_some());
 
-        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR and so on";
-        let encoded = engine.encode(png);
-        let shown = image(&format!("{encoded}\n")).unwrap();
+        for cell in ["000", "007", "01", "-01.5"] {
+            assert_eq!(plain_decimal(cell), None, "{cell:?}");
+        }
+        assert!(plain_decimal("0").is_some() && plain_decimal("0.5").is_some());
+        // `rent,1,000` and its like: the last column is not numbers, and
+        // the whole table is drawn or none of it — here one column still
+        // is, and the caption of a comma table says where it was divided.
+        let thousands = chart(&table("rent,1,000\nfood,2,500\ncar,10,250\n"), 0).unwrap();
+        assert_eq!(thousands.series.len(), 1);
+    }
+
+    /// A picture is the text's own bytes (SVG) or what its base64 says
+    /// (PNG).
+    #[test]
+    fn a_section_that_is_a_picture_is_recognised() {
+        use base64::Engine as _;
+        let shown = |text: &str| match picture(text) {
+            Some(Picture::Shown(image)) => image,
+            other => panic!("{text:?}: {other:?}"),
+        };
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\" \
+                   fill=\"url(#g)\"/><text>a &amp; b &#169;</text></svg>\n";
+        let image = shown(svg);
+        assert_eq!(image.media, "image/svg+xml");
+        assert_eq!(image.bytes, svg.len());
+        let engine = base64::engine::general_purpose::STANDARD;
+        assert_eq!(engine.decode(&image.base64).unwrap(), svg.as_bytes());
+        assert_eq!(image.digest, hex::encode(Sha256::digest(svg.as_bytes())));
+        shown(&format!("<?xml version=\"1.0\"?>\n{svg}"));
+
+        let png = png_of(&[(b"IHDR", 13), (b"IDAT", 4), (b"IEND", 0)]);
+        let encoded = engine.encode(&png);
+        let image = shown(&format!("{encoded}\n"));
         assert_eq!(
-            (shown.media.as_str(), shown.bytes),
+            (image.media.as_str(), image.bytes),
             ("image/png", png.len())
         );
-        assert_eq!(shown.digest, hex::encode(Sha256::digest(png)));
+        assert_eq!(image.digest, hex::encode(Sha256::digest(&png)));
         let (first, second) = encoded.split_at(20);
-        assert!(image(&format!("data:image/png;base64,{first}\n{second}\n")).is_some());
+        shown(&format!("data:image/png;base64,{first}\n{second}\n"));
 
         for not_a_picture in [
-            "<svg><rect/>",
-            "<!DOCTYPE svg [<!ENTITY a \"aaaa\">]><svg>&a;</svg>",
-            "<svg><!ENTITY x SYSTEM \"file:///etc/passwd\"></svg>",
             "<html><svg></svg></html>",
             "hello <svg></svg>",
             "iVBORw0KGgo not base64 at all",
             "aGVsbG8=",
             "",
         ] {
-            assert_eq!(image(not_a_picture), None, "{not_a_picture:?}");
+            assert_eq!(picture(not_a_picture), None, "{not_a_picture:?}");
         }
         // Base64 that opens like a PNG and is not one.
-        assert_eq!(image(&engine.encode(b"\x89PNG\r\n\x1a\x00 nearly")), None);
+        assert_eq!(picture(&engine.encode(b"\x89PNG\r\n\x1a\x00 nearly")), None);
+    }
+
+    fn png_of(chunks: &[(&[u8; 4], u32)]) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, length) in chunks {
+            png.extend(length.to_be_bytes());
+            png.extend(*kind);
+            png.extend(std::iter::repeat_n(0u8, *length as usize + 4));
+        }
+        png
+    }
+
+    /// A reviewer believes what they see, so a picture that is not the
+    /// same at every moment and every width is not shown — nor one that
+    /// can stall the page, reach outside itself, or draw the page's own
+    /// controls with real ones — and the reviewer is told why.
+    #[test]
+    fn a_picture_that_could_mislead_is_not_shown_and_says_why() {
+        use base64::Engine as _;
+        let refused = |text: &str| match picture(text) {
+            Some(Picture::NotShown(why)) => why,
+            other => panic!("{text:?}: {other:?}"),
+        };
+        let svg =
+            |inside: &str| format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inside}</svg>");
+        for (inside, why) in [
+            // Shows one thing, then another.
+            (
+                "<text>FAILED<set attributeName=\"visibility\" to=\"hidden\" begin=\"1s\"/></text>",
+                "<set>",
+            ),
+            ("<rect><animate attributeName=\"x\"/></rect>", "<animate>"),
+            ("<rect><animateTransform/></rect>", "<animateTransform>"),
+            // Shows one thing in a wide window and another in a narrow one.
+            (
+                "<style>@media (min-width:300px){.n{display:none}}</style>",
+                "<style>",
+            ),
+            ("<rect style=\"fill:red\"/>", "a style"),
+            // Draws real buttons.
+            (
+                "<foreignObject><button>v: verified</button></foreignObject>",
+                "<foreignObject>",
+            ),
+            // A kilobyte that draws for minutes.
+            ("<g id=\"a\"><rect/></g><use href=\"#a\"/>", "<use>"),
+            // Reaches outside.
+            ("<image href=\"http://example.com/x.png\"/>", "<image>"),
+            (
+                "<rect fill=\"url(http://example.com/)\"/>",
+                "outside itself",
+            ),
+            ("<a href=\"x\"><rect/></a>", "<a>"),
+            ("<script>1</script>", "<script>"),
+            ("<svg:rect/>", "<svg:rect>"),
+            ("<!-- note --><rect/>", "a comment"),
+            (
+                "<?xml-stylesheet href=\"x\"?><rect/>",
+                "processing instruction",
+            ),
+            ("<text>&bomb;</text>", "an entity of its own"),
+        ] {
+            let reason = refused(&svg(inside));
+            assert!(reason.contains(why), "{inside}: {reason}");
+        }
+        assert!(refused("<!DOCTYPE svg [<!ENTITY a \"aaaa\">]><svg>&a;</svg>").contains("open"));
+        assert!(refused("<svg><rect/>").contains("does not close"));
+        assert!(refused("<SVG></SVG>").contains("does not open"));
+        assert!(refused(&svg(&"<rect/>".repeat(400_000))).contains("bytes"));
+
+        let engine = base64::engine::general_purpose::STANDARD;
+        let animated = png_of(&[(b"IHDR", 13), (b"acTL", 8), (b"IDAT", 4), (b"IEND", 0)]);
+        assert!(refused(&engine.encode(&animated)).contains("animated"));
+        let cut = png_of(&[(b"IHDR", 13), (b"IDAT", 4)]);
+        assert!(refused(&engine.encode(&cut)).contains("not whole"));
     }
 
     fn cells(rows: &[&[&str]]) -> Vec<Vec<String>> {

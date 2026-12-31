@@ -98,15 +98,26 @@
      bar (a column is named by its caption, not by colour); text in the
      page's text colours, never the bar's. */
   .chart { --series-1: #338ced; margin-top: 12px; white-space: normal; }
-  .chart svg { display: block; }
-  .chart .bar { fill: var(--series-1); }
-  .chart .hit { fill: transparent; }
-  .chart .row:hover .hit { fill: rgba(255,255,255,0.07); }
-  .chart .zero { stroke: var(--dim); stroke-width: 1; }
-  .chart text { font-family: var(--mono); font-size: 11px; fill: var(--text); }
-  .chart text.label { fill: var(--dim); }
+  /* Laid out by the page at whatever width the pane has, so no bar's end
+     and no label can fall outside what is seen. */
+  .chart .bars { display: grid; grid-template-columns: minmax(60px, 30%) minmax(40px, 1fr) minmax(40px, max-content); column-gap: 8px; row-gap: 2px; align-items: center; font-family: var(--mono); font-size: 11px; }
+  .chart .name { color: var(--dim); text-align: right; overflow-wrap: anywhere; }
+  .chart .value { color: var(--text); overflow-wrap: anywhere; }
+  .chart .track { position: relative; height: 16px; }
+  .chart .bar { position: absolute; top: 2px; height: 12px; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
+  .chart .bar.below { border-radius: 4px 0 0 4px; }
+  .chart .zero { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--dim); }
+  /* Words that come from the result, wherever einmo's own words stand
+     beside them: boxed, so they cannot be read as einmo speaking. */
+  .from-result { display: inline-block; font-family: var(--mono); font-size: 11px; color: var(--text); border: 1px dotted var(--dim); padding: 0 4px; overflow-wrap: anywhere; }
+  .chart .heading-choice { font-size: 11px; color: var(--dim); margin: 4px 0; }
+  /* A picture is drawn by the result, not by einmo: a striped frame runs
+     the whole way round it, which nothing inside the picture can paint. */
   .picture { margin-top: 12px; white-space: normal; }
-  .picture img { display: block; max-width: 100%; max-height: 60vh; background: #fff; border: 1px solid var(--border); }
+  .picture .frame { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 10px; background: repeating-linear-gradient(45deg, #b8860b 0 8px, #1a1a2e 8px 16px); }
+  .picture .frame-note { font-size: 11px; font-weight: bold; color: #e0b040; margin: 2px 0; }
+  .picture img { display: block; max-width: 100%; max-height: 60vh; background: #fff; }
+  .picture-not-shown { margin-top: 12px; white-space: normal; font-size: 11px; color: #e0b040; }
 </style>
 </head>
 <body>
@@ -360,10 +371,12 @@ async function selectCase(idx) {
     let input = null;
     let rendered = [];
     let pictures = [];
+    let notShown = [];
     try {
       const body = await api('GET', `/einmo/${sessionId}/cases/${caseSeg(c)}/body/${stage}`);
       rendered = body.rendered || [];
       pictures = body.images || [];
+      notShown = body.pictures_not_shown || [];
       // The input is shown once, in its own pane, and left out of the
       // stage panes, so what differs between stages is what is read.
       const found = body.sections.find(s => s[0] === 'INPUT');
@@ -383,7 +396,16 @@ async function selectCase(idx) {
       const into = r.section === 'INPUT' ? inputPane : pane;
       if (r.section === 'INPUT' && stage !== 'output') continue;
       into.appendChild(renderedTable(r));
-      if (r.chart) for (const series of r.chart.series) into.appendChild(renderedBars(r, series));
+      const charts = renderedCharts(c, r);
+      if (charts) into.appendChild(charts);
+    }
+    for (const refused of notShown) {
+      const into = refused.section === 'INPUT' ? inputPane : pane;
+      if (refused.section === 'INPUT' && stage !== 'output') continue;
+      const note = document.createElement('div');
+      note.className = 'picture-not-shown';
+      note.textContent = `${refused.section} looks like a picture and is NOT SHOWN as one: ${visible(refused.reason)}. Read the text above.`;
+      into.appendChild(note);
     }
     for (const image of pictures) {
       const into = image.section === 'INPUT' ? inputPane : pane;
@@ -687,69 +709,129 @@ function caseSeg(c) {
 
 // A rendered section, drawn with elements made here: every cell is set as
 // text, so nothing in a result can arrive as markup.
+// Whether the reviewer has said row 1 of a table is headings, by case
+// and section. einmo does not guess: a guess once left a row of data
+// out of the bars.
+const headingChoice = new Map();
+
+// Words from a result, boxed and cut to a length, to stand beside
+// einmo's own.
+function fromResult(text, most) {
+  const el = document.createElement('span');
+  el.className = 'from-result';
+  const shown = visible(text);
+  el.textContent = shown.length > most ? `${shown.slice(0, most)}… (${shown.length} characters; in full in the table above)` : shown;
+  return el;
+}
+
+// The bars of a table's numeric columns, with the reviewer's choice of
+// whether row 1 is headings.
+function renderedCharts(c, r) {
+  if (!r.chart && !r.chart_without_first_row) return null;
+  const key = `${c.id}\u0000${r.section}`;
+  const headed = Boolean(r.chart_without_first_row) && headingChoice.get(key) === true;
+  const chart = headed ? r.chart_without_first_row : r.chart;
+  const all = document.createElement('div');
+  all.className = 'chart';
+  if (r.chart_without_first_row) {
+    const choice = document.createElement('label');
+    choice.className = 'heading-choice';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = headed;
+    box.addEventListener('change', () => {
+      headingChoice.set(key, box.checked);
+      if (currentIdx >= 0) selectCase(currentIdx);
+    });
+    choice.appendChild(box);
+    choice.appendChild(document.createTextNode(` row 1 of ${r.section} is headings, not data (your choice; einmo does not guess)`));
+    all.appendChild(choice);
+  }
+  if (!chart) {
+    const none = document.createElement('div');
+    none.className = 'rendered-caption';
+    none.textContent = `${r.section} has no bars with row 1 counted as data: no column is plain numbers from its first row down.`;
+    all.appendChild(none);
+    return all;
+  }
+  for (const series of chart.series) all.appendChild(renderedBars(r, chart, series));
+  if (chart.not_drawn) {
+    const more = document.createElement('div');
+    more.className = 'rendered-caption';
+    more.textContent = `${chart.not_drawn} more numeric column(s) of ${r.section} are not drawn.`;
+    all.appendChild(more);
+  }
+  return all;
+}
+
 // One numeric column of a table as horizontal bars. The server computed
 // where each bar ends (thousandths of a scale that includes zero); every
-// label here is a cell as written. Drawn with SVG elements made one by
-// one: no text from a result is ever parsed as markup.
-function renderedBars(r, series) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const make = (tag, attrs, text) => {
-    const el = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-    if (text !== undefined) el.textContent = text;
-    return el;
-  };
-  const chart = r.chart;
+// label is a cell as written, in full. Made of elements built one by one:
+// no text from a result is ever parsed as markup, and none stands inside
+// one of einmo's own sentences.
+function renderedBars(r, chart, series) {
   const figure = document.createElement('div');
-  figure.className = 'chart';
   const caption = document.createElement('div');
   caption.className = 'rendered-caption';
-  const named = series.name === null ? '' : ` “${visible(series.name)}”`;
-  caption.textContent = `${r.section} column ${series.column}${named} as bars — least ${visible(series.least)}, greatest ${visible(series.greatest)}. `
-    + 'Lengths are computed from the cells; the labels are the cells as written. '
-    + (chart.heading_rows ? 'Row 1 is taken as headings: its cells are not numbers. ' : '')
-    + (chart.not_drawn && series === chart.series[chart.series.length - 1] ? `${chart.not_drawn} more numeric column(s) are not drawn. ` : '')
-    + 'A view of the text above, which is what is signed.';
+  caption.appendChild(document.createTextNode(`${r.section} column ${series.column} as bars`));
+  if (series.name !== null) {
+    caption.appendChild(document.createTextNode(', under the heading cell '));
+    caption.appendChild(fromResult(series.name, 60));
+  }
+  caption.appendChild(document.createTextNode(' — least '));
+  caption.appendChild(fromResult(series.least, 60));
+  caption.appendChild(document.createTextNode(' greatest '));
+  caption.appendChild(fromResult(series.greatest, 60));
+  caption.appendChild(document.createTextNode(
+    '. Lengths are computed from the cells on a scale that includes zero; a value too small to see at this scale has a tick. '
+    + (chart.heading_rows ? 'Row 1 is left out as headings, as you chose. ' : 'Every row is drawn as data. ')
+    + (r.renderer === 'csv' ? 'The text was divided at every comma: a number written with one (1,000 or 0,95) is not one cell. ' : '')
+    + 'A view of the text above, which is what is signed.'));
   figure.appendChild(caption);
-  const rows = series.cells.length;
-  const LABEL = 120, PLOT = 220, VALUE = 110, ROW = 18, BAR = 12;
-  const svg = make('svg', { width: LABEL + PLOT + VALUE, height: rows * ROW + 4, role: 'img' });
-  svg.setAttribute('aria-label', caption.textContent);
-  const x = (at) => LABEL + (at / 1000) * PLOT;
-  const short = (text, most) => (text.length > most ? text.slice(0, most - 1) + '…' : text);
-  // Every value written out only where there is room to read them all.
-  const writeValues = rows <= 24;
-  for (let i = 0; i < rows; i++) {
+  const bars = document.createElement('div');
+  bars.className = 'bars';
+  bars.setAttribute('role', 'img');
+  bars.setAttribute('aria-label', `${r.section} column ${series.column} as bars`);
+  const add = (cls, text) => {
+    const el = document.createElement('div');
+    el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    bars.appendChild(el);
+    return el;
+  };
+  for (let i = 0; i < series.cells.length; i++) {
     const cell = visible(series.cells[i]);
     const name = chart.labels ? visible(chart.labels[i]) : `row ${i + 1 + chart.heading_rows}`;
-    const y = 2 + i * ROW;
-    const row = make('g', { class: 'row' });
-    row.appendChild(make('title', {}, `${name}: ${cell}`));
-    row.appendChild(make('rect', { class: 'hit', x: 0, y, width: LABEL + PLOT + VALUE, height: ROW }));
-    row.appendChild(make('text', { class: 'label', x: LABEL - 6, y: y + 13, 'text-anchor': 'end' }, short(name, 17)));
-    const from = x(series.zero), to = x(series.at[i]);
-    const top = y + (ROW - BAR) / 2, len = Math.abs(to - from);
-    if (len >= 1) {
-      // Square at zero, rounded at the value's end.
-      const rad = Math.min(4, len), dir = to >= from ? 1 : -1;
-      row.appendChild(make('path', { class: 'bar', d:
-        `M${from},${top} H${to - dir * rad} Q${to},${top} ${to},${top + rad} V${top + BAR - rad} Q${to},${top + BAR} ${to - dir * rad},${top + BAR} H${from} Z` }));
+    const most = 200;
+    const label = add('name', name.length > most ? `${name.slice(0, most)}… (${name.length} characters)` : name);
+    label.title = `${name}: ${cell}`;
+    const track = add('track');
+    track.title = `${name}: ${cell}`;
+    // A plain decimal is zero exactly when it has no digit but 0.
+    if (/[1-9]/.test(series.cells[i])) {
+      const bar = document.createElement('div');
+      const below = series.cells[i].startsWith('-');
+      const length = Math.abs(series.at[i] - series.zero) / 10;
+      bar.className = below ? 'bar below' : 'bar';
+      // Anchored at zero on its own side; never narrower than a tick.
+      if (below) bar.style.right = `${100 - series.zero / 10}%`;
+      else bar.style.left = `${series.zero / 10}%`;
+      bar.style.width = `${length}%`;
+      track.appendChild(bar);
     }
-    if (writeValues) {
-      const right = to >= from;
-      // A bar that runs left of zero is labelled on the other side of the
-      // zero line: at its tip the value would lie over the row's name.
-      row.appendChild(make('text', { x: (right ? to : from) + 5, y: y + 13, 'text-anchor': 'start' }, short(cell, 14)));
-    }
-    svg.appendChild(row);
+    const zero = document.createElement('div');
+    zero.className = 'zero';
+    zero.style.left = `${series.zero / 10}%`;
+    track.appendChild(zero);
+    add('value', cell);
   }
-  svg.appendChild(make('line', { class: 'zero', x1: x(series.zero), x2: x(series.zero), y1: 0, y2: rows * ROW + 4 }));
-  figure.appendChild(svg);
+  figure.appendChild(bars);
   return figure;
 }
 
 // A section that is a picture, shown as one. In an <img> a browser runs
-// no script from the picture and loads nothing for it.
+// no script from the picture and loads nothing for it; the server sends
+// only pictures that are the same at every moment and every width.
 function renderedPicture(image) {
   const figure = document.createElement('div');
   figure.className = 'picture';
@@ -757,11 +839,22 @@ function renderedPicture(image) {
   caption.className = 'rendered-caption';
   caption.textContent = `${image.section} as a picture (${image.media}, ${image.bytes} byte(s), sha256 ${image.digest.slice(0, 16)}…) — the browser's drawing of the text above, which is what is signed`;
   figure.appendChild(caption);
+  const note = (text) => {
+    const el = document.createElement('div');
+    el.className = 'frame-note';
+    el.textContent = text;
+    figure.appendChild(el);
+  };
+  note('▼ PICTURE FROM THE RESULT — everything inside the striped frame was drawn by the result, not by einmo');
+  const frame = document.createElement('div');
+  frame.className = 'frame';
   const img = document.createElement('img');
   img.alt = `${image.section} drawn as a picture`;
   img.src = `data:${image.media === 'image/png' ? 'image/png' : 'image/svg+xml'};base64,${image.base64}`;
   img.addEventListener('error', () => { caption.textContent += ' — THE BROWSER COULD NOT DRAW IT'; });
-  figure.appendChild(img);
+  frame.appendChild(img);
+  figure.appendChild(frame);
+  note('▲ end of the picture from the result');
   return figure;
 }
 

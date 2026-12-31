@@ -1574,19 +1574,24 @@ which stays and is what is signed:
 
 - **Bars.** A table with a column of plain decimal numbers (2 to 60 data
   rows) gets one small bar chart for each such column, up to four, each on
-  its own scale from zero. einmo computes where each bar ends; every label
-  is a cell as written, so `2.50` reads `2.50`. A first row whose cells
-  are not numbers is taken as headings only when no column is numeric
-  with it counted, and the chart says that it did so.
+  its own scale, which includes zero. einmo computes where each bar ends;
+  every label is a cell as written, so `2.50` reads `2.50`. einmo does not
+  guess which row is headings: the reviewer ticks "row 1 is headings", and
+  until then a column under a heading has no bars. A number of more than
+  15 significant digits, or with a leading zero, is not drawn.
 - **Pictures.** A section whose text is an SVG document, or a PNG in
-  base64, is shown as a picture, with its size and SHA-256. The browser
-  draws it inside an `<img>`, where it runs no script from the picture
-  and loads nothing for it; an SVG that declares entities is not drawn.
-  The page's security policy gains `img-src data:` for this and nothing
-  else.
+  base64, is shown as a picture, with its size and SHA-256, inside a
+  striped frame that marks it as the result's drawing and not einmo's.
+  The browser draws it inside an `<img>`, where it runs no script and
+  loads nothing. Only a picture that is the same at every moment and every
+  width is shown: an SVG of shapes, text and gradients, with no animation,
+  style, `<use>`, embedded image or `<foreignObject>`; a PNG that is not
+  animated. Any other is not shown, and the page says why. The page's
+  security policy gains `img-src data:` for this and nothing else.
 
-The body a client fetches carries the chart inside each `rendered` entry
-and the pictures in `images`. The TUI client draws neither.
+The body a client fetches carries `chart` and `chart_without_first_row`
+inside each `rendered` entry, the pictures in `images`, and those not
+shown in `pictures_not_shown`. The TUI client draws none of it.
 
 ### Reviewing with the TUI client
 
@@ -2696,6 +2701,12 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31 (prototype branch, charts, after review)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Charts and pictures in the review page (prototype)"
+corrected after its independent review: no heading guess, which numbers
+and which pictures are shown.
 
 **Date**: 2026-12-31 (prototype branch, charts)
 **Updated By**: Claude Code (Fable 5.2)

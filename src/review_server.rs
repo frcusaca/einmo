@@ -359,6 +359,10 @@ pub struct BodyResponse {
     /// (`EIMP-22` §S.5, prototype.) The sections that are pictures.
     #[serde(default)]
     pub images: Vec<RenderedImage>,
+    /// (`EIMP-22` §S.5, prototype.) The sections that are pictures einmo
+    /// does not show, each with why.
+    #[serde(default)]
+    pub pictures_not_shown: Vec<PictureNotShown>,
     /// Where the artifact came from and who has signed it so far
     /// ([`crate::review::Provenance`]).
     #[serde(default)]
@@ -383,6 +387,20 @@ pub struct RenderedSection {
     /// where it has any and few enough rows.
     #[serde(default)]
     pub chart: Option<crate::render::Chart>,
+    /// The same with the first row left out as headings, for a reviewer
+    /// who says that is what it is. einmo does not guess.
+    #[serde(default)]
+    pub chart_without_first_row: Option<crate::render::Chart>,
+}
+
+/// (`EIMP-22` §S.5, prototype.) A section that is a picture einmo does
+/// not show, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureNotShown {
+    /// The section.
+    pub section: String,
+    /// Why it is not shown.
+    pub reason: String,
 }
 
 /// (`EIMP-22` §S.5, prototype.) One section that is a picture.
@@ -390,21 +408,27 @@ pub struct RenderedSection {
 pub struct RenderedImage {
     /// The section it is.
     pub section: String,
-    /// The picture ([`crate::render::image`]).
+    /// The picture ([`crate::render::picture`]).
     #[serde(flatten)]
     pub image: crate::render::Image,
 }
 
-fn rendered_images(sections: &[(String, String)]) -> Vec<RenderedImage> {
-    sections
-        .iter()
-        .filter_map(|(name, text)| {
-            Some(RenderedImage {
+fn rendered_images(sections: &[(String, String)]) -> (Vec<RenderedImage>, Vec<PictureNotShown>) {
+    let (mut shown, mut not_shown) = (Vec::new(), Vec::new());
+    for (name, text) in sections {
+        match crate::render::picture(text) {
+            Some(crate::render::Picture::Shown(image)) => shown.push(RenderedImage {
                 section: name.clone(),
-                image: crate::render::image(text)?,
-            })
-        })
-        .collect()
+                image,
+            }),
+            Some(crate::render::Picture::NotShown(reason)) => not_shown.push(PictureNotShown {
+                section: name.clone(),
+                reason,
+            }),
+            None => {}
+        }
+    }
+    (shown, not_shown)
 }
 
 fn rendered_sections(sections: &[(String, String)]) -> Vec<RenderedSection> {
@@ -416,7 +440,8 @@ fn rendered_sections(sections: &[(String, String)]) -> Vec<RenderedSection> {
                 section: name.clone(),
                 renderer: rendering.renderer.to_string(),
                 digest: rendering.digest(),
-                chart: crate::render::chart(&rendering),
+                chart: crate::render::chart(&rendering, 0),
+                chart_without_first_row: crate::render::chart(&rendering, 1),
                 header: rendering.header,
                 rows: rendering.rows,
             })
@@ -488,9 +513,11 @@ async fn case_body(
 ) -> Result<Json<BodyResponse>, ApiError> {
     let review = state.get(session)?;
     let body = review.body(&id, stage).map_err(ApiError::from)?;
+    let (images, pictures_not_shown) = rendered_images(&body.sections);
     Ok(Json(BodyResponse {
         rendered: rendered_sections(&body.sections),
-        images: rendered_images(&body.sections),
+        images,
+        pictures_not_shown,
         sections: body.sections,
         provenance: body.provenance.into(),
     }))
@@ -1861,11 +1888,18 @@ mod tests {
             ("NOTES".to_string(), "x,y\nu,v\n".to_string()),
         ];
         let rendered = rendered_sections(&sections);
-        let chart = rendered[0].chart.as_ref().expect("a chart");
+        // Under a heading the column is not numbers: no chart until the
+        // reviewer says row 1 is headings.
+        assert_eq!(rendered[0].chart, None);
+        let chart = rendered[0]
+            .chart_without_first_row
+            .as_ref()
+            .expect("a chart");
         assert_eq!(chart.heading_rows, 1);
         assert_eq!(chart.series[0].cells, ["1", "3"]);
-        assert_eq!(rendered[1].chart, None, "no numeric column, no chart");
-        let images = rendered_images(&sections);
+        assert_eq!(rendered[1].chart_without_first_row, None);
+        let (images, not_shown) = rendered_images(&sections);
+        assert!(not_shown.is_empty());
         let [only] = &images[..] else {
             panic!("{images:?}");
         };
@@ -1873,6 +1907,13 @@ mod tests {
             (only.section.as_str(), only.image.media.as_str()),
             ("OUTPUT", "image/svg+xml")
         );
+        let moving = vec![(
+            "OUTPUT".to_string(),
+            "<svg><rect><animate/></rect></svg>".to_string(),
+        )];
+        let (images, not_shown) = rendered_images(&moving);
+        assert!(images.is_empty());
+        assert!(not_shown[0].reason.contains("<animate>"), "{not_shown:?}");
         let json = serde_json::to_value(only).unwrap();
         assert_eq!(json["bytes"], svg.len());
 
