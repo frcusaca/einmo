@@ -1845,6 +1845,45 @@ mod tests {
         // A response from before this field existed still reads.
         let old: BodyResponse = serde_json::from_str(r#"{"sections":[["OUTPUT","x"]]}"#).unwrap();
         assert!(old.rendered.is_empty());
+        assert!(old.images.is_empty());
+    }
+
+    /// (`EIMP-22` §S.5, prototype.) A table with a numeric column carries
+    /// its chart; a section that is a picture comes back as one; and the
+    /// page's policy lets a picture be shown from the page's own data and
+    /// from nowhere else.
+    #[test]
+    fn a_numeric_table_carries_a_chart_and_a_picture_section_is_sent_as_one() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>\n";
+        let sections = vec![
+            ("INPUT".to_string(), "name,n\na,1\nb,3\n".to_string()),
+            ("OUTPUT".to_string(), svg.to_string()),
+            ("NOTES".to_string(), "x,y\nu,v\n".to_string()),
+        ];
+        let rendered = rendered_sections(&sections);
+        let chart = rendered[0].chart.as_ref().expect("a chart");
+        assert_eq!(chart.heading_rows, 1);
+        assert_eq!(chart.series[0].cells, ["1", "3"]);
+        assert_eq!(rendered[1].chart, None, "no numeric column, no chart");
+        let images = rendered_images(&sections);
+        let [only] = &images[..] else {
+            panic!("{images:?}");
+        };
+        assert_eq!(
+            (only.section.as_str(), only.image.media.as_str()),
+            ("OUTPUT", "image/svg+xml")
+        );
+        let json = serde_json::to_value(only).unwrap();
+        assert_eq!(json["bytes"], svg.len());
+
+        let policy = review_page_headers()
+            .iter()
+            .find(|(name, _)| *name == header::CONTENT_SECURITY_POLICY)
+            .map(|(_, value)| (*value).to_string())
+            .unwrap();
+        assert!(policy.contains("default-src 'none'"), "{policy}");
+        assert!(policy.contains("img-src data:;"), "{policy}");
+        assert!(!policy.contains("http"), "{policy}");
     }
 
     #[tokio::test]

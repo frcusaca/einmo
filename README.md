@@ -1566,6 +1566,28 @@ was shown. Cells are data; the page makes the table elements itself and
 sets each cell as text, so nothing in a result can arrive as markup. The
 diff view still compares text, and the TUI client does not draw tables.
 
+### Charts and pictures in the review page (prototype)
+
+PROTOTYPE (`EIMP-22` §S.5, a draft; on the `eimp-22-charts-prototype`
+branch). Two more views of a section, each below the section's text,
+which stays and is what is signed:
+
+- **Bars.** A table with a column of plain decimal numbers (2 to 60 data
+  rows) gets one small bar chart for each such column, up to four, each on
+  its own scale from zero. einmo computes where each bar ends; every label
+  is a cell as written, so `2.50` reads `2.50`. A first row whose cells
+  are not numbers is taken as headings only when no column is numeric
+  with it counted, and the chart says that it did so.
+- **Pictures.** A section whose text is an SVG document, or a PNG in
+  base64, is shown as a picture, with its size and SHA-256. The browser
+  draws it inside an `<img>`, where it runs no script from the picture
+  and loads nothing for it; an SVG that declares entities is not drawn.
+  The page's security policy gains `img-src data:` for this and nothing
+  else.
+
+The body a client fetches carries the chart inside each `rendered` entry
+and the pictures in `images`. The TUI client draws neither.
+
 ### Reviewing with the TUI client
 
 ```bash
@@ -2674,6 +2696,11 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31 (prototype branch, charts)
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Charts and pictures in the review page (prototype)" — on
+the `eimp-22-charts-prototype` branch only.
 
 **Date**: 2026-12-30 (merged, 2)
 **Updated By**: Claude Code (Fable 5.2)
