@@ -54,6 +54,7 @@ mod suite;
 mod suite_lock;
 mod transitions;
 mod verify;
+mod what_if;
 
 pub use case::{EinmoCase, PromoteOutcome, StageAgreement, StagePairAgreement};
 pub use census::{

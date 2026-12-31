@@ -637,6 +637,11 @@ pub struct EinmoReview {
 }
 
 impl EinmoReview {
+    /// The suite's configuration, as this review reads it.
+    pub(crate) fn config(&self) -> &TestConfig {
+        &self.config
+    }
+
     /// Open a review session over `suite` with the default options
     /// (`ReviewMode::Full`, no filter — `EIMP-2`'s original unfiltered
     /// behavior), under a fresh, randomly generated session id.

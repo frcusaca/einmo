@@ -1333,7 +1333,7 @@ fn cmd_compare(args: CompareArgs) -> Result<ExitCode> {
 /// Where `path` will be once made, with every link in the part of it that
 /// exists followed: the deepest ancestor that exists, canonical, and the
 /// rest appended. Nothing is created.
-fn resolved_before_creation(path: &Path) -> Result<PathBuf> {
+pub(crate) fn resolved_before_creation(path: &Path) -> Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -1371,7 +1371,7 @@ fn resolved_before_creation(path: &Path) -> Result<PathBuf> {
 /// Renames a what-if run's directories away from a suite's names when
 /// dropped, on every way out of the run that unwinds: what is left must
 /// not be laid out as a suite.
-struct NotASuite<'a>(&'a Path);
+pub(crate) struct NotASuite<'a>(pub(crate) &'a Path);
 
 impl Drop for NotASuite<'_> {
     fn drop(&mut self) {
@@ -1383,6 +1383,41 @@ impl Drop for NotASuite<'_> {
             let _ = std::fs::remove_dir(self.0.join(stage.dir_name()));
         }
     }
+}
+/// Where a what-if run may go: `out` with every link resolved, refused if
+/// it is inside the suite or holds part of it — wherever the suite's
+/// directories really are (a stage directory may be a link) — or if it
+/// exists and is not empty. Makes nothing and removes nothing.
+pub(crate) fn outside_the_suite(config: &TestConfig, out: &Path) -> Result<PathBuf> {
+    let refuse = |why: String| Err(EinmoError::Config(format!("{why}. Nothing was run")));
+    let shown_out = out.display().to_string();
+    let out = resolved_before_creation(&out)?;
+    let mut of_the_suite = vec![config.work_dir().to_path_buf(), config.input_path()];
+    of_the_suite.extend(Stage::ALL.iter().map(|&stage| config.stage_dir(stage)));
+    of_the_suite.push(config.stage_dir_for_notes());
+    for dir in of_the_suite {
+        // One that does not exist holds nothing a run could touch.
+        let Ok(dir) = dir.canonicalize() else {
+            continue;
+        };
+        if out.starts_with(&dir) || dir.starts_with(&out) {
+            return refuse(format!(
+                "`{shown_out}` is inside the suite, or holds part of it (`{}`): a what-if run \
+                 goes outside the suite",
+                dir.display()
+            ));
+        }
+    }
+    match std::fs::read_dir(&out) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
+                return refuse(format!("`{shown_out}` exists and is not empty"));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return refuse(format!("`{shown_out}` cannot be used: {e}")),
+    }
+    Ok(out)
 }
 
 /// (`EIMP-22` §S.10, prototype.) `einmo what-if`: run the evaluator in a
@@ -1415,33 +1450,7 @@ fn cmd_what_if(args: WhatIfArgs) -> Result<ExitCode> {
             .map_or(0, |since| since.as_nanos());
         std::env::temp_dir().join(format!("einmo-what-if-{}-{moment}", std::process::id()))
     });
-    let shown_out = out.display().to_string();
-    let out = resolved_before_creation(&out)?;
-    let mut of_the_suite = vec![config.work_dir().to_path_buf(), config.input_path()];
-    of_the_suite.extend(Stage::ALL.iter().map(|&stage| config.stage_dir(stage)));
-    of_the_suite.push(config.stage_dir_for_notes());
-    for dir in of_the_suite {
-        // One that does not exist holds nothing a run could touch.
-        let Ok(dir) = dir.canonicalize() else {
-            continue;
-        };
-        if out.starts_with(&dir) || dir.starts_with(&out) {
-            return refuse(format!(
-                "`{shown_out}` is inside the suite, or holds part of it (`{}`): a what-if run \
-                 goes outside the suite",
-                dir.display()
-            ));
-        }
-    }
-    match std::fs::read_dir(&out) {
-        Ok(mut entries) => {
-            if entries.next().is_some() {
-                return refuse(format!("`{shown_out}` exists and is not empty"));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return refuse(format!("`{shown_out}` cannot be used: {e}")),
-    }
+    let out = outside_the_suite(&config, &out)?;
 
     // The case asked about, and the input to run it on.
     let inputs = crate::stage::walk_input_tree(&config.input_path(), config.walk_depth_limit())?;
@@ -1801,7 +1810,7 @@ fn visible_text(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-fn section_line_diff(left: &str, right: &str) -> String {
+pub(crate) fn section_line_diff(left: &str, right: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let diff = similar::TextDiff::from_lines(left, right);
@@ -2808,13 +2817,13 @@ fn prompt_tty() -> Result<String> {
     }
 }
 
-struct CommandEvaluator {
-    command: String,
+pub(crate) struct CommandEvaluator {
+    pub(crate) command: String,
     /// The per-case time limit, if one is set. The evaluator — and
     /// everything it started — is killed when it is reached: otherwise the
     /// limit could only label a slow case after it finished, and one that
     /// never finishes would hold the whole run.
-    limit: Option<std::time::Duration>,
+    pub(crate) limit: Option<std::time::Duration>,
 }
 
 /// Kill every process in the group `pgid`. Asked of the system's `kill`:

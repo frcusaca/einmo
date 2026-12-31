@@ -64,6 +64,16 @@ pub enum ApiError {
     /// An underlying einmo operation failed (verification, I/O, config).
     #[error(transparent)]
     Einmo(#[from] crate::error::EinmoError),
+    /// A what-if run was asked of a server not started with a command to
+    /// run (`EIMP-22` §S.13, prototype).
+    #[error(
+        "this server runs no what-if: it was not started with `--what-if-command`. A command \
+         is never taken from a request"
+    )]
+    WhatIfOff,
+    /// A what-if run was asked for while another is running.
+    #[error("a what-if run is already under way on this server; one runs at a time")]
+    WhatIfBusy,
 }
 
 impl IntoResponse for ApiError {
@@ -71,6 +81,8 @@ impl IntoResponse for ApiError {
         let status = match &self {
             ApiError::UnknownSession(_) | ApiError::UnknownCase(_) => StatusCode::NOT_FOUND,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            ApiError::WhatIfOff => StatusCode::FORBIDDEN,
+            ApiError::WhatIfBusy => StatusCode::CONFLICT,
             ApiError::Einmo(crate::error::EinmoError::InvalidId(_)) => StatusCode::BAD_REQUEST,
             ApiError::Einmo(crate::error::EinmoError::NoKey(_)) => StatusCode::BAD_REQUEST,
             ApiError::Einmo(crate::error::EinmoError::Config(_)) => StatusCode::BAD_REQUEST,
@@ -159,9 +171,29 @@ struct SessionEntry {
 pub struct AppState {
     sessions: RwLock<HashMap<SessionId, SessionEntry>>,
     next_id: std::sync::atomic::AtomicU64,
+    /// The command a what-if run executes, if whoever started the server
+    /// gave one (`EIMP-22` §S.13, prototype). Never set from a request.
+    what_if_command: Option<String>,
+    /// Held while a what-if run is under way: one at a time.
+    what_if_running: tokio::sync::Mutex<()>,
 }
 
+/// How long a what-if run from the page may take when the suite sets no
+/// per-case limit of its own.
+const WHAT_IF_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl AppState {
+    /// A server that may run a what-if from the page, with `command` as
+    /// the evaluator — the same string `einmo generate --command` takes.
+    /// It is the only command the server will ever run.
+    #[must_use]
+    pub fn with_what_if_command(command: impl Into<String>) -> Self {
+        AppState {
+            what_if_command: Some(command.into()),
+            ..AppState::default()
+        }
+    }
+
     /// Open a new session over `suite` and register it. Returns the id the
     /// client will address it by.
     pub fn create_session(&self, suite: impl Into<std::path::PathBuf>) -> SessionId {
@@ -1143,6 +1175,65 @@ async fn retract_case(
     Ok(StatusCode::OK)
 }
 
+/// `GET /einmo/{session}/what-if` response: whether this server runs
+/// what-if, and with what.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WhatIfAvailable {
+    /// The command a run executes, exactly; none if the server runs none.
+    pub command: Option<String>,
+    /// The longest a run may take, in seconds, when the suite sets no
+    /// per-case limit.
+    pub limit_seconds: u64,
+}
+
+/// `POST /einmo/{session}/cases/{id}/what-if` request body.
+#[derive(Debug, Deserialize)]
+pub struct WhatIfRequest {
+    /// The input to run the case on, in place of the suite's.
+    pub input: String,
+}
+
+async fn what_if_available(
+    State(state): State<Arc<AppState>>,
+    Path(session): Path<SessionId>,
+) -> Result<Json<WhatIfAvailable>, ApiError> {
+    state.get(session)?;
+    Ok(Json(WhatIfAvailable {
+        command: state.what_if_command.clone(),
+        limit_seconds: WHAT_IF_LIMIT.as_secs(),
+    }))
+}
+
+/// Run one case on an edited input (`EIMP-22` §S.13, prototype). The
+/// command is the server's, the run happens in a directory outside the
+/// suite that is removed afterwards, and nothing in the suite or the
+/// session changes: no decision, no event, nothing signed.
+async fn what_if_case(
+    State(state): State<Arc<AppState>>,
+    Path((session, id)): Path<(SessionId, EinmoId)>,
+    Json(req): Json<WhatIfRequest>,
+) -> Result<Json<crate::what_if::OneRun>, ApiError> {
+    let review = state.get(session)?;
+    let Some(command) = state.what_if_command.clone() else {
+        return Err(ApiError::WhatIfOff);
+    };
+    let Ok(_running) = state.what_if_running.try_lock() else {
+        return Err(ApiError::WhatIfBusy);
+    };
+    let run = tokio::task::spawn_blocking(move || {
+        crate::what_if::run_one(
+            review.config(),
+            &command,
+            &id,
+            req.input.as_bytes(),
+            WHAT_IF_LIMIT,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::BadRequest(format!("the what-if run did not finish: {e}")))??;
+    Ok(Json(run))
+}
+
 /// Build the router. `state` is shared across every route via axum's
 /// `State` extractor.
 pub fn router(state: Arc<AppState>) -> Router {
@@ -1165,6 +1256,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             put(put_decision).delete(delete_decision),
         )
         .route("/einmo/{session}/cases/{id}/claim", post(claim_case))
+        .route("/einmo/{session}/what-if", get(what_if_available))
+        .route("/einmo/{session}/cases/{id}/what-if", post(what_if_case))
         .route("/einmo/{session}/plan", get(get_plan))
         .route("/einmo/{session}/execute", post(post_execute))
         .route("/einmo/{session}/events", get(session_events))
@@ -1700,6 +1793,127 @@ mod tests {
         let cases: Vec<CaseSummary> = body_json(resp).await;
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].id, "a.foo");
+    }
+
+    /// Every file under `root`, with its bytes.
+    fn tree(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    found.push((path, bytes));
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    async fn open_session(app: &Router, suite: &std::path::Path) -> String {
+        let req = Request::post("/einmo/sessions")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "suite": suite })).unwrap(),
+            ))
+            .unwrap();
+        let created: CreateSessionResponse =
+            body_json(app.clone().oneshot(req).await.unwrap()).await;
+        created.session
+    }
+
+    async fn what_if(app: &Router, session: &str, case: &str, input: &str) -> Response {
+        let req = Request::post(format!("/einmo/{session}/cases/{case}/what-if"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "input": input })).unwrap(),
+            ))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap()
+    }
+
+    /// (`EIMP-22` §S.13, prototype.) The server runs nothing unless it was
+    /// started with a command, and a request cannot supply one.
+    #[tokio::test]
+    async fn a_what_if_run_is_refused_unless_the_server_was_started_with_a_command() {
+        let tmp = seeded_suite();
+        let app = router(Arc::new(AppState::default()));
+        let session = open_session(&app, tmp.path()).await;
+        let req = Request::get(format!("/einmo/{session}/what-if"))
+            .body(Body::empty())
+            .unwrap();
+        let available: WhatIfAvailable = body_json(app.clone().oneshot(req).await.unwrap()).await;
+        assert_eq!(available.command, None);
+
+        let before = tree(tmp.path());
+        let resp = what_if(&app, &session, "a.foo", "{2+2;}").await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        // A command in the request is not a field the server reads.
+        let req = Request::post(format!("/einmo/{session}/cases/a.foo/what-if"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"input":"x","command":"touch pwned"}"#.to_string(),
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(tree(tmp.path()), before);
+    }
+
+    /// (`EIMP-22` §S.13, prototype.) A run from the page returns the
+    /// result and how it differs from what the suite holds, and changes
+    /// nothing in the suite.
+    #[tokio::test]
+    async fn a_what_if_run_from_the_page_returns_the_result_and_changes_nothing() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::with_what_if_command("cat"));
+        let app = router(state.clone());
+        let session = open_session(&app, tmp.path()).await;
+        let req = Request::get(format!("/einmo/{session}/what-if"))
+            .body(Body::empty())
+            .unwrap();
+        let available: WhatIfAvailable = body_json(app.clone().oneshot(req).await.unwrap()).await;
+        assert_eq!(available.command.as_deref(), Some("cat"));
+        let before = tree(tmp.path());
+
+        let resp = what_if(&app, &session, "a.foo", "{2+2;}\n").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let run: crate::what_if::OneRun = body_json(resp).await;
+        assert_eq!(run.case, "a.foo");
+        assert_eq!(run.command, "cat");
+        assert_eq!(run.status, "normal");
+        assert_eq!(run.output, "{2+2;}\n");
+        assert_eq!(run.against.as_deref(), Some("output"));
+        assert!(!run.same);
+        let output = run
+            .differing
+            .iter()
+            .find(|d| d.section == "OUTPUT")
+            .expect("OUTPUT differs");
+        assert!(output.diff.contains("-{1+1;}") && output.diff.contains("+{2+2;}"));
+        assert_eq!(run.unreadable, None);
+        assert_eq!(tree(tmp.path()), before, "a what-if run changed the suite");
+
+        // A case the suite does not have: refused, nothing run.
+        let resp = what_if(&app, &session, "nope.foo", "x").await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // A held file that cannot be read is said to be so.
+        let held = tmp.path().join("output/a.foo.einmo");
+        let text = std::fs::read_to_string(&held).unwrap();
+        std::fs::write(&held, text.replacen("1+1", "1+2", 1)).unwrap();
+        let run: crate::what_if::OneRun =
+            body_json(what_if(&app, &session, "a.foo", "{2+2;}\n").await).await;
+        assert!(run.unreadable.is_some() && !run.same, "{run:?}");
+
+        // One at a time.
+        let _running = state.what_if_running.try_lock().unwrap();
+        let resp = what_if(&app, &session, "a.foo", "{2+2;}\n").await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
     }
 
     /// A row of the worklist carries a mark of the case's content, so a
