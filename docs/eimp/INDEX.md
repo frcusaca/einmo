@@ -182,6 +182,7 @@ number given.
 | 15 | Add CI (none exists): fmt, clippy, tests, `cargo audit` | Yes | Regressions like D39(b) caught before push |
 | 16 | **The "passphrase score" printed on promotion to `verified`** (D48). It measures how many bytes the passphrase adds to the compressed verified corpus, per character — so the one-letter passphrase `a` scores `1.0000`, the highest possible, on the line after the warning that it is too short; the check refuses only a passphrase that repeats text already repeating in the corpus | Remove the score, or replace it with a real strength estimate; as printed it tells a reviewer their weakest passphrase is their best | Pillar 1 (a signal reviewers can trust) |
 | 17 | ~~How far up should einmo look for an `einmo.toml`?~~ **Decided 2026-12-29: every file from the repository root down, the stricter setting winning; nothing above the root, and nothing above the suite outside a repository.** Implemented the same day (D107). Was:  Today it takes the first one in ANY directory above the suite, to the filesystem root (D58). On a shared machine a file in a common parent — `/tmp/einmo.toml` — can store a `verified` passphrase; a reviewer who runs the promotion without `--passphrase` then signs with a key someone else can derive. The gate catches it only on machines where that file is still present. **Also (D104):** only the nearest file above a suite is read, so a file planted between a suite and the repository's `einmo.toml` replaces it whole, lifting e.g. `verified_source = "interactive"`; einmo now prints a note when that happens, and does not refuse | Stop at the repository root (the first directory holding `.git`); with no repository, read only the suite's own file. And read every `einmo.toml` from the suite up to that root, the stricter setting winning, so a nearer file cannot lift a restriction. Until decided, the promotion now announces a passphrase nobody typed | Pillar 1 |
+| 18 | **Review-session signing, found by independent review 2026-12-31** (what was fixed is in README §"What a review session signs"). Left for the maintainer, each a change of behaviour or of a written file: (a) **the journal is unauthenticated** — anything running as the reviewer can append a `decide` line with a new hash; the terminal `plan` now prints the hash to compare by eye, but nothing verifies the journal. (b) **execute does not consult "never served"** — a verified promotion of bytes the session never served is warned about, not refused; the one-shot commands track no serving at all. (c) **adding a stamp to an existing same-content destination** signs the destination's bytes, whose earlier stamps can differ from the source's (`src/case.rs`, the co-sign path). (d) **a plan of only retractions or flags** executes with no `--confirm` and no `--plan`, and a retraction from `checked` also removes the `verified` attestation without the plan listing it. (e) **the default journal directory** is `$TMPDIR/einmo-journal`; if another account creates it first, decisions go unrecorded and that account's files are read on resume. | (a) authenticate entries with a per-session secret kept outside the journal, with decision 1; (b) refuse for `verified` in the page, keep the warning elsewhere; (c) co-sign only when the destination's stamps up to the source's last are byte-identical, else replace — a signing-rule change, review with decision 1; (d) require the plan digest for any plan that removes a verified artifact and list what a retraction cascades to; (e) a per-user state directory, and refuse one not owned by the user | Pillar 1 |
 
 ## The jia-sprint (current)
 
@@ -297,6 +298,12 @@ nothing is dropped — both land after `EIMP-1`:
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: §"Decisions awaiting the maintainer": added row 18 — the five
+review-session signing questions an independent review left open after its
+other findings were fixed on `jia`.
 
 **Date**: 2026-12-31 (5)
 **Updated By**: Claude Code (Fable 5.2)

@@ -711,6 +711,20 @@ pub enum DecisionRequest {
     Skip,
 }
 
+/// A [`DecisionRequest`], and optionally which bytes it is about.
+#[derive(Debug, Deserialize)]
+pub struct SeenDecisionRequest {
+    /// The decision.
+    #[serde(flatten)]
+    pub decision: DecisionRequest,
+    /// The `content` mark of the case as the client drew it (from the case
+    /// list). Given, the decision is refused if the case's artifacts are no
+    /// longer those ([`EinmoReview::decide_seen`]); left out, the decision
+    /// is about whatever is on disk when it arrives.
+    #[serde(default)]
+    pub seen: Option<String>,
+}
+
 impl From<DecisionRequest> for Decision {
     fn from(req: DecisionRequest) -> Self {
         match req {
@@ -746,10 +760,11 @@ impl From<DecisionRequest> for Decision {
 async fn put_decision(
     State(state): State<Arc<AppState>>,
     Path((session, id)): Path<(SessionId, EinmoId)>,
-    Json(req): Json<DecisionRequest>,
+    Json(req): Json<SeenDecisionRequest>,
 ) -> Result<StatusCode, ApiError> {
     let review = state.get(session)?;
-    let decision: Decision = req.into();
+    let seen = req.seen;
+    let decision: Decision = req.decision.into();
     if let Decision::Promote { to } = &decision
         && !review.can_promote_to(&id, *to)
     {
@@ -757,7 +772,16 @@ async fn put_decision(
             "{id} has no adjacent source for promotion to {to}"
         )));
     }
-    review.decide(id.clone(), decision);
+    match seen {
+        Some(seen) => {
+            review
+                .decide_seen(id.clone(), decision, &seen)
+                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        }
+        None => {
+            review.decide(id.clone(), decision);
+        }
+    }
     state.publish(
         session,
         ReviewEvent::DecisionMade {
@@ -1171,10 +1195,7 @@ async fn post_execute(
     match &req.plan {
         Some(shown) if *shown != review.plan_digest(&plan) => {
             return Err(ApiError::BadRequest(
-                "the plan is not the one that was shown: a decision, or an artifact a \
-                 decision was made on, has changed since. Nothing was done; look at the \
-                 plan again"
-                    .to_string(),
+                crate::review::PLAN_NOT_THE_ONE_SHOWN.to_string(),
             ));
         }
         None if to_verified => {
@@ -1208,7 +1229,11 @@ async fn post_execute(
             .passphrase
             .map(crate::config::KeySource::from_passphrase),
     };
-    let report = review.execute(&plan, &keys).map_err(ApiError::from)?;
+    // Compared again inside, on the reading of the decisions the execution
+    // uses: the comparison above is only the early answer.
+    let report = review
+        .execute_shown(&plan, &keys, req.plan.as_deref())
+        .map_err(ApiError::from)?;
     state.publish(
         session,
         ReviewEvent::Executed {
@@ -2507,6 +2532,37 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// A decision that says which bytes it is about is refused when the
+    /// case is no longer those.
+    #[tokio::test]
+    async fn put_decision_refuses_a_case_changed_since_it_was_shown() {
+        let tmp = seeded_suite();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+        let put = |seen: &str| {
+            Request::put(format!("/einmo/{session}/cases/a.foo/decision"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(
+                        &serde_json::json!({"kind": "promote", "to": "checked", "seen": seen}),
+                    )
+                    .unwrap(),
+                ))
+                .unwrap()
+        };
+        let resp = app.clone().oneshot(put("0000000000000000")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let req = Request::get(format!("/einmo/{session}/cases"))
+            .body(Body::empty())
+            .unwrap();
+        let cases: serde_json::Value = body_json(app.clone().oneshot(req).await.unwrap()).await;
+        assert!(cases[0]["decision"].is_null(), "{cases}");
+        let seen = cases[0]["content"].as_str().unwrap().to_string();
+        let resp = app.oneshot(put(&seen)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 
     #[tokio::test]
