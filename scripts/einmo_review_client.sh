@@ -54,8 +54,15 @@ cleanup() {
         kill "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    if [[ -n "${PRIVATE_SUITE:-}" && -n "${SOCKET:-}" ]]; then
-        rm -f "$SOCKET" "${SOCKET}.session"
+    # Only the socket of the private server this script started. $SOCKET
+    # holds the default path, or the one given with -s, until that server
+    # has reported its own: removing "$SOCKET" on an early exit deleted
+    # the socket of whatever server was running there.
+    if [[ -n "${OWN_SOCKET:-}" ]]; then
+        rm -f "$OWN_SOCKET" "${OWN_SOCKET}.session"
+    fi
+    if [[ -n "${SERVER_ERRORS:-}" ]]; then
+        rm -f "$SERVER_ERRORS"
     fi
     if [[ -n "${TMP:-}" && -d "$TMP" ]]; then
         rm -rf "$TMP"
@@ -91,8 +98,9 @@ if [[ -n "$PRIVATE_SUITE" ]]; then
         exit 1
     fi
     SOCKET_PATH_FILE="$(mktemp -t einmo_sock.XXXXXX)"
+    SERVER_ERRORS="$(mktemp -t einmo_err.XXXXXX)"
     einmo-review-server serve --private "$PRIVATE_SUITE" \
-        >"$SOCKET_PATH_FILE" 2>/dev/null &
+        >"$SOCKET_PATH_FILE" 2>"$SERVER_ERRORS" &
     SERVER_PID=$!
 
     # Poll for the socket path (server prints it as first stdout line)
@@ -100,6 +108,12 @@ if [[ -n "$PRIVATE_SUITE" ]]; then
     for _i in $(seq 1 50); do
         if [[ -s "$SOCKET_PATH_FILE" ]]; then
             SOCKET="$(head -1 "$SOCKET_PATH_FILE")"
+            OWN_SOCKET="$SOCKET"
+            break
+        fi
+        # The server gave up (not a suite, already being reviewed, ...):
+        # say what it said, rather than wait and call it a timeout.
+        if ! kill -0 "$SERVER_PID" 2>/dev/null; then
             break
         fi
         sleep 0.1
@@ -107,7 +121,8 @@ if [[ -n "$PRIVATE_SUITE" ]]; then
     rm -f "$SOCKET_PATH_FILE"
 
     if [[ -z "$SOCKET" ]]; then
-        echo "einmo_review_client: private server did not report a socket path (timed out)" >&2
+        echo "einmo_review_client: the private server did not start:" >&2
+        cat "$SERVER_ERRORS" >&2
         exit 1 # the EXIT trap (registered up front) kills $SERVER_PID
     fi
 
@@ -125,7 +140,7 @@ fi
 SESSION_FILE="${SOCKET}.session"
 if [[ ! -S "$SOCKET" ]]; then
     echo "einmo_review_client: no server socket at $SOCKET" >&2
-    echo "  Start one first:  cargo einmo-review-server --socket $SOCKET <suite>" >&2
+    echo "  Start one first:  cargo einmo-review-server serve --socket $SOCKET <suite>" >&2
     echo "  or:                einmo-review-server serve --socket $SOCKET <suite>" >&2
     echo "  or:                $0 -p <suite>  (launch a private server)" >&2
     exit 1
@@ -148,7 +163,7 @@ fi
 # live-vs-stale distinction serve_uds itself makes on the server side.
 if ! curl -sS --unix-socket "$SOCKET" -o /dev/null "http://einmo-review-client/einmo/$SESSION/cases" 2>/dev/null; then
     echo "einmo_review_client: socket $SOCKET exists but nothing is listening (stale socket file — the server was likely killed rather than shut down cleanly)" >&2
-    echo "  Start one first:  cargo einmo-review-server --socket $SOCKET <suite>" >&2
+    echo "  Start one first:  cargo einmo-review-server serve --socket $SOCKET <suite>" >&2
     exit 1
 fi
 

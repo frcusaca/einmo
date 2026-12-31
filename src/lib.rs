@@ -61,7 +61,7 @@ pub use census::{
     LEGACY_SIGNATURE_SUITE, SignerClass, SignerClassifier, SignerCount, StageCensus, StampCensus,
     classify_signer, stamp_census,
 };
-pub use cli::cli_main;
+pub use cli::{cli_main, quiet_on_a_closed_pipe};
 pub use collation::Collation;
 pub use compare::{ComparisonResult, DiffEntry, MatchSections, compare};
 pub use config::{
