@@ -110,7 +110,9 @@ impl<S: EinmoStorage> EinmoSuite<S> {
             Some(ids) => ids.iter().filter_map(|id| self.case(id)).collect(),
             None => self
                 .cases()
-                .filter(|c| filter.is_none_or(|f| c.id().as_str().contains(f)))
+                .filter(|c| {
+                    filter.is_none_or(|f| crate::transitions::filter_matches(c.id().as_str(), f))
+                })
                 .collect(),
         }
     }

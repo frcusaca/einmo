@@ -53,7 +53,10 @@ pub enum EinmoError {
     Stamp(String),
 
     /// A stage or stage-directory name failed validation (`[A-Za-z0-9_-]+`).
-    #[error("invalid stage name {0:?}: must match [A-Za-z0-9_-]+")]
+    #[error(
+        "invalid stage name {0:?}: a stage is generated, output, checked or verified (and a \
+         stage directory's own name must match [A-Za-z0-9_-]+)"
+    )]
     InvalidStageName(String),
 
     /// A case identifier ([`crate::stage::EinmoId`]) failed validation or

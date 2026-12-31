@@ -98,6 +98,11 @@ struct ServeArgs {
     /// a replacement. Requires `--token`.
     #[arg(long, requires = "token")]
     tcp: Option<SocketAddr>,
+    /// Continue the journal of an earlier `serve` (the name it printed as
+    /// `journal`): the decisions made then and never carried out are
+    /// pending again. For picking a review up after the server died.
+    #[arg(long)]
+    session: Option<String>,
     /// The bearer token TCP clients must present
     /// (`Authorization: Bearer <token>`). Required when `--tcp` is given;
     /// meaningless (and ignored) without it.
@@ -257,6 +262,7 @@ fn main() -> ExitCode {
 /// on the calling thread.
 #[must_use = "the exit code is the only report of whether the command succeeded"]
 fn cli_main(args: Vec<OsString>) -> ExitCode {
+    einmo::quiet_on_a_closed_pipe();
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
         Err(e) => {
@@ -360,8 +366,32 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
     }
 
     let state = std::sync::Arc::new(einmo::AppState::default());
-    let session = state.create_session(&args.suite);
+    let session = match &args.session {
+        None => state.create_session(&args.suite),
+        Some(journal) => match state.create_session_resuming(&args.suite, journal) {
+            Ok(session) => session,
+            Err(e) => {
+                eprintln!("einmo-review-server: cannot continue journal {journal}: {e}");
+                drop(suite_lock);
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let uds_app = einmo::router(state.clone());
+
+    // Bound before anything is announced: a port that is taken is an
+    // error here, not an address printed that some other server answers.
+    let tcp_listener = match args.tcp {
+        Some(requested) => match einmo::bind_tcp(requested).await {
+            Ok(listener) => Some(listener),
+            Err(e) => {
+                eprintln!("einmo-review-server: cannot listen on {requested}: {e}");
+                drop(suite_lock);
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
 
     let session_file = session_file_path(&socket_path);
     if let Err(e) = std::fs::write(&session_file, session.to_string()) {
@@ -390,16 +420,26 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
     // running, not just the first one awaited.
     let (shutdown_tx, _) = tokio::sync::broadcast::channel::<()>(1);
 
-    let tcp_handle = match (args.tcp, args.token.clone()) {
-        (Some(requested), Some(token)) => {
-            // Bound before anything is printed: asked for port 0, the
-            // address a person is told to open is the one that answers.
-            let bound = einmo::bind_tcp(requested).await;
-            let addr = bound
-                .as_ref()
-                .ok()
-                .and_then(|listener| listener.local_addr().ok())
-                .unwrap_or(requested);
+    if let Some(journal) = state.journal_of(session) {
+        eprintln!(
+            "einmo-review-server: journal {journal} (if this server dies, continue with: \
+             serve --session {journal})"
+        );
+    }
+
+    let tcp_handle = match (tcp_listener, args.token.clone()) {
+        (Some(bound), Some(token)) => {
+            // Asked for port 0, the address a person is told to open is
+            // the one that answers.
+            let addr = match bound.local_addr() {
+                Ok(addr) => addr,
+                Err(e) => {
+                    eprintln!("einmo-review-server: cannot read the TCP address: {e}");
+                    let _ = std::fs::remove_file(&session_file);
+                    drop(suite_lock);
+                    return ExitCode::FAILURE;
+                }
+            };
             eprintln!(
                 "einmo-review-server: TCP {addr}{}",
                 if args.allow_insecure_tcp_verified_passphrase {
@@ -415,20 +455,24 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
                 "einmo-review-server: open http://{addr}/review/{session}#token={}",
                 fragment_encoded(&token)
             );
-            let tcp_app =
-                einmo::router_tcp(state, token, args.allow_insecure_tcp_verified_passphrase);
+            let tcp_app = einmo::router_tcp(
+                state.clone(),
+                token,
+                args.allow_insecure_tcp_verified_passphrase,
+            );
             let mut rx = shutdown_tx.subscribe();
             let tcp_shutdown = async move {
                 let _ = rx.recv().await;
             };
             Some(tokio::spawn(async move {
-                einmo::serve_tcp_on(tcp_app, bound?, tcp_shutdown).await
+                einmo::serve_tcp_on(tcp_app, bound, tcp_shutdown).await
             }))
         }
         _ => None,
     };
 
     let ctrl_c_tx = shutdown_tx.clone();
+    let closing = state.clone();
     let ctrl_c_task = tokio::spawn(async move {
         // Ctrl-C, or the plain `kill` a script or service manager sends:
         // either way the socket, session file and suite lock are removed.
@@ -446,6 +490,10 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
         }
         eprintln!("einmo-review-server: shutting down");
         let _ = ctrl_c_tx.send(());
+        // An event stream never finishes on its own, and the listeners
+        // wait for every connection: end them, or one open browser tab
+        // keeps the server from ever exiting.
+        closing.close_event_streams();
     });
 
     let mut uds_shutdown_rx = shutdown_tx.subscribe();
@@ -1509,6 +1557,7 @@ mod tests {
             socket,
             private: false,
             tcp: None,
+            session: None,
             token: None,
             allow_insecure_tcp_verified_passphrase: false,
             suite: suite.to_path_buf(),
