@@ -1361,7 +1361,7 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 | Subcommand | What it does |
 |---|---|
 | `einmo generate <work_dir> --command <evaluator>` | Run the evaluator over every input and write signed artifacts to `generated/`. Never writes `output/`. (Alias: `einmo evaluate`.) |
-| `einmo promote <from> to <to> <work_dir>` | Append the destination stage's stamp to every matching file. `* to flagged` delegates to `flag`. Legal promotions are exactly `generated to output`, `output to checked`, and `checked to verified`; stages cannot be skipped. |
+| `einmo promote <from> to <to> <work_dir>` | Append the destination stage's stamp to every matching file. (Flagging is `einmo flag`, not a promotion.) Legal promotions are exactly `generated to output`, `output to checked`, and `checked to verified`; stages cannot be skipped. |
 | `einmo retract <work_dir> <stage>` | Withdraw artifacts from `output`, `checked`, or `verified`, cascading forward through everything promoted from them. `generated` is refused — it is rebuilt every run. |
 | `einmo flag <work_dir> <stage>` | Move matching files into that stage's own nested `flagged/` sink with an unsigned advisory line. No stamp. |
 | `einmo compare <a> <b> <work_dir>` | Per-section comparison of two stages over the mirrored tree. `--diff` shows what differs: a line diff of each differing section, stage A (`-`) against stage B (`+`), so `einmo compare output generated <suite> --diff` reads old-to-new. A difference only in trailing whitespace or line endings is announced, since the lines alone cannot show it. |
@@ -1379,9 +1379,12 @@ Einmo ships a single CLI app with two binary targets sharing the same parser:
 The legal promotions are checked against the executable transition graph by a
 test, so this list cannot drift from what `promote` enforces.
 
-Every subcommand accepts `--json` for machine-readable output. `promote` and
-`flag` accept `--filter <glob>` to restrict the operation to matching input
-paths (the glob supports `*` as a wildcard). `compare` accepts `--root-cause`
+Most subcommands accept `--json` for machine-readable output (`body`,
+`self-check` and `what-if` do not). `generate`, `list`, `promote`, `flag`
+and `retract` accept `--filter <pattern>` to restrict the operation to
+matching cases: a pattern with a `*` is a glob over the whole case name
+(`sorting/*`, `*.tsv`); one without selects every case whose name contains
+it. `compare` accepts `--root-cause`
 to descend the differing subtree and report only the deepest differing
 descendants, and `--require-match` to exit non-zero when anything differs, is
 one-sided, or is tampered.
@@ -1417,7 +1420,7 @@ einmo verify --all suite_dir critical.einmo
 
 ```bash
 # Pipe a list of files to promote:
-echo "a.foo.einmo\nb.foo.einmo" | einmo promote output to checked suite_dir -
+printf 'a.foo.einmo\nb.foo.einmo\n' | einmo promote output to checked suite_dir -
 
 # Promote everything that changed (find + einmo):
 find suite_dir/output -name '*.einmo' -newer suite_dir/checked | \
@@ -1584,7 +1587,15 @@ The server binds an unpredictable socket in a mode-700 scratch dir and is
 torn down on exit. To attach to an already-running standalone server
 instead, use `-s /path/to/socket`.
 
-Inside vim:
+Each case opens in vim, read-only, to be read. Inside vim:
+
+| Key | Action |
+|---|---|
+| `\d` | Fetch server-side diff hunks (output vs checked) |
+| `\D` | Toggle vim's built-in diff mode across all panes |
+| `:qa` | Leave vim for the decision prompt |
+
+At the prompt that follows, one key decides:
 
 | Key | Action |
 |---|---|
@@ -1593,8 +1604,6 @@ Inside vim:
 | `f` | Flag with a reason |
 | `k` | Kick (retract from highest stage) |
 | `u` | Undo decision |
-| `\d` | Fetch server-side diff hunks (output vs checked) |
-| `\D` | Toggle vim's built-in diff mode across all panes |
 | `Enter` | Next case |
 | `q` | Quit and show the execution plan |
 
@@ -1606,7 +1615,10 @@ At the end of the pass, the script shows the plan and asks you to type
 
 Every session writes an append-only JSONL journal. If the process crashes
 mid-review, resume with `--session <id>` — the journal replays every
-decision and the session picks up where it left off.
+decision that was not yet carried out, and the session picks up where it
+left off. `einmo-review-server serve` prints its journal's name when it
+starts (`journal <id>`); start it again with `serve --session <id>` to
+continue. Resuming reads the journal and adds nothing to it.
 
 ### Standalone server (for scripting or multi-client setups)
 
@@ -2674,6 +2686,14 @@ configuration.
 ---
 
 ## Last Updated
+
+**Date**: 2026-12-31
+**Updated By**: Claude Code (Fable 5.2)
+**Changes**: After an end-to-end test of `jia` found ten bugs: `--filter`
+described as it now works (glob with `*`, else substring); `serve
+--session` and the journal name; the TUI keys table split into vim keys
+and prompt keys; `promote … to flagged` and "every subcommand accepts
+`--json`" corrected; the stdin example uses `printf`.
 
 **Date**: 2026-12-30 (merged, 2)
 **Updated By**: Claude Code (Fable 5.2)

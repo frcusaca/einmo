@@ -501,8 +501,27 @@ struct EvaluateArgs {
 /// The shared CLI entry point used by both the `einmo` and `cargo-einmo` bins.
 ///
 /// Returns a process exit code; every error is reported to stderr.
+/// `einmo show … | head -1` closes the pipe while einmo is still writing,
+/// and `println!` panics on that with a backtrace and exit 101. Writing to
+/// a reader who has left is not a fault: exit quietly, with the status a
+/// shell gives a process ended by a closed pipe.
+pub fn quiet_on_a_closed_pipe() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<String>()
+            .map_or("", String::as_str);
+        if message.starts_with("failed printing to stdout") && message.contains("Broken pipe") {
+            std::process::exit(141);
+        }
+        usual(info);
+    }));
+}
+
 #[must_use = "the exit code is the only report of whether the command succeeded"]
 pub fn cli_main(args: Vec<OsString>) -> ExitCode {
+    quiet_on_a_closed_pipe();
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
         Err(e) => {
@@ -2410,7 +2429,7 @@ fn cmd_list(args: ListArgs) -> Result<ExitCode> {
             .to_string_lossy()
             .into_owned();
         if let Some(pat) = &args.filter
-            && !rel.contains(pat.as_str())
+            && !crate::transitions::filter_matches(case.id().as_str(), pat)
         {
             continue;
         }
@@ -3101,7 +3120,7 @@ fn cmd_generate(args: EvaluateArgs) -> Result<ExitCode> {
         .filter(|p| {
             args.filter
                 .as_ref()
-                .is_none_or(|f| p.to_string_lossy().contains(f.as_str()))
+                .is_none_or(|f| crate::transitions::filter_matches(&p.to_string_lossy(), f))
         })
         .collect();
 
