@@ -332,34 +332,38 @@ function isAt(c, stage) {
 
 // Prediction (EIMP-22 §S.4, prototype). With it on, a case's result is
 // withheld until the reviewer has written what they expect, or chosen to
-// see it without. What was written, and whether the result matched, is
-// kept here only: by case and by the mark of its content, so a case
-// whose files change is asked about again.
+// see it without. One entry a case, by its id, made the moment its
+// result is first let onto this page: { text, outcome, content, changes }.
+// `outcome` is 'skipped' for a result shown with no prediction. A case
+// with an entry has been shown here; one without has not.
 let predictOn = false;
 const predictions = new Map();
-const predictKey = c => `${c.id}\u0000${c.content || ''}`;
 const hasResult = c => ['output', 'checked', 'verified'].some(stage => isAt(c, stage));
-const withheld = c => Boolean(c) && predictOn && hasResult(c) && !predictions.has(predictKey(c));
+const withheld = c => Boolean(c) && predictOn && hasResult(c) && !predictions.has(c.id);
 let predictShown = null;
+let selectGeneration = 0;
 
 function drawPredict(c) {
   const box = document.getElementById('predict-box');
   const ask = document.getElementById('predict-ask');
   const after = document.getElementById('predict-after');
-  const said = c ? predictions.get(predictKey(c)) : undefined;
+  const said = c ? predictions.get(c.id) : undefined;
   const asking = withheld(c);
   const answered = Boolean(said) && said.outcome !== 'skipped';
-  box.classList.toggle('visible', asking || answered);
+  if (asking || answered) box.classList.add('visible'); else box.classList.remove('visible');
   ask.style.display = asking ? '' : 'none';
   after.style.display = answered ? '' : 'none';
-  if (asking && predictShown !== predictKey(c)) {
+  if (asking && predictShown !== c.id) {
     document.getElementById('predict-text').value = '';
-    predictShown = predictKey(c);
+    predictShown = c.id;
   }
   if (answered) {
     document.getElementById('predict-said').textContent = said.text;
-    document.getElementById('predict-outcome').textContent =
-      said.outcome ? `marked: ${said.outcome === 'matched' ? 'it matched' : 'it surprised me'}` : 'not yet marked';
+    const word = o => (o === 'matched' ? 'it matched' : 'it surprised me');
+    let outcome = said.outcome ? `marked: ${word(said.outcome)}` : 'not yet marked';
+    if (said.changes) outcome += ` (the mark was changed ${said.changes} time(s))`;
+    if (said.content !== c.content) outcome += ' — this case\'s files have changed since you wrote this';
+    document.getElementById('predict-outcome').textContent = outcome;
   }
   let predicted = 0, matched = 0, surprised = 0, skipped = 0;
   for (const p of predictions.values()) {
@@ -368,20 +372,17 @@ function drawPredict(c) {
     if (p.outcome === 'matched') matched++;
     if (p.outcome === 'surprised') surprised++;
   }
-  document.getElementById('predict-tally').textContent = (predictOn || predictions.size)
+  document.getElementById('predict-tally').textContent = predictOn
     ? `predicted ${predicted}: matched ${matched}, surprised ${surprised}, unmarked ${predicted - matched - surprised}; shown without predicting ${skipped}`
-    : '';
+    : (predicted ? `predicted ${predicted}: matched ${matched}, surprised ${surprised}, unmarked ${predicted - matched - surprised}` : '');
   document.getElementById('do-predict').textContent = `e: predict ${predictOn ? 'on' : 'off'}`;
 }
 
 function togglePredict() {
   predictOn = !predictOn;
-  // The case already on the screen has been seen: it cannot be predicted.
-  const c = cases[currentIdx];
-  if (predictOn && c && hasResult(c) && !predictions.has(predictKey(c))) {
-    predictions.set(predictKey(c), { text: '', outcome: 'skipped' });
-  }
-  drawPredict(c);
+  // Drawn again under the new rule: turned off over a withheld case, its
+  // result is fetched and shown — never left hidden and promotable.
+  if (currentIdx >= 0 && cases[currentIdx]) selectCase(currentIdx); else drawPredict(undefined);
 }
 
 function reveal(skip) {
@@ -389,14 +390,15 @@ function reveal(skip) {
   if (!withheld(c)) return;
   const text = document.getElementById('predict-text').value;
   if (!skip && text.trim() === '') { toast('write what you expect first, or choose to see it without predicting'); return; }
-  predictions.set(predictKey(c), skip ? { text: '', outcome: 'skipped' } : { text, outcome: null });
+  predictions.set(c.id, { text: skip ? '' : text, outcome: skip ? 'skipped' : null, content: c.content, changes: 0 });
   selectCase(currentIdx);
 }
 
 function markPrediction(outcome) {
   const c = cases[currentIdx];
-  const said = c && predictions.get(predictKey(c));
+  const said = c && predictions.get(c.id);
   if (!said || said.outcome === 'skipped') return;
+  if (said.outcome && said.outcome !== outcome) said.changes++;
   said.outcome = outcome;
   drawPredict(c);
 }
@@ -423,7 +425,10 @@ async function selectCase(idx) {
   inputPane.textContent = '(the input appears here once the case has a result)';
   // Still the chosen case? (By id: the list is fetched anew on every
   // session event.)
-  const stillHere = () => currentIdx === idx && cases[idx] && cases[idx].id === c.id;
+  // And still this drawing of it? A later call for the same case (its
+  // files changed, prediction was turned on or off) supersedes this one.
+  const generation = ++selectGeneration;
+  const stillHere = () => generation === selectGeneration && currentIdx === idx && cases[idx] && cases[idx].id === c.id;
   // A case passed over on the way to another is not fetched: a fetch is
   // what the session counts as the case having been served.
   for (const stage of ['output', 'checked', 'verified']) {
@@ -475,6 +480,12 @@ async function selectCase(idx) {
     }
     // Another case may have been chosen while this one was loading.
     if (!stillHere()) return;
+    // A result on the page with no prediction written is one shown
+    // without predicting, however it came to be shown.
+    if (!predictions.has(c.id)) {
+      predictions.set(c.id, { text: '', outcome: 'skipped', content: c.content, changes: 0 });
+      drawPredict(c);
+    }
     pane.textContent = text;
     if (input !== null && stage === 'output') inputPane.textContent = input;
     // Sections that are tables, also as tables — below the text, which
@@ -534,6 +545,7 @@ async function retractCurrent() {
   const c = cases[currentIdx];
   const stage = c.stages ? c.stages.filter(s => s[1] && (s[0] === 'checked' || s[0] === 'verified')).pop()?.[0] : null;
   if (!stage) { toast('nothing to kick: not checked or verified'); return; }
+  if (withheld(c)) { toast('its result is withheld: say what you expect, or choose to see it, first'); return; }
   try {
     await api('POST', `/einmo/${sessionId}/cases/${caseSeg(c)}/retract/${stage}`);
     toast(`kicked ${c.id} from ${stage}`);
@@ -604,10 +616,14 @@ async function toggleDiff() {
 // The digest of the plan last displayed (see showPlan / execute).
 let shownPlan = null;
 
+// The cases the shown plan promotes, by id.
+let shownPlanPromotes = [];
+
 async function showPlan() {
   const plan = await api('GET', `/einmo/${sessionId}/plan`);
   // What is confirmed is this plan: the server refuses if it has changed.
   shownPlan = plan.digest || null;
+  shownPlanPromotes = plan.actions.filter(a => a.kind === 'promote').map(a => a.id);
   const el = document.getElementById('plan-actions');
   el.innerHTML = '';
   if (plan.actions.length === 0) {
@@ -678,6 +694,13 @@ function closePlan() {
 async function executePlan() {
   const confirm = document.getElementById('plan-confirm').value.trim();
   if (confirm !== 'PROMOTE') { toast('type PROMOTE to confirm'); return; }
+  // With prediction on, this page does not promote a result it has not
+  // shown: decided before it was turned on, or by another client.
+  const unseen = predictOn ? shownPlanPromotes.filter(id => !predictions.has(id)) : [];
+  if (unseen.length) {
+    toast(`prediction is on, and ${unseen.length} case(s) in this plan have not been shown in this page: ${unseen.slice(0, 3).map(visible).join(', ')}${unseen.length > 3 ? ', …' : ''}. Open them, or turn prediction off.`);
+    return;
+  }
   const field = document.getElementById('plan-passphrase');
   const passphrase = field.value || undefined;
   // Used once, whether or not the execution succeeds: a refused attempt

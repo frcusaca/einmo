@@ -1579,7 +1579,10 @@ software is wrong or your picture of it was.
 - The withheld result is not fetched, and the session does not count the
   case as served (`GET /einmo/{session}/cases/{id}/input/{stage}` gives
   the input alone).
-- The page refuses to promote or diff a case whose result is withheld.
+- With prediction on, the page promotes nothing it has not shown: it
+  refuses to promote, diff or kick a withheld case, and to execute a plan
+  that promotes a case it has not shown. (The page's rule; the server
+  takes decisions from any client.)
 - Nothing is recorded: predictions and the tally live in the page.
 
 ### Reviewing with the TUI client

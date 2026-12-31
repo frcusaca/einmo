@@ -10,6 +10,7 @@
 //
 // The suite, made with `--command 'tr a-z A-Z'` and promoted to output:
 //   input/a.txt  alpha       input/b.txt  bravo       input/c.txt  charlie
+//   input/d.txt  delta   (optional: the off-and-on check)
 //
 //   node scripts/review_page_predict_check.js '<the address the server printed>' [screenshot-prefix]
 const { chromium } = require('playwright-core');
@@ -72,6 +73,7 @@ const { chromium } = require('playwright-core');
   await page.click('#do-surprised');
   check((await page.textContent('#predict-outcome')).includes('surprised'), 'the mark is not shown');
   await page.click('#do-matched');
+  check((await page.textContent('#predict-outcome')).includes('changed 1 time'), 'a changed mark is not said to have been changed');
   check((await page.textContent('#predict-tally')).includes('predicted 1: matched 1, surprised 0, unmarked 0; shown without predicting 1'), `tally: ${await page.textContent('#predict-tally')}`);
   if (shot) await page.screenshot({ path: `${shot}-after.png` });
 
@@ -92,6 +94,24 @@ const { chromium } = require('playwright-core');
   await page.keyboard.press('e');
   await open(2);
   check(!(await box()), 'the box shows for a case shown without predicting');
+
+  // With a fourth case: turning prediction off over a withheld case
+  // shows its result (it is not left hidden and promotable), and it is
+  // counted as shown without predicting, not as predicted.
+  const count = await page.$$eval('#case-list .case-item', els => els.length);
+  if (count >= 4) {
+    await page.keyboard.press('e');
+    await open(3);
+    check(await box(), 'the fourth case is not asked about');
+    check(!(await whole()).includes('DELTA'), 'the fourth result is on the page before a prediction');
+    await page.keyboard.press('e');
+    await page.waitForTimeout(1500);
+    check((await page.textContent('#pane-output')).includes('DELTA'), 'turning prediction off left the result hidden');
+    await page.keyboard.press('e');
+    await page.waitForTimeout(1500);
+    check((await page.textContent('#predict-tally')).includes('predicted 1: matched 1, surprised 0, unmarked 0; shown without predicting 3'), `tally after off and on: ${await page.textContent('#predict-tally')}`);
+    check(!(await box()), 'a case already shown is asked about after off and on');
+  }
 
   await browser.close();
   if (problems.length) { console.log('PROBLEMS:\n- ' + problems.join('\n- ')); process.exit(1); }
