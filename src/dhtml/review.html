@@ -239,15 +239,25 @@ async function init() {
   }
 }
 
+// Run one of the page's actions and say so if it fails: a server that
+// has stopped must not look like a button that does nothing.
+async function guarded(action) {
+  try { await action(); } catch (e) { toast(`error: ${e.message} — is the server still running?`); }
+}
+
 async function start() {
   const path = location.pathname;
   const m = path.match(/\/review\/([0-9a-f]+)/);
   if (m) {
     sessionId = m[1];
   } else {
-    const s = await api('POST', '/einmo/sessions');
-    sessionId = s.session;
-    history.replaceState(null, '', `/review/${sessionId}`);
+    // This address names no review, and the page cannot start one: the
+    // server opens it over the suite it was started on. (The page used to
+    // ask the server to start one, with a request that was always refused.)
+    document.getElementById('pane-input').textContent =
+      'This address names no review. Open the address the server printed when it started: it ends in /review/<session>#token=…';
+    document.getElementById('event-log').textContent = 'no review at this address';
+    return;
   }
   document.getElementById('session-id').textContent = sessionId;
   await refreshCases();
@@ -745,7 +755,7 @@ function onKey(e) {
     case 'u': undecide(); break;
     case 'd': toggleDiff(); break;
     case 'e': togglePredict(); break;
-    case 'p': showPlan(); break;
+    case 'p': guarded(showPlan); break;
     default: return;
   }
   e.preventDefault();
@@ -856,8 +866,8 @@ function wireButtons() {
   document.getElementById('predict-text').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); reveal(false); }
   });
-  document.getElementById('do-plan').addEventListener('click', () => showPlan());
-  document.getElementById('do-refresh').addEventListener('click', () => refreshCases());
+  document.getElementById('do-plan').addEventListener('click', () => guarded(showPlan));
+  document.getElementById('do-refresh').addEventListener('click', () => guarded(refreshCases));
   document.getElementById('do-execute').addEventListener('click', () => executePlan());
   document.getElementById('do-cancel').addEventListener('click', () => closePlan());
   const overlay = document.getElementById('plan-overlay');
