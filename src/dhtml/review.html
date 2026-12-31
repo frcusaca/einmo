@@ -513,13 +513,17 @@ async function decide(kind, to) {
   const c = cases[currentIdx];
   // Nothing is promoted that has not been shown.
   if (kind === 'promote' && withheld(c)) { toast('its result is withheld: say what you expect, or choose to see it, first'); return; }
-  const body = { kind, to };
+  // `seen`: which bytes this is a decision about. The server refuses if
+  // the case is no longer those, and the list is then read again.
+  const body = { kind, to, seen: c.content };
   try {
     await api('PUT', `/einmo/${sessionId}/cases/${caseSeg(c)}/decision`, body);
     toast(`decided: ${kind} ${c.id} → ${to}`);
     await refreshCases();
   } catch (e) {
     toast(`error: ${e.message}`);
+    // Refused because the case changed: draw what is there now.
+    try { await refreshCases(); } catch (_) { /* said above */ }
   }
 }
 
