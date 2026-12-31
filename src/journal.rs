@@ -129,6 +129,12 @@ pub enum JournalEvent {
         id: String,
         /// The decision, in its wire form.
         decision: JournalDecision,
+        /// SHA-256, in hex, of the artifact the decision was made on, when
+        /// there was one. A resumed session holds the decision to these
+        /// bytes; without it (a journal written before this field) it can
+        /// only take what is on disk at the time of resuming.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        basis: Option<String>,
     },
     /// [`crate::review::EinmoReview::undecide`] cleared a decision.
     Undecide {
@@ -401,6 +407,7 @@ mod tests {
                 decision: JournalDecision::Promote {
                     to: "checked".into(),
                 },
+                basis: None,
             },
         );
         journal.log_at(
