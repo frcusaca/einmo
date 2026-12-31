@@ -1140,6 +1140,14 @@ impl EinmoReview {
         self.config.verified_passphrase_interactive_only()
     }
 
+    /// [`TestConfig::unnamed_reviewer_warning`] for a verified promotion
+    /// under `passphrase`, for a front end that takes the passphrase.
+    #[must_use]
+    pub fn unnamed_reviewer_warning(&self, passphrase: &str) -> Option<String> {
+        self.config
+            .unnamed_reviewer_warning(Stage::Verified, passphrase)
+    }
+
     /// A mark that changes whenever the bytes of any of `id`'s artifacts
     /// at `output`, `checked` or `verified` change, or one appears or goes.
     /// For a front end to know that what it has drawn is no longer what is

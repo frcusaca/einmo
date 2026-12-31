@@ -955,20 +955,10 @@ impl TestConfig {
     /// Returns [`EinmoError::Config`] if `passphrase` derives a key matching
     /// the configured `reviewer_key_prefix`.
     pub fn refuse_reviewer_key_below_verified(&self, stage: Stage, passphrase: &str) -> Result<()> {
-        let names = self.reviewer_key_names();
-        if names.is_empty() || stage == Stage::Verified {
+        if stage == Stage::Verified {
             return Ok(());
         }
-        let pubkey = crate::signature::StageKeypair::derive(passphrase).pubkey_hex();
-        // (`EIMP-91` prototype.) A reviewer may be named by a composite key
-        // as well, and a prefix does not say which kind it is of.
-        let composite =
-            crate::signature::signer_identity(&crate::signature::composite_pubkey_hex(passphrase))
-                .into_owned();
-        if names
-            .iter()
-            .any(|name| pubkey.starts_with(name) || composite.starts_with(name))
-        {
+        if self.is_a_named_reviewer(passphrase) == Some(true) {
             return Err(EinmoError::Config(format!(
                 "this is the reviewer's key, and it may only sign at the verified stage. A \
                  signature it makes at {stage} does not cover the stage name, so it could be \
@@ -976,6 +966,49 @@ impl TestConfig {
             )));
         }
         Ok(())
+    }
+
+    /// Whether `passphrase` derives one of the keys the suite names as a
+    /// reviewer's; `None` when it names none.
+    fn is_a_named_reviewer(&self, passphrase: &str) -> Option<bool> {
+        let names = self.reviewer_key_names();
+        if names.is_empty() {
+            return None;
+        }
+        let pubkey = crate::signature::StageKeypair::derive(passphrase).pubkey_hex();
+        // (`EIMP-91` prototype.) A reviewer may be named by a composite key
+        // as well, and a prefix does not say which kind it is of.
+        let composite =
+            crate::signature::signer_identity(&crate::signature::composite_pubkey_hex(passphrase))
+                .into_owned();
+        Some(
+            names
+                .iter()
+                .any(|name| pubkey.starts_with(name) || composite.starts_with(name)),
+        )
+    }
+
+    /// What to tell someone who signs at verified with a key the suite does
+    /// not name as a reviewer's — a mistyped passphrase is such a key, and
+    /// signs without complaint. `None` when `stage` is not verified, the
+    /// suite names no reviewer, or the key is a named one.
+    ///
+    /// A warning and not a refusal: the attestation is made, and the
+    /// verified gate is what does not accept it. Never contains the
+    /// passphrase.
+    #[must_use]
+    pub fn unnamed_reviewer_warning(&self, stage: Stage, passphrase: &str) -> Option<String> {
+        if stage != Stage::Verified || self.is_a_named_reviewer(passphrase) != Some(false) {
+            return None;
+        }
+        let pubkey = crate::signature::StageKeypair::derive(passphrase).pubkey_hex();
+        Some(format!(
+            "this passphrase's key ({}…) is not one the suite names as a reviewer's ({}), so \
+             the verified gate will not accept what it signs. If the passphrase was mistyped, \
+             retract from verified and promote again",
+            &pubkey[..16.min(pubkey.len())],
+            self.reviewer_key_names().join(" or "),
+        ))
     }
 
     /// Every passphrase that is written down rather than held by a person:
@@ -2155,6 +2188,31 @@ mod tests {
             open.refuse_reviewer_key_below_verified(Stage::Checked, "the reviewer")
                 .is_ok()
         );
+    }
+
+    /// A mistyped passphrase derives a key like any other. Where the suite
+    /// names its reviewers, signing at verified with another key is said.
+    #[test]
+    fn signing_verified_with_a_key_that_is_not_a_named_reviewers_is_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reviewer = crate::signature::StageKeypair::derive("the reviewer").pubkey_hex();
+        let c = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified)
+            .with_reviewer_key_prefix(&reviewer[..16]);
+        let said = c
+            .unnamed_reviewer_warning(Stage::Verified, "the reviewr")
+            .expect("a typo is another key");
+        assert!(said.contains(&reviewer[..16]), "{said}");
+        assert!(said.contains("mistyped"), "{said}");
+        assert!(!said.contains("the reviewr"), "never echo the passphrase");
+        assert_eq!(
+            c.unnamed_reviewer_warning(Stage::Verified, "the reviewer"),
+            None
+        );
+        // Below verified any key but the reviewer's is the right one.
+        assert_eq!(c.unnamed_reviewer_warning(Stage::Checked, "anyone"), None);
+        // No reviewer named: nothing to compare with.
+        let open = TestConfig::new(tmp.path(), crate::einmo_suite::ValidationLevel::Verified);
+        assert_eq!(open.unnamed_reviewer_warning(Stage::Verified, "x"), None);
     }
 
     // ---- found by review: settings that were dropped or ignored ----

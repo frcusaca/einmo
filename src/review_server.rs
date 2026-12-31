@@ -1142,12 +1142,17 @@ async fn post_execute(
     // built into a SignerSet right here, handed to execute() for the
     // duration of this one call, and dropped when this function returns.
     // Never stored on AppState, never logged (EIMP-2 §4).
-    let warnings: Vec<String> = req
+    let mut warnings: Vec<String> = req
         .passphrase
         .as_deref()
         .and_then(crate::config::passphrase_guessability)
         .into_iter()
         .collect();
+    // The page takes the passphrase once, so a typo is a different key and
+    // signs all the same.
+    if to_verified && let Some(passphrase) = req.passphrase.as_deref() {
+        warnings.extend(review.unnamed_reviewer_warning(passphrase));
+    }
     let keys = crate::review::SignerSet {
         to_checked: crate::config::KeySource::from_passphrase(""),
         to_verified: req
@@ -2732,6 +2737,50 @@ mod tests {
             Some(&body.warnings[0]),
             crate::config::passphrase_guessability("s3cr3t").as_ref()
         );
+    }
+
+    /// The page takes the verified passphrase once. A typo derives another
+    /// key and signs all the same; where the suite names its reviewers, the
+    /// response says the key is not one of them.
+    #[tokio::test]
+    async fn execute_says_when_the_verified_key_is_not_a_named_reviewers() {
+        let tmp = seeded_suite();
+        promote_output_to_checked(tmp.path());
+        let reviewer =
+            crate::signature::StageKeypair::derive("a long reviewer passphrase 1").pubkey_hex();
+        std::fs::write(
+            tmp.path().join("einmo.toml"),
+            format!("[signing]\nreviewer_key_prefix = \"{}\"\n", &reviewer[..16]),
+        )
+        .unwrap();
+        let state = Arc::new(AppState::default());
+        let session = state.create_session(tmp.path());
+        let app = router(state);
+        let req = Request::put(format!("/einmo/{session}/cases/a.foo/decision"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({"kind": "promote", "to": "verified"}))
+                    .unwrap(),
+            ))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap();
+        let plan = shown_plan(&app, session, None).await;
+        let typo = "a long reviewer passphrase 2";
+        let req = Request::post(format!("/einmo/{session}/execute"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(
+                    &serde_json::json!({"confirm": "PROMOTE", "plan": plan, "passphrase": typo}),
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: ExecuteResponse = body_json(resp).await;
+        let said = body.warnings.join("\n");
+        assert!(said.contains("not one the suite names"), "{said}");
+        assert!(!said.contains(typo), "never echo the passphrase");
     }
 
     /// `[signing] verified_source = "interactive"` (`EIMP-02` §S.3): the
